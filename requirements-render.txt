@@ -5,6 +5,7 @@ aiosqlite==0.22.1
 beautifulsoup4==4.15.0
 ddgs==9.16.1
 deep-translator==1.11.4
+filelock
 numpy
 pillow==13.0.0
 psutil
