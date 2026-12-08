@@ -1,0 +1,1 @@
+"""Image Quality Changer module."""

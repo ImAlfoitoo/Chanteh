@@ -1,0 +1,617 @@
+"""Music Finder handler (Rebuilt): zero-confusion direct intake -> noise-cleaned recognition -> full MP3 with embedded cover art & ID3 + Inline video/remix/AI options."""
+from __future__ import annotations
+
+import asyncio
+import html
+import logging
+import re
+from pathlib import Path
+
+from aiogram import F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from core.config import ToolMissing
+from core.emoji_helper import emoji
+from core.handlers import cleanup_state_workdir, clear_state
+from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
+from database import db
+from modules.downloader import service as dl_service
+from modules.file_fetcher import service as ff_service
+from modules.music_finder import service
+from utils.bot_ui import (
+    format_error_reply,
+    job_workdir,
+    register_ctx_payload,
+    safe_delete,
+    step_card,
+    tool_card,
+)
+from utils.queue_manager import run_limited
+from utils.tg_files import (
+    FileTooBig,
+    MEDIA_FILTER,
+    cleanup,
+    human_size,
+    new_workdir,
+    save_incoming,
+    send_cached,
+    send_path,
+    with_signature,
+)
+
+log = logging.getLogger("chanteh.music_finder")
+router = Router(name="music_finder")
+LABEL = TOOL_LABELS["music_finder"]
+_INFLIGHT_DL: set[tuple[int, str]] = set()
+
+_REMIX_PREFIX_RE = re.compile(r"^(?:ریمیکس|remix)\s+", re.I)
+_AI_PREFIX_RE = re.compile(r"^(?:هوش\s*مصنوعی|گوش\s*مصنوعی|ai\s*cover|ai\s*audio|ai)\s+", re.I)
+_IMAGE_DOC_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp"}
+
+
+class MusicSG(StatesGroup):
+    waiting = State()
+
+
+def _track_inline_kb(*, ctx_tok: str = "", has_local_src: bool = False) -> InlineKeyboardMarkup:
+    """100% neutral Inline actions attached directly to the track result (no Reply mode clutter)."""
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(text="🎵 دانلود مجدد MP3", callback_data="mf:dl"),
+            InlineKeyboardButton(text="🎬 موزیک ویدیو (MP4)", callback_data="mf:vid"),
+        ],
+        [
+            InlineKeyboardButton(text="🎛 دریافت ریمیکس", callback_data="mf:remix"),
+            InlineKeyboardButton(text="🤖 نسخه هوش مصنوعی", callback_data="mf:ai"),
+        ],
+    ]
+    tail: list[InlineKeyboardButton] = []
+    if has_local_src:
+        tail.append(InlineKeyboardButton(text="🎚 افکت صوتی محلی", callback_data="mf:local"))
+    if ctx_tok:
+        tail.append(InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{ctx_tok}"))
+    if tail:
+        rows.append(tail)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# Backward-compatible alias for legacy callers/tests
+_dl_kb = _track_inline_kb
+
+
+def _local_dsp_kb(mode: str = "remix") -> InlineKeyboardMarkup:
+    table = service.REMIX_PRESETS if mode == "remix" else service.AI_AUDIO_PRESETS
+    rows = [
+        [InlineKeyboardButton(text=f"▸ {label}", callback_data=f"mf:dsp:{mode}:{key}")]
+        for key, (label, _) in table.items()
+    ]
+    other_mode = "ai" if mode == "remix" else "remix"
+    other_label = "🤖 نمایش تبدیل‌های هوش مصنوعی محلی" if mode == "remix" else "🎛 نمایش سبک‌های ریمیکس محلی"
+    rows.append([InlineKeyboardButton(text=other_label, callback_data=f"mf:dsp_tab:{other_mode}")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.message(F.text == LABEL)
+async def open_tool(message: Message, state: FSMContext) -> None:
+    await clear_state(state)
+    await state.set_state(MusicSG.waiting)
+    await state.update_data(last_query="", last_sc_url="", last_info=None, dsp_src=None, dsp_name=None)
+    # Zero pre-menus: Reply keyboard carries ONLY Back (blue) & Home (red)!
+    await message.answer(
+        tool_card(
+            emoji("music"),
+            "موزیک‌یاب هوشمند / Music Finder",
+            "کافیست هر فایل صوتی، ویس تلگرام، ویدیو، ویدیو مسیج، کلیپ کوتاه، لینک یا نام آهنگ را مستقیم بفرستید.",
+            [
+                "<b>شناسایی دقیق و ضدنویز:</b> استخراج خودکار صدا، حذف نویز پس‌زمینه (<code>GTCRN + FFmpeg</code>) و تشخیص دقیق نام آهنگ و خواننده",
+                "<b>تحویل فایل MP3 واقعی با کاورآرت:</b> ارسال فایل صوتی کامل همراه با کاور اصلی، تگ‌های ID3 و لینک منابع رسمی (SoundCloud / Apple Music / Spotify)",
+                "<b>گزینه‌های شیشه‌ای آنی:</b> دریافت موزیک ویدیو (MP4)، ریمیکس، نسخه هوش مصنوعی یا لینک اشتراکی با یک لمس",
+            ],
+            "حداکثر حجم ورودی ۲۰MB؛ اگر بخشی از ویدیو یا ویس شلوغ باشد، موتور ضدنویز به‌طور خودکار وارد عمل می‌شود.",
+            "همین الان ویس، فایل صوتی، ویدیو، لینک یا نام آهنگ را ارسال کنید:",
+        ),
+        reply_markup=grid([]),
+        parse_mode="HTML",
+    )
+
+
+def _source_caption_line(info: dict) -> str:
+    links = info.get("links") or {}
+    for key in service.PLATFORM_PRIORITY:
+        u = links.get(key)
+        if u:
+            _, name = service.PLATFORM_META[key]
+            return f'🔗 منبع: <a href="{html.escape(u, quote=True)}">{name}</a>'
+    raw_url = (info.get("source_url") or info.get("shazam_url") or "").strip()
+    if raw_url:
+        plat = html.escape(info.get("source_platform") or "منبع اصلی")
+        return f'🔗 منبع: <a href="{html.escape(raw_url, quote=True)}">{plat}</a>'
+    return "🔗 منبع: جست‌وجوی آزاد وب."
+
+
+async def _fetch_and_send_audio(
+    target_msg: Message,
+    uid: int,
+    query: str,
+    *,
+    preferred_url: str | None = None,
+    info: dict | None = None,
+    cover_path: Path | None = None,
+    code: str = "mp3",
+    kind: str = "audio",
+    label: str = "فایل صوتی کامل (MP3)",
+    has_local_src: bool = False,
+) -> bool:
+    """Download, tag with real ID3 cover art (for MP3), and send audio/video with neutral Inline options."""
+    cache_key = f"mf2:{code}:{query.lower()}"
+    cached = await db.cache_get(cache_key)
+    if cached:
+        fid, _, ftype = cached.partition("|")
+        try:
+            await send_cached(target_msg, fid, ftype or kind)
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype or kind, "file_id": fid, "file_name": f"{query}.mp3"})
+            await target_msg.answer(
+                "✨ گزینه‌های بیشتر برای این آهنگ:",
+                reply_markup=_track_inline_kb(ctx_tok=ctx_tok, has_local_src=has_local_src),
+            )
+            return True
+        except Exception:
+            log.info("stale music cache dropped: %s", cache_key)
+            await db.cache_delete(cache_key)
+
+    status = await target_msg.answer(f"{emoji('wait')} در حال دریافت {label}…", parse_mode="HTML")
+    workdir = new_workdir(uid)
+    try:
+        try:
+            files = await run_limited(
+                dl_service.download_query,
+                query,
+                workdir,
+                code,
+                preferred_url=preferred_url if code == "mp3" else None,
+                user_id=uid,
+            )
+        except TypeError:
+            files = await run_limited(dl_service.download_query, query, workdir, code, user_id=uid)
+        if not files:
+            raise RuntimeError("no output")
+
+        deliver_path = files[0]
+        tg_thumb: Path | None = None
+        meta = info if isinstance(info, dict) else {}
+        if kind == "audio" and code == "mp3":
+            deliver_path, tg_thumb = await service.ensure_mp3_with_cover(
+                deliver_path,
+                workdir / "tagged",
+                info=meta,
+                cover_path=cover_path if (cover_path and cover_path.is_file()) else None,
+            )
+
+        caption_parts = []
+        if meta.get("title"):
+            artist = f" — {html.escape(meta['artist'])}" if meta.get("artist") else ""
+            caption_parts.append(f"🎵 <b>{html.escape(meta['title'])}</b>{artist}")
+            caption_parts.append(_source_caption_line(meta))
+        cap = "\n".join(caption_parts) if caption_parts else None
+
+        send_kwargs: dict = {"kind": kind, "caption": cap}
+        if kind == "audio":
+            if tg_thumb is not None:
+                send_kwargs["thumbnail"] = tg_thumb
+            if meta.get("title"):
+                send_kwargs["title"] = meta["title"]
+            if meta.get("artist"):
+                send_kwargs["performer"] = meta["artist"]
+
+        fid, ftype = await send_path(target_msg, deliver_path, display_name=deliver_path.name, **send_kwargs)
+        await db.cache_put(cache_key, f"{fid}|{ftype}", ftype)
+        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": deliver_path.name})
+        await target_msg.answer(
+            "✨ گزینه‌های بیشتر برای این آهنگ:",
+            reply_markup=_track_inline_kb(ctx_tok=ctx_tok, has_local_src=has_local_src),
+        )
+        return True
+    except asyncio.TimeoutError:
+        await target_msg.answer(
+            f"{emoji('error')} زمان دریافت {label} بیش از حد طولانی شد؛ مشخصات و لینک‌های منبع بالا آماده هستند.",
+            reply_markup=_track_inline_kb(has_local_src=has_local_src),
+            parse_mode="HTML",
+        )
+        return False
+    except FileTooBig as exc:
+        await target_msg.answer(
+            f"{emoji('error')} حجم {label} ({human_size(exc.args[0])}) بیشتر از سقف مجاز است.",
+            parse_mode="HTML",
+        )
+        return False
+    except Exception as exc:
+        log.warning("music %s download failed (%s): %s", code, query, exc)
+        hint = dl_service.friendly_error(exc)
+        if hint:
+            await target_msg.answer(f"{emoji('error')} دریافت فایل صوتی ممکن نشد: {hint}", parse_mode="HTML")
+        else:
+            await target_msg.answer(
+                f"{emoji('error')} منبع شناسایی شد، اما دریافت {label} در این لحظه ممکن نشد.",
+                reply_markup=_track_inline_kb(has_local_src=has_local_src),
+                parse_mode="HTML",
+            )
+        return False
+    finally:
+        cleanup(workdir)
+        await safe_delete(status)
+
+
+async def _send_track_result(
+    message: Message,
+    state: FSMContext,
+    info: dict,
+    workdir: Path,
+    *,
+    auto_send_audio: bool = True,
+    badge: str = "",
+    has_local_src: bool = False,
+) -> None:
+    try:
+        info = await service.enrich_links(info)
+    except Exception as exc:
+        log.debug("music enrich_links skipped: %s", exc)
+    query = f"{info.get('artist', '')} - {info['title']}".strip(" -")
+    links = info.get("links") or {}
+    preferred_url = links.get("soundcloud") or info.get("source_url") or ""
+    await state.update_data(
+        last_query=query,
+        last_sc_url=preferred_url,
+        last_info=info,
+    )
+    formatted = service.format_info(info, badge=badge)
+    caption = with_signature(formatted, max_len=1024)
+    cover = await service.fetch_cover(info.get("cover_url", ""), workdir)
+    sent_card = False
+    card_kb = _track_inline_kb(has_local_src=has_local_src)
+    if cover:
+        try:
+            await message.answer_photo(FSInputFile(cover), caption=caption, reply_markup=card_kb, parse_mode="HTML")
+            sent_card = True
+        except Exception as exc:
+            log.info("cover photo send fallback: %s", exc)
+    if not sent_card:
+        await message.answer(
+            with_signature(formatted),
+            reply_markup=card_kb,
+            parse_mode="HTML",
+            disable_web_page_preview=True,
+        )
+
+    if auto_send_audio and query:
+        uid = message.from_user.id if message.from_user else 0
+        await _fetch_and_send_audio(
+            message,
+            uid,
+            query,
+            preferred_url=preferred_url or None,
+            info=info,
+            cover_path=cover,
+            code="mp3",
+            kind="audio",
+            label="فایل صوتی کامل (MP3 با کاورآرت)",
+            has_local_src=has_local_src,
+        )
+
+
+async def _handle_variant_query(message: Message, state: FSMContext, query: str, mode: str) -> None:
+    """Search a real online Remix or AI Cover/Version and send BOTH verified source and tagged MP3."""
+    label_fa = "ریمیکس" if mode == "remix" else "نسخه هوش مصنوعی"
+    async with job_workdir(message, f"{emoji('wait')} در حال جست‌وجوی {label_fa} به همراه منبع و فایل MP3…") as (workdir, _):
+        info = await service.search_variant(query, mode=mode)
+        if not info:
+            await message.answer(
+                f"{emoji('error')} {label_fa} معتبری با منبع قابل تأیید برای «<b>{html.escape(query)}</b>» پیدا نشد.\n\n"
+                "▸ می‌توانید نام دقیق‌تر آهنگ را بنویسید یا فایل صوتی را بفرستید تا افکت محلی اعمال شود.",
+                parse_mode="HTML",
+            )
+            return
+        badge = "🎛 ریمیکس پیدا‌شده" if mode == "remix" else "🤖 نسخه هوش مصنوعی پیدا‌شده"
+        await _send_track_result(message, state, info, workdir, auto_send_audio=True, badge=badge)
+
+
+@router.message(MusicSG.waiting, MEDIA_FILTER)
+async def handle_media(message: Message, state: FSMContext) -> None:
+    if getattr(message, "sticker", None):
+        await message.answer(
+            f"{emoji('error')} لطفاً فایل صوتی، ویس، ویدیو، ویدیو مسیج یا اسکرین‌شات آهنگ بفرستید.",
+            parse_mode="HTML",
+        )
+        return
+    uid = message.from_user.id if message.from_user else 0
+    is_image_doc = bool(message.document) and any(
+        (message.document.file_name or "").lower().endswith(ext) for ext in _IMAGE_DOC_EXTS
+    )
+    if message.photo or is_image_doc:
+        async with job_workdir(message, f"{emoji('wait')} در حال خواندن متن تصویر و شناسایی آهنگ…") as (workdir, _):
+            try:
+                src = await save_incoming(message.bot, message, workdir / "img")
+                query = await run_limited(asyncio.to_thread, service.extract_song_query_from_image, src, user_id=uid)
+                if not query:
+                    await message.answer(
+                        f"{emoji('error')} متن یا نام آهنگ خوانایی در تصویر شناسایی نشد. تصویر واضح‌تر یا فایل صوتی بفرستید.",
+                        parse_mode="HTML",
+                    )
+                    return
+                info = await service.search_by_text(query)
+                if info and info.get("title"):
+                    await _send_track_result(message, state, info, workdir, auto_send_audio=True)
+                    return
+                await state.update_data(last_query=query, last_sc_url="", last_info=None)
+                await message.answer(
+                    with_signature(f"🔎 متن استخراج‌شده: «<b>{html.escape(query)}</b>».\n\nدر حال دریافت فایل صوتی…"),
+                    parse_mode="HTML",
+                )
+                await _fetch_and_send_audio(message, uid, query, label="فایل صوتی (MP3)")
+            except FileTooBig:
+                await message.answer(f"{emoji('error')} حداکثر حجم فایل ورودی ۲۰MB است.", parse_mode="HTML")
+            except ToolMissing as exc:
+                await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+            except Exception as exc:
+                log.warning("music image search failed: %s", exc)
+                await message.answer(format_error_reply(emoji("error"), "جست‌وجوی آهنگ از تصویر ناموفق بود", exc), parse_mode="HTML")
+        return
+
+    # Universal Audio / Voice / Video / Video Note / Clip direct recognition pipeline!
+    await cleanup_state_workdir(state)
+    status = await message.answer(
+        f"{emoji('wait')} در حال استخراج صدا، پاکسازی نویز و شناسایی دقیق آهنگ…",
+        parse_mode="HTML",
+    )
+    workdir = new_workdir(uid)
+    keep_workdir = False
+    try:
+        src = await save_incoming(message.bot, message, workdir / "in")
+        info = await run_limited(service.recognize, src, workdir / "rec", user_id=uid)
+        if not info:
+            # Keep local file briefly so user can still apply local audio effects if desired
+            await state.update_data(workdir=str(workdir), dsp_src=str(src), dsp_name=src.name)
+            keep_workdir = True
+            await message.answer(
+                step_card(
+                    "🔎",
+                    "آهنگ با این قطعه شناسایی نشد",
+                    [
+                        "◈ بخش واضح‌تری از آهنگ (حداقل ۵ ثانیه از قسمت اصلی یا خواننده) بفرستید یا نام/بخشی از متن آهنگ را تایپ کنید.",
+                        "◉ اگر قصد ساخت <b>ریمیکس</b> یا <b>افکت هوش مصنوعی</b> روی همین فایل را دارید، از دکمه زیر استفاده کنید.",
+                    ],
+                    "قطعه واضح‌تر بفرستید یا افکت محلی را انتخاب کنید:",
+                ),
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[[InlineKeyboardButton(text="🎚 اعمال ریمیکس / افکت محلی روی همین فایل", callback_data="mf:local")]]
+                ),
+                parse_mode="HTML",
+            )
+            return
+
+        await state.update_data(workdir=str(workdir), dsp_src=str(src), dsp_name=src.name)
+        keep_workdir = True
+        await _send_track_result(message, state, info, workdir / "res", auto_send_audio=True, has_local_src=True)
+    except FileTooBig:
+        await message.answer(f"{emoji('error')} حداکثر حجم فایل ورودی ۲۰MB است.", parse_mode="HTML")
+    except ToolMissing as exc:
+        await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+    except Exception as exc:
+        log.warning("music recognition failed: %s", exc)
+        await message.answer(format_error_reply(emoji("error"), "خطا در شناسایی آهنگ", exc), parse_mode="HTML")
+    finally:
+        if not keep_workdir:
+            cleanup(workdir)
+        await safe_delete(status)
+
+
+@router.message(MusicSG.waiting, F.text, ~F.text.in_(MENU_TEXTS))
+async def handle_text_or_link(message: Message, state: FSMContext) -> None:
+    raw = (message.text or "").strip()
+    if len(raw) < 2:
+        await message.answer(f"{emoji('error')} نام یا متن آهنگ، لینک یا فایل صوتی/ویدیویی بفرستید.", parse_mode="HTML")
+        return
+
+    uid = message.from_user.id if message.from_user else 0
+
+    if _REMIX_PREFIX_RE.match(raw):
+        cleaned = _REMIX_PREFIX_RE.sub("", raw).strip()
+        if cleaned:
+            await _handle_variant_query(message, state, cleaned, "remix")
+            return
+    if _AI_PREFIX_RE.match(raw):
+        cleaned = _AI_PREFIX_RE.sub("", raw).strip()
+        if cleaned:
+            await _handle_variant_query(message, state, cleaned, "ai")
+            return
+
+    url = dl_service.extract_url(raw)
+    if url:
+        platform = dl_service.detect_platform(url)
+        async with job_workdir(message, f"{emoji('wait')} در حال استخراج صدا از لینک و شناسایی آهنگ…") as (workdir, _):
+            try:
+                if platform:
+                    files = await run_limited(dl_service.download, url, platform, "mp3", workdir / "dl", user_id=uid)
+                else:
+                    fpath = await run_limited(ff_service.download_file, url, workdir / "dl", user_id=uid)
+                    files = [fpath]
+                if not files:
+                    raise RuntimeError("empty audio")
+                info = await run_limited(service.recognize, files[0], workdir / "rec", user_id=uid)
+                if not info:
+                    await message.answer(
+                        f"{emoji('error')} آهنگی از صدای این لینک شناسایی نشد، اما فایل صوتی استخراج‌شده برای شما ارسال می‌شود.",
+                        parse_mode="HTML",
+                    )
+                    await send_path(
+                        message,
+                        files[0],
+                        kind="audio",
+                        caption=f"🎵 فایل صوتی استخراج‌شده\n🔗 منبع: {html.escape(url)}",
+                    )
+                    return
+                await _send_track_result(message, state, info, workdir, auto_send_audio=True)
+            except Exception as exc:
+                log.warning("music link recognition failed (%s): %s", url, exc)
+                await message.answer(format_error_reply(emoji("error"), "شناسایی آهنگ از لینک ناموفق بود", exc), parse_mode="HTML")
+        return
+
+    # Plain text / song name / lyrics web-wide search + automatic tagged MP3 delivery
+    async with job_workdir(message, f"{emoji('wait')} در حال جست‌وجوی آهنگ، کاور و فایل MP3 کامل…") as (workdir, _):
+        info = await service.search_by_text(raw)
+        if info and info.get("title"):
+            await _send_track_result(message, state, info, workdir, auto_send_audio=True)
+            return
+        await state.update_data(last_query=raw, last_sc_url="", last_info=None)
+        await message.answer(
+            with_signature(
+                f"🔎 متادیتای رسمی برای «<b>{html.escape(raw)}</b>» پیدا نشد.\n\n"
+                "در حال دریافت مستقیم فایل صوتی از منابع آزاد…"
+            ),
+            parse_mode="HTML",
+        )
+        await _fetch_and_send_audio(message, uid, raw, label="فایل صوتی (MP3)")
+
+
+@router.message(MusicSG.waiting, ~F.text.in_(MENU_TEXTS))
+async def invalid_music_input(message: Message) -> None:
+    await message.answer(
+        f"{emoji('music')} لطفاً فایل صوتی، ویس، ویدیو، اسکرین‌شات، لینک یا نام آهنگ بفرستید.",
+        parse_mode="HTML",
+    )
+
+
+async def _download_recognized(call: CallbackQuery, state: FSMContext, code: str, kind: str, label: str) -> None:
+    data = await state.get_data()
+    query = data.get("last_query")
+    sc_url = data.get("last_sc_url") or None
+    info = data.get("last_info")
+    has_local = bool(data.get("dsp_src") and Path(data["dsp_src"]).exists())
+    if not query:
+        await call.answer()
+        await call.message.answer(f"{emoji('error')} اطلاعات آهنگ منقضی شده است؛ دوباره فایل یا نام آهنگ را بفرستید.", parse_mode="HTML")
+        return
+
+    inflight_key = (call.from_user.id, f"{code}:{query.lower()}")
+    if inflight_key in _INFLIGHT_DL:
+        await call.answer("در حال دانلود است، کمی صبر کنید…")
+        return
+    await call.answer()
+    _INFLIGHT_DL.add(inflight_key)
+    try:
+        uid = call.from_user.id if call.from_user else 0
+        await _fetch_and_send_audio(
+            call.message,
+            uid,
+            query,
+            preferred_url=sc_url if code == "mp3" else None,
+            info=info if isinstance(info, dict) else None,
+            code=code,
+            kind=kind,
+            label=label,
+            has_local_src=has_local,
+        )
+    finally:
+        _INFLIGHT_DL.discard(inflight_key)
+
+
+@router.callback_query(F.data == "mf:dl")
+async def download_full_mp3(call: CallbackQuery, state: FSMContext) -> None:
+    await _download_recognized(call, state, code="mp3", kind="audio", label="نسخه کامل MP3 (با کاورآرت)")
+
+
+@router.callback_query(F.data == "mf:vid")
+async def download_music_video(call: CallbackQuery, state: FSMContext) -> None:
+    await _download_recognized(call, state, code="720", kind="video", label="موزیک ویدیو (MP4)")
+
+
+@router.callback_query(F.data == "mf:remix")
+async def find_remix_for_last(call: CallbackQuery, state: FSMContext) -> None:
+    query = (await state.get_data()).get("last_query")
+    if not query:
+        await call.answer("ابتدا آهنگی را ارسال یا جست‌وجو کنید.", show_alert=True)
+        return
+    await call.answer("در حال یافتن ریمیکس…")
+    if call.message:
+        await _handle_variant_query(call.message, state, query, "remix")
+
+
+@router.callback_query(F.data == "mf:ai")
+async def find_ai_for_last(call: CallbackQuery, state: FSMContext) -> None:
+    query = (await state.get_data()).get("last_query")
+    if not query:
+        await call.answer("ابتدا آهنگی را ارسال یا جست‌وجو کنید.", show_alert=True)
+        return
+    await call.answer("در حال یافتن نسخه هوش مصنوعی…")
+    if call.message:
+        await _handle_variant_query(call.message, state, query, "ai")
+
+
+@router.callback_query(F.data == "mf:local")
+async def open_local_dsp_menu(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    src_str = data.get("dsp_src")
+    orig_name = data.get("dsp_name") or "audio"
+    if not src_str or not Path(src_str).exists():
+        await call.answer("فایل موقت منقضی شده؛ دوباره فایل را ارسال کنید.", show_alert=True)
+        return
+    await call.answer()
+    await call.message.answer(
+        step_card(
+            "🎚",
+            "ساخت ریمیکس یا افکت صوتی محلی",
+            [f"◈ فایل فعال: <code>{html.escape(orig_name)}</code>", "◉ یکی از سبک‌های زیر را انتخاب کنید:"],
+            "سبک پردازش صوتی را بزنید:",
+        ),
+        reply_markup=_local_dsp_kb("remix"),
+        parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data.startswith("mf:dsp_tab:"))
+async def switch_local_dsp_tab(call: CallbackQuery) -> None:
+    mode = call.data.split(":", 2)[2]
+    if mode not in ("remix", "ai"):
+        await call.answer()
+        return
+    await call.answer()
+    if call.message:
+        try:
+            await call.message.edit_reply_markup(reply_markup=_local_dsp_kb(mode))
+        except Exception:
+            pass
+
+
+@router.callback_query(F.data.startswith("mf:dsp:"))
+async def run_local_dsp_variant(call: CallbackQuery, state: FSMContext) -> None:
+    parts = call.data.split(":", 3)
+    mode = parts[2] if len(parts) > 2 else "remix"
+    preset = parts[3] if len(parts) > 3 else "slowed"
+    data = await state.get_data()
+    src_str = data.get("dsp_src")
+    wd_str = data.get("workdir")
+    orig_name = data.get("dsp_name") or "audio"
+    if not src_str or not wd_str or not Path(src_str).exists():
+        await call.answer("فایل موقت منقضی شده؛ دوباره فایل را ارسال کنید.", show_alert=True)
+        return
+    await call.answer("در حال پردازش صوت…")
+    uid = call.from_user.id if call.from_user else 0
+    status = await call.message.answer(f"{emoji('wait')} در حال ساخت خروجی صوتی…", parse_mode="HTML")
+    out_dir = Path(wd_str) / f"out_{mode}_{preset}"
+    try:
+        out, preset_label = await run_limited(
+            service.transform_audio_local, Path(src_str), out_dir, preset, mode=mode, user_id=uid
+        )
+        badge = "🎛 ریمیکس محلی" if mode == "remix" else "🤖 تبدیل هوش مصنوعی صوتی"
+        cap = (
+            f"{badge}: <b>{html.escape(preset_label)}</b>\n"
+            f"🔗 منبع: فایل ارسالی شما (<code>{html.escape(orig_name)}</code>) — پردازش محلی چنته."
+        )
+        await send_path(call.message, out, kind="audio", caption=cap)
+    except Exception as exc:
+        log.warning("music local dsp failed: %s", exc)
+        await call.message.answer(format_error_reply(emoji("error"), "ساخت خروجی صوتی ناموفق بود", exc), parse_mode="HTML")
+    finally:
+        cleanup(out_dir)
+        await safe_delete(status)

@@ -1,0 +1,665 @@
+"""Voice-to-text transcription (faster-whisper CPU int8 + GTCRN pre-clean), rich exports (.txt / .srt / .docx / .pdf), and Voice-to-Audio (MP3/M4A/WAV/FLAC)."""
+from __future__ import annotations
+
+import asyncio
+import gc
+import html
+import inspect
+import re
+import shutil
+import threading
+import wave
+from pathlib import Path
+from typing import Any
+
+from core.config import WHISPER_DIR, settings, tool
+from utils.http import is_public_http_url
+from utils.media_probe import normalize_persian, probe_media
+from utils.model_lifecycle import model_lifecycle
+from utils.proc import CommandError, run_cmd
+
+NAME = "voice_to_text"
+MAX_AUDIO_SECONDS = 1200  # 20-minute smooth local CPU safety guard
+
+LANG_AUTO = "🌐 خودکار"
+LANG_FA = "🇮🇷 فارسی"
+LANG_EN = "🇬🇧 انگلیسی"
+LANG_CODES: dict[str, str | None] = {LANG_AUTO: None, LANG_FA: "fa", LANG_EN: "en"}
+LANG_NAMES: dict[str, str] = {
+    "fa": "فارسی", "en": "انگلیسی", "ar": "عربی", "tr": "ترکی",
+    "de": "آلمانی", "fr": "فرانسوی", "ru": "روسی", "es": "اسپانیایی",
+}
+
+# Voice-to-Audio output formats
+AFMT_MP3 = "🎵 MP3 (محبوب و سازگار)"
+AFMT_M4A = "🎧 M4A (کیفیت بالا، کم‌حجم)"
+AFMT_WAV = "🎼 WAV (بدون افت کیفیت)"
+AFMT_FLAC = "💿 FLAC (بی‌افت و فشرده)"
+AUDIO_FORMAT_MAP: dict[str, str] = {
+    AFMT_MP3: "mp3",
+    AFMT_M4A: "m4a",
+    AFMT_WAV: "wav",
+    AFMT_FLAC: "flac",
+}
+AUDIO_FORMAT_LABELS: dict[str, str] = {v: k for k, v in AUDIO_FORMAT_MAP.items()}
+
+# Gentle VAD parameters (Silero VAD ONNX built into faster-whisper) preserving soft starts, endings & pauses
+GENTLE_VAD_PARAMS: dict[str, Any] = {
+    "threshold": 0.35,
+    "min_speech_duration_ms": 150,
+    "min_silence_duration_ms": 700,
+    "speech_pad_ms": 500,
+}
+
+# Language-specific conditioning prompts stabilize Persian script/ZWNJ and English punctuation at zero extra RAM
+LANG_INITIAL_PROMPTS: dict[str, str] = {
+    "fa": "سلام، این یک پیام صوتی به زبان فارسی با نگارش و نقطه‌گذاری صحیح است.",
+    "en": "Hello, this is a clear English voice message with proper punctuation.",
+}
+
+_model: Any = None
+_model_lock = threading.Lock()
+
+
+def is_model_loaded() -> bool:
+    return _model is not None
+
+
+def unload_model() -> bool:
+    """Release the cached Whisper model from RAM cleanly (useful for 8 GB VPS idle memory reclamation)."""
+    global _model
+    evicted = False
+    with _model_lock:
+        if _model is not None:
+            _model = None
+            evicted = True
+            gc.collect()
+    model_lifecycle.mark_unloaded("whisper")
+    return evicted
+
+
+model_lifecycle.register("whisper", unload_model)
+
+
+def format_lang(code: str) -> str:
+    name = LANG_NAMES.get((code or "").lower())
+    return f"{name} ({code})" if name else (code or "نامشخص")
+
+
+def format_mmss(seconds: float) -> str:
+    s = max(0, int(round(seconds)))
+    m, sec = divmod(s, 60)
+    return f"{m:02d}:{sec:02d}"
+
+
+def format_srt_time(seconds: float) -> str:
+    """Format seconds into exact SubRip timestamp `HH:MM:SS,mmm`."""
+    total_ms = max(0, int(round(float(seconds) * 1000)))
+    hrs, rem = divmod(total_ms, 3_600_000)
+    mins, rem = divmod(rem, 60_000)
+    secs, ms = divmod(rem, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+def _find_local_whisper_snapshot(model_name: str) -> Path | None:
+    """Locate an already-downloaded faster-whisper snapshot on disk so we never hit HuggingFace unnecessarily."""
+    direct = WHISPER_DIR / model_name
+    if direct.is_dir() and (direct / "model.bin").is_file():
+        return direct
+    repo_dir = WHISPER_DIR / f"models--Systran--faster-whisper-{model_name}" / "snapshots"
+    if repo_dir.is_dir():
+        for snap in sorted(repo_dir.iterdir(), reverse=True):
+            if snap.is_dir() and (snap / "model.bin").is_file():
+                return snap
+    return None
+
+
+def get_model():
+    """Load and cache faster-whisper int8 model inside ./models/whisper (8 GB RAM CPU-tuned, local-first)."""
+    global _model
+    if _model is None:
+        with _model_lock:
+            if _model is None:
+                from faster_whisper import WhisperModel
+
+                WHISPER_DIR.mkdir(parents=True, exist_ok=True)
+                threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 2)))
+                model_name = settings.whisper_model or "small"
+                snap = _find_local_whisper_snapshot(model_name)
+                if snap is None and model_name != "base":
+                    snap = _find_local_whisper_snapshot("base")
+                if snap is not None:
+                    _model = WhisperModel(
+                        str(snap),
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=threads,
+                        num_workers=1,
+                        local_files_only=True,
+                    )
+                else:
+                    _model = WhisperModel(
+                        model_name,
+                        device="cpu",
+                        compute_type="int8",
+                        cpu_threads=threads,
+                        num_workers=1,
+                        download_root=str(WHISPER_DIR),
+                    )
+    model_lifecycle.touch("whisper")
+    return _model
+
+
+async def download_audio_from_link(url: str, workdir: Path) -> Path:
+    """Download/extract audio from ANY public social, video, podcast, or direct audio URL (SSRF-safe)."""
+    from modules.downloader import service as dl_service
+    from modules.file_fetcher import service as ff_service
+
+    clean_url = (url or "").strip()
+    if not is_public_http_url(clean_url):
+        raise ValueError("private_or_invalid_url")
+
+    dl_dir = workdir / "link_dl"
+    dl_dir.mkdir(parents=True, exist_ok=True)
+
+    platform = dl_service.detect_platform(clean_url)
+    if platform:
+        files = await dl_service.download(clean_url, platform, "mp3", dl_dir)
+        if files and files[0].exists():
+            return files[0]
+
+    try:
+        yt_files = await asyncio.wait_for(
+            asyncio.to_thread(dl_service._download_blocking, clean_url, dl_dir / "yt", "mp3"),
+            timeout=150,
+        )
+        if yt_files and yt_files[0].exists():
+            return yt_files[0]
+    except Exception:
+        pass
+
+    fpath = await ff_service.download_file(clean_url, dl_dir / "direct")
+    if fpath and fpath.exists():
+        return fpath
+    raise RuntimeError("no audio stream found at link")
+
+
+async def prepare_audio(src: Path, outdir: Path) -> Path:
+    """Convert any voice/audio/video/video_note into 16kHz mono WAV with gentle denoise & loudness normalization."""
+    outdir.mkdir(parents=True, exist_ok=True)
+    wav = outdir / "audio.wav"
+    base = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(settings.ffmpeg_threads), "-i", str(src)]
+    filters = (
+        "highpass=f=70,afftdn=nf=-25,dynaudnorm=f=150:g=11:p=0.9",
+        "highpass=f=70,dynaudnorm=f=150:g=11:p=0.9",
+        None,
+    )
+    last_exc: Exception | None = None
+    for af in filters:
+        args = [*base, "-af", af, "-ar", "16000", "-ac", "1", "-vn", str(wav)] if af else [*base, "-ar", "16000", "-ac", "1", "-vn", str(wav)]
+        try:
+            await run_cmd(args, timeout=300)
+            if wav.exists() and wav.stat().st_size > 44:
+                return wav
+        except CommandError as exc:
+            last_exc = exc
+            continue
+    if last_exc:
+        raise last_exc
+    raise RuntimeError("empty audio track")
+
+
+async def convert_voice_to_audio(src: Path, outdir: Path, fmt: str = "mp3") -> tuple[Path, float]:
+    """Convert a Telegram voice note / audio / video / video_note into a clean, loudness-normalized playable audio file."""
+    code = (fmt or "mp3").lower()
+    if code not in AUDIO_FORMAT_LABELS:
+        raise ValueError(f"unsupported_audio_fmt:{code}")
+    info = await asyncio.to_thread(probe_media, src)
+    if info is not None and not info.has_audio:
+        raise ValueError("no_audio_stream")
+    if info is not None and info.duration > MAX_AUDIO_SECONDS:
+        raise ValueError(f"audio_too_long:{int(info.duration)}")
+
+    outdir.mkdir(parents=True, exist_ok=True)
+    out = outdir / f"{src.stem}.{code}"
+    codec_args = {
+        "mp3": ["-codec:a", "libmp3lame", "-b:a", "192k"],
+        "m4a": ["-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart"],
+        "wav": ["-c:a", "pcm_s16le"],
+        "flac": ["-c:a", "flac"],
+    }[code]
+    base = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(settings.ffmpeg_threads), "-i", str(src)]
+    try:
+        await run_cmd([*base, "-vn", "-af", "highpass=f=60,dynaudnorm=f=150:g=11:p=0.9", "-ar", "44100", *codec_args, str(out)], timeout=300)
+    except CommandError:
+        await run_cmd([*base, "-vn", "-ar", "44100", *codec_args, str(out)], timeout=300)
+    if not out.exists() or out.stat().st_size == 0:
+        raise RuntimeError("empty audio output")
+    out_info = await asyncio.to_thread(probe_media, out)
+    dur = out_info.duration if out_info else (info.duration if info else 0.0)
+    return out, dur
+
+
+def _wav_duration(wav_path: Path) -> float:
+    try:
+        with wave.open(str(wav_path), "rb") as w:
+            rate = w.getframerate()
+            return w.getnframes() / rate if rate else 0.0
+    except Exception:
+        return 0.0
+
+
+def _join_segments(segments: list[Any]) -> tuple[str, float, float]:
+    """Join all non-empty segments cleanly (newline on >=1.2s pause) and return (text, covered_sec, last_end)."""
+    parts: list[str] = []
+    prev_end: float | None = None
+    covered = 0.0
+    last_end = 0.0
+    for seg in segments:
+        txt = (getattr(seg, "text", None) or "").strip()
+        if not txt:
+            continue
+        start = getattr(seg, "start", None)
+        end = getattr(seg, "end", None)
+        if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+            if end > start:
+                covered += float(end - start)
+            last_end = max(last_end, float(end))
+            if parts and prev_end is not None and (start - prev_end) >= 1.2:
+                parts.append("\n" + txt)
+            else:
+                parts.append((" " if parts else "") + txt)
+            prev_end = float(end)
+        else:
+            parts.append((" " if parts else "") + txt)
+    return "".join(parts).strip(), covered, last_end
+
+
+def format_timestamped_segments(segments: list[Any], persian: bool = False) -> str:
+    """Format Whisper segments with clean `[MM:SS - MM:SS]` timestamps for export."""
+    lines: list[str] = []
+    for seg in segments:
+        txt = (getattr(seg, "text", None) or "").strip()
+        if not txt:
+            continue
+        if persian:
+            txt = normalize_persian(txt)
+        start = getattr(seg, "start", None)
+        end = getattr(seg, "end", None)
+        if isinstance(start, (int, float)) and isinstance(end, (int, float)):
+            lines.append(f"[{format_mmss(float(start))} - {format_mmss(float(end))}] {txt}")
+        else:
+            lines.append(txt)
+    return "\n".join(lines).strip()
+
+
+def format_srt_segments(segments: list[Any], *, persian: bool = False, fallback_text: str = "") -> str:
+    """Build a genuine, standards-compliant SubRip (`.srt`) subtitle document from Whisper segments."""
+    blocks: list[str] = []
+    idx = 0
+    for seg in segments:
+        txt = (getattr(seg, "text", None) or "").strip()
+        if not txt:
+            continue
+        if persian:
+            txt = normalize_persian(txt)
+        start = getattr(seg, "start", None)
+        end = getattr(seg, "end", None)
+        s_val = float(start) if isinstance(start, (int, float)) else idx * 4.0
+        e_val = float(end) if isinstance(end, (int, float)) and float(end) > s_val else s_val + 3.5
+        idx += 1
+        blocks.append(f"{idx}\n{format_srt_time(s_val)} --> {format_srt_time(e_val)}\n{txt}")
+    if blocks:
+        return "\n\n".join(blocks) + "\n"
+    # Graceful fallback when only plain text is available
+    clean = (fallback_text or "").strip()
+    if not clean:
+        return ""
+    raw_lines = [ln.strip() for ln in clean.splitlines() if ln.strip()]
+    for i, ln in enumerate(raw_lines):
+        if persian:
+            ln = normalize_persian(ln)
+        s_val = i * 4.0
+        e_val = s_val + 3.8
+        blocks.append(f"{i + 1}\n{format_srt_time(s_val)} --> {format_srt_time(e_val)}\n{ln}")
+    return "\n\n".join(blocks) + "\n"
+
+
+# ---------- Real Document Exporters (.docx & .pdf with Persian RTL + English LTR support) ----------
+
+def _has_persian(text: str) -> bool:
+    return bool(re.search(r"[\u0600-\u06FF]", text or ""))
+
+
+def _set_docx_paragraph_rtl(paragraph) -> None:
+    """Apply native OOXML `<w:bidi/>` RTL flag so Persian paragraphs align and flow properly in MS Word & LibreOffice."""
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+    from docx.oxml import OxmlElement
+
+    paragraph.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    pPr = paragraph._p.get_or_add_pPr()
+    if pPr.find("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}bidi") is None:
+        pPr.append(OxmlElement("w:bidi"))
+
+
+def export_docx(
+    text: str,
+    out_path: Path,
+    *,
+    title: str = "متن استخراج‌شده از صوت",
+    lang_label: str = "",
+    is_persian: bool | None = None,
+) -> Path:
+    """Generate a clean, RTL/LTR-aware Word document (`.docx`) from a transcript."""
+    from docx import Document
+    from docx.shared import Pt, RGBColor
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    rtl = _has_persian(text) if is_persian is None else is_persian
+    doc = Document()
+
+    normal = doc.styles["Normal"]
+    normal.font.name = "Tahoma" if rtl else "Calibri"
+    normal.font.size = Pt(11.5)
+
+    h = doc.add_heading(title or "Transcript", level=1)
+    if rtl or _has_persian(title):
+        _set_docx_paragraph_rtl(h)
+
+    if lang_label:
+        meta_p = doc.add_paragraph()
+        r = meta_p.add_run(f"زبان تشخیص‌داده‌شده: {lang_label}" if rtl else f"Detected Language: {lang_label}")
+        r.font.size = Pt(9.5)
+        r.font.color.rgb = RGBColor(0x66, 0x66, 0x66)
+        if rtl:
+            _set_docx_paragraph_rtl(meta_p)
+
+    for line in (text or "").splitlines():
+        clean = line.strip()
+        if not clean:
+            continue
+        p = doc.add_paragraph(clean)
+        p.paragraph_format.space_after = Pt(6)
+        if _has_persian(clean) or rtl:
+            _set_docx_paragraph_rtl(p)
+
+    foot = doc.add_paragraph()
+    rf = foot.add_run("استخراج‌شده توسط ربات چنته (@ChantehTools_bot)")
+    rf.font.size = Pt(8.5)
+    rf.font.color.rgb = RGBColor(0x88, 0x88, 0x88)
+    _set_docx_paragraph_rtl(foot)
+
+    doc.save(str(out_path))
+    return out_path
+
+
+def _find_persian_ttf() -> tuple[Path, str] | None:
+    """Locate a Persian/Arabic-capable TrueType font across Windows & Linux VPS."""
+    candidates = (
+        Path("C:/Windows/Fonts/tahoma.ttf"),
+        Path("C:/Windows/Fonts/arial.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/noto/NotoNaskhArabic-Regular.ttf"),
+        Path("/usr/share/fonts/truetype/vazir/Vazir.ttf"),
+        Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+        Path("/usr/share/fonts/truetype/freefont/FreeSans.ttf"),
+    )
+    for fp in candidates:
+        if fp.is_file():
+            return fp.parent, fp.name
+    return None
+
+
+def export_pdf(
+    text: str,
+    out_path: Path,
+    *,
+    title: str = "متن استخراج‌شده از صوت",
+    lang_label: str = "",
+    is_persian: bool | None = None,
+) -> Path:
+    """Generate a crisp, multi-page, selectable UTF-8 RTL/LTR PDF via PyMuPDF HarfBuzz Story + font subsetting."""
+    import pymupdf as fitz
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    rtl = _has_persian(text) if is_persian is None else is_persian
+    direction = "rtl" if rtl else "ltr"
+    align = "right" if rtl else "left"
+
+    font_found = _find_persian_ttf()
+    archive = fitz.Archive(str(font_found[0])) if font_found else None
+    font_face = (
+        f'@font-face {{ font-family: "ChantehDoc"; src: url("{font_found[1]}"); }}\n'
+        if font_found
+        else ""
+    )
+    css = (
+        f"{font_face}"
+        f'body {{ font-family: "ChantehDoc", sans-serif; font-size: 11.5pt; line-height: 1.85; color: #1d2433; text-align: {align}; }}\n'
+        "h2 { font-size: 14.5pt; color: #0f172a; border-bottom: 1px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 10px; }\n"
+        ".meta { font-size: 9.5pt; color: #475569; margin-bottom: 14px; }\n"
+        "p { margin: 0 0 8px 0; }\n"
+        ".foot { font-size: 8.5pt; color: #64748b; margin-top: 18px; border-top: 1px solid #e2e8f0; padding-top: 6px; }\n"
+    )
+
+    paras = "".join(
+        f"<p>{html.escape(ln.strip())}</p>"
+        for ln in (text or "").splitlines()
+        if ln.strip()
+    )
+    meta_html = (
+        f'<div class="meta">{"زبان: " if rtl else "Language: "}{html.escape(lang_label)}</div>'
+        if lang_label
+        else ""
+    )
+    doc_html = (
+        f'<html><body dir="{direction}">'
+        f"<h2>{html.escape(title or 'Transcript')}</h2>"
+        f"{meta_html}"
+        f"{paras}"
+        '<div class="foot" dir="rtl">تهیه‌شده توسط ربات چنته (@ChantehTools_bot)</div>'
+        "</body></html>"
+    )
+
+    raw_tmp = out_path.with_name(f"{out_path.stem}_raw.pdf")
+    story = fitz.Story(html=doc_html, user_css=css, archive=archive)
+    writer = fitz.DocumentWriter(str(raw_tmp))
+    mediabox = fitz.paper_rect("a4")
+    where = mediabox + (44, 44, -44, -44)
+    more = 1
+    while more:
+        dev = writer.begin_page(mediabox)
+        more, _ = story.place(where)
+        story.draw(dev)
+        writer.end_page()
+    writer.close()
+    del writer
+    del story
+
+    # Subset embedded fonts & deflate streams so the output PDF stays super lightweight (~20-50 KB!)
+    try:
+        with fitz.open(str(raw_tmp)) as doc:
+            try:
+                doc.subset_fonts()
+            except Exception:
+                pass
+            doc.save(str(out_path), garbage=4, deflate=True)
+        raw_tmp.unlink(missing_ok=True)
+    except Exception:
+        shutil.move(str(raw_tmp), str(out_path))
+    return out_path
+
+
+# ---------- Whisper Inference Core ----------
+
+def _looks_repetitive(text: str) -> bool:
+    """Detect obvious Whisper hallucination loops (same 2-5 word phrase repeated >=5 times)."""
+    words = re.findall(r"\S+", text)
+    if len(words) < 10:
+        return False
+    for n in (2, 3, 4, 5):
+        if len(words) < n * 5:
+            continue
+        for offset in range(n):
+            streak = 1
+            for i in range(offset + n, len(words) - n + 1, n):
+                if words[i:i + n] == words[i - n:i]:
+                    streak += 1
+                    if streak >= 5:
+                        return True
+                else:
+                    streak = 1
+    return False
+
+
+def _load_wav_float32(wav_path: Path):
+    """Read our FFmpeg-prepared 16kHz mono 16-bit PCM WAV directly into float32 numpy array."""
+    import numpy as np
+
+    with wave.open(str(wav_path), "rb") as w:
+        if w.getnchannels() != 1 or w.getsampwidth() != 2 or w.getframerate() != 16000:
+            return str(wav_path)
+        frames = w.readframes(w.getnframes())
+    if not frames:
+        return np.zeros(0, dtype=np.float32)
+    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+
+
+def _call_transcribe(
+    model: Any,
+    wav_path: Path,
+    language: str | None,
+    vad_filter: bool,
+    *,
+    use_gtcrn: bool = True,
+) -> tuple[list[Any], Any]:
+    """Call model.transcribe with 8 GB RAM CPU-tuned, Persian/English-optimized options."""
+    kwargs: dict[str, Any] = {"language": language, "vad_filter": vad_filter}
+    try:
+        params = inspect.signature(model.transcribe).parameters
+    except (TypeError, ValueError):
+        params = {}
+    if "condition_on_previous_text" in params:
+        kwargs["condition_on_previous_text"] = False
+    if "beam_size" in params:
+        kwargs["beam_size"] = 3
+    if "no_speech_threshold" in params:
+        kwargs["no_speech_threshold"] = 0.6
+    if "compression_ratio_threshold" in params:
+        kwargs["compression_ratio_threshold"] = 2.4
+    if language and language in LANG_INITIAL_PROMPTS and "initial_prompt" in params:
+        kwargs["initial_prompt"] = LANG_INITIAL_PROMPTS[language]
+    if vad_filter and "vad_parameters" in params:
+        kwargs["vad_parameters"] = GENTLE_VAD_PARAMS
+
+    is_real_whisper = hasattr(model, "feature_extractor") or type(model).__name__ == "WhisperModel"
+    target_wav = wav_path
+    if is_real_whisper and use_gtcrn:
+        try:
+            from modules.noise_cancelling import service as nc_service
+
+            cleaned = wav_path.with_name(f"{wav_path.stem}_gtcrn.wav")
+            if cleaned.is_file() or nc_service.denoise_wav_gtcrn_fast(wav_path, cleaned):
+                target_wav = cleaned
+        except Exception:
+            target_wav = wav_path
+    audio_input: Any = _load_wav_float32(target_wav) if is_real_whisper else str(wav_path)
+    segments, info = model.transcribe(audio_input, **kwargs)
+    return list(segments), info
+
+
+_HALLUCINATION_TAILS = frozenset({
+    "ممنون از تماشای شما", "ممنون از تماشای شما.", "متشکرم از تماشای شما",
+    "زیرنویس فارسی", "thank you for watching.", "thank you for watching",
+    "thanks for watching!", "thanks for watching.", "subscribe to our channel.",
+})
+
+
+def _strip_hallucination_tails(text: str) -> str:
+    """Remove well-known standalone Whisper silent-tail boilerplate lines without harming real speech."""
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    while len(lines) > 1 and lines[-1].strip().lower() in _HALLUCINATION_TAILS:
+        lines.pop()
+    return "\n".join(lines).strip()
+
+
+def _transcribe_rich_blocking(wav_path: Path, language: str | None) -> dict[str, Any]:
+    model = get_model()
+    duration = _wav_duration(wav_path)
+
+    segs_vad, info = _call_transcribe(model, wav_path, language, vad_filter=True, use_gtcrn=True)
+    text_vad, covered_vad, last_end = _join_segments(segs_vad)
+    info_dur = getattr(info, "duration", None)
+    audio_dur = float(info_dur) if isinstance(info_dur, (int, float)) and info_dur > 0 else duration
+
+    need_full_pass = not text_vad
+    if not need_full_pass and audio_dur >= 4.0 and last_end > 0:
+        tail_missing = (audio_dur - last_end) >= 4.0
+        low_coverage = audio_dur <= 120.0 and (covered_vad / audio_dur) < 0.35
+        if tail_missing or low_coverage:
+            need_full_pass = True
+
+    chosen_segs = segs_vad
+    text = text_vad
+    if need_full_pass:
+        # Fall back to raw FFmpeg-prepared WAV (use_gtcrn=False) so quiet speech is never over-suppressed!
+        segs_full, info_full = _call_transcribe(model, wav_path, language, vad_filter=False, use_gtcrn=False)
+        text_full, _, _ = _join_segments(segs_full)
+        if text_full and (
+            not text_vad
+            or (len(text_full) > len(text_vad) * 1.15 and not _looks_repetitive(text_full))
+        ):
+            text, info, chosen_segs = text_full, info_full, segs_full
+
+    detected = getattr(info, "language", None) or (language or "unknown")
+    is_fa = detected == "fa" or _has_persian(text)
+    if is_fa:
+        text = normalize_persian(text)
+    text = _strip_hallucination_tails(text)
+    ts_text = format_timestamped_segments(chosen_segs, persian=is_fa)
+    srt_text = format_srt_segments(chosen_segs, persian=is_fa, fallback_text=text)
+    gc.collect()
+    return {
+        "text": text,
+        "language": detected,
+        "ts_text": ts_text,
+        "srt_text": srt_text,
+        "duration": audio_dur,
+    }
+
+
+def _transcribe_detailed_blocking(wav_path: Path, language: str | None) -> tuple[str, str, str, float]:
+    res = _transcribe_rich_blocking(wav_path, language)
+    return res["text"], res["language"], res["ts_text"], res["duration"]
+
+
+def _transcribe_blocking(wav_path: Path, language: str | None) -> tuple[str, str]:
+    res = _transcribe_rich_blocking(wav_path, language)
+    return res["text"], res["language"]
+
+
+async def _prepare_and_validate(src: Path, workdir: Path) -> Path:
+    info = await asyncio.to_thread(probe_media, src)
+    if info is not None and not info.has_audio:
+        raise ValueError("no_audio_stream")
+    if info is not None and info.duration > MAX_AUDIO_SECONDS:
+        raise ValueError(f"audio_too_long:{int(info.duration)}")
+    return await prepare_audio(src, workdir)
+
+
+async def transcribe(src: Path, workdir: Path, language: str | None = None) -> tuple[str, str]:
+    """Convert media to WAV via FFmpeg and transcribe with faster-whisper."""
+    wav = await _prepare_and_validate(src, workdir)
+    return await asyncio.to_thread(_transcribe_blocking, wav, language)
+
+
+async def transcribe_detailed(src: Path, workdir: Path, language: str | None = None) -> tuple[str, str, str, float]:
+    """Full transcription returning `(plain_text, detected_lang, timestamped_text, duration_sec)`."""
+    wav = await _prepare_and_validate(src, workdir)
+    return await asyncio.to_thread(_transcribe_detailed_blocking, wav, language)
+
+
+async def transcribe_rich(src: Path, workdir: Path, language: str | None = None) -> dict[str, Any]:
+    """Rich transcription returning `text`, `language`, `ts_text`, `srt_text`, and `duration`."""
+    wav = await _prepare_and_validate(src, workdir)
+    return await asyncio.to_thread(_transcribe_rich_blocking, wav, language)

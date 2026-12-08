@@ -1,0 +1,584 @@
+"""File Fetcher sub-agent: zero-friction direct URL / cloud / repo / app search + ClamAV + Limit Bypass delivery.
+
+UX contract:
+* Smart Button Separation: Reply keyboard carries ONLY navigation (Back blue / Home red).
+* Contextual controls (OS filter for app/release pages, ClamAV virus scan toggle, AB Download Manager,
+  search results, and download confirmation) live cleanly as neutral Inline buttons inside messages.
+* Large files (>49 MB up to 500 MB) and multi-part plans (>5 files) stream cleanly via `limit_bypass`.
+"""
+from __future__ import annotations
+
+import asyncio
+import html
+import inspect
+import logging
+import time
+from pathlib import Path
+
+from aiogram import F, Router
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+
+from core.emoji_helper import emoji
+from core.handlers import clear_state
+from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
+from modules.file_fetcher import service
+from utils import clam
+from utils.bot_ui import (
+    friendly_error as _ui_friendly_error,
+    glass_box,
+    register_ctx_payload,
+    related_actions_kb,
+    safe_clear_markup,
+    safe_delete,
+    safe_edit_text,
+    step_card,
+    tool_card,
+)
+from utils.http import is_public_http_url
+from utils.queue_manager import run_limited
+from utils.tg_files import (
+    MEDIA_FILTER,
+    FileTooBig,
+    cleanup,
+    human_size,
+    new_workdir,
+    save_incoming,
+    send_path,
+    with_signature,
+)
+
+log = logging.getLogger("chanteh.file_fetcher")
+router = Router(name="file_fetcher")
+LABEL = TOOL_LABELS["file_fetcher"]
+
+SCAN_OFF = "🛡 ویروس‌یابی ClamAV: خاموش"
+SCAN_ON = "🛡 ویروس‌یابی ClamAV: روشن ✅"
+BTN_ABDM = "⚡ AB Download Manager (رایگان)"
+ABDM_URL = "https://github.com/amir1376/ab-download-manager"
+
+_OS_ICONS: dict[str, str] = {
+    "windows": "💻 Windows",
+    "android": "🤖 Android",
+    "ios": "🍎 iOS",
+    "linux": "🐧 Linux",
+}
+
+
+class FetchSG(StatesGroup):
+    input = State()
+
+
+# ---------- Neutral Inline Keyboards (Strict Color Rule: style=None everywhere) ----------
+
+
+def hub_inline_kb(os_key: str = "windows", scan: bool = False) -> InlineKeyboardMarkup:
+    """Contextual inline dashboard inside the File Fetcher card (all buttons neutral)."""
+    os_keys = list(service.OS_LABELS)
+    os_rows: list[list[InlineKeyboardButton]] = []
+    for i in range(0, len(os_keys), 2):
+        row: list[InlineKeyboardButton] = []
+        for k in os_keys[i : i + 2]:
+            base = _OS_ICONS.get(k, service.OS_LABELS[k])
+            mark = "✓ " if k == os_key else ""
+            row.append(InlineKeyboardButton(text=f"{mark}{base}", callback_data=f"ff:os:{k}"))
+        os_rows.append(row)
+
+    os_rows.append([InlineKeyboardButton(text=SCAN_ON if scan else SCAN_OFF, callback_data="ff:scan")])
+    os_rows.append([InlineKeyboardButton(text=BTN_ABDM, callback_data="ff:abdm")])
+    return InlineKeyboardMarkup(inline_keyboard=os_rows)
+
+
+def abdm_inline_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [InlineKeyboardButton(text="📥 دریافت مستقیم آخرین نسخه در چنته", callback_data="ff:abdm_dl")],
+            [InlineKeyboardButton(text="🌐 مشاهده مخزن رسمی GitHub", url=ABDM_URL)],
+            [InlineKeyboardButton(text="↩️ بازگشت به دریافت فایل", callback_data="ff:home")],
+        ]
+    )
+
+
+def _confirm_kb(extra: list[list[InlineKeyboardButton]] | None = None) -> InlineKeyboardMarkup:
+    rows = list(extra or [])
+    rows.append(
+        [
+            InlineKeyboardButton(text="✅ دانلود و ارسال", callback_data="ff:go"),
+            InlineKeyboardButton(text="❌ انصراف", callback_data="ff:no"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+# ---------- Card Builders ----------
+
+
+def _hub_card_text(os_key: str = "windows", scan: bool = False) -> str:
+    os_name = service.OS_LABELS.get(os_key, "Windows")
+    scan_badge = "فعال (اسکن خودکار با ClamAV)" if scan else "غیرفعال"
+    return tool_card(
+        emoji("file"),
+        "دریافت فایل / File Fetcher",
+        "کافی است لینک مستقیم/ابری یا نام برنامه را بفرستید؛ فایل با نام دقیق و بدون افت دریافت و تحویل داده می‌شود.",
+        [
+            "<b>پشتیبانی مستقیم و ابری:</b> لینک مستقیم، Google Drive، MediaFire، Dropbox، OneDrive، HuggingFace، GitHub Releases، GitLab، PixelDrain و فایل‌های چندپارتی",
+            "<b>فایل‌های حجیم (تا ۵۰۰MB):</b> فایل‌های بزرگ‌تر از ۴۹MB به‌صورت خودکار بخش‌بندی و با تایمر حذف خودکار ارسال می‌شوند",
+            f"<b>تنظیمات فعلی:</b> سیستم‌عامل جست‌وجو: <code>{os_name}</code>  |  ویروس‌یابی: <b>{scan_badge}</b>",
+        ],
+        "لینک‌های نیازمند ورود به حساب یا دارای کپچا قابل دریافت نیستند (اسکن فایل ارسالی تا ۲۰MB).",
+        "لینک دانلود (تک یا چندپارتی) یا نام برنامه مورد نظر را بفرستید:",
+    )
+
+
+async def _show_hub(message: Message, state: FSMContext) -> None:
+    data = await state.get_data()
+    os_key = data.get("os") or "windows"
+    scan = bool(data.get("scan", False))
+    await state.update_data(os=os_key, scan=scan)
+    await state.set_state(FetchSG.input)
+    # Reply keyboard holds ONLY navigation (Back / Home)
+    await message.answer(
+        _hub_card_text(os_key, scan),
+        reply_markup=grid([]),
+        parse_mode="HTML",
+    )
+    await message.answer(
+        step_card(
+            "⚙️",
+            "تنظیمات سریع دریافت فایل",
+            [
+                "◈ برای جست‌وجوی برنامه یا صفحات GitHub، سیستم‌عامل خود را از دکمه‌های شیشه‌ای زیر انتخاب کنید.",
+                "◉ برای لینک مستقیم فایل (PDF، ZIP، ویدیو، سند و…) نیازی به تغییر سیستم‌عامل نیست؛ مستقیم لینک را بفرستید.",
+            ],
+        ),
+        reply_markup=hub_inline_kb(os_key, scan),
+        parse_mode="HTML",
+    )
+
+
+@router.message(F.text == LABEL)
+async def open_tool(message: Message, state: FSMContext) -> None:
+    await clear_state(state)
+    await state.update_data(os="windows", scan=False)
+    await _show_hub(message, state)
+
+
+# ---------- Inline Dashboard Callbacks ----------
+
+
+@router.callback_query(F.data == "ff:home")
+async def cb_hub_home(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer()
+    data = await state.get_data()
+    os_key = data.get("os") or "windows"
+    scan = bool(data.get("scan", False))
+    if call.message:
+        await safe_edit_text(
+            call.message,
+            step_card(
+                "⚙️",
+                "تنظیمات سریع دریافت فایل",
+                [
+                    f"◈ سیستم‌عامل فعال: <b>{service.OS_LABELS.get(os_key, 'Windows')}</b>",
+                    f"◉ ویروس‌یابی ClamAV: <b>{'روشن' if scan else 'خاموش'}</b>",
+                ],
+                "لینک فایل یا نام برنامه را در چت ارسال کنید:",
+            ),
+            reply_markup=hub_inline_kb(os_key, scan),
+            parse_mode="HTML",
+        )
+
+
+@router.callback_query(F.data.startswith("ff:os:"))
+async def cb_pick_os(call: CallbackQuery, state: FSMContext) -> None:
+    os_key = call.data.split(":", 2)[2]
+    if os_key not in service.OS_LABELS:
+        await call.answer("سیستم‌عامل نامعتبر است.", show_alert=True)
+        return
+    await state.update_data(os=os_key)
+    scan = bool((await state.get_data()).get("scan", False))
+    await call.answer(f"سیستم‌عامل روی {service.OS_LABELS[os_key]} تنظیم شد ✅")
+    if call.message:
+        await safe_edit_text(
+            call.message,
+            step_card(
+                "⚙️",
+                "تنظیمات سریع دریافت فایل",
+                [
+                    f"◈ سیستم‌عامل فعال: <b>{service.OS_LABELS[os_key]}</b>",
+                    f"◉ ویروس‌یابی ClamAV: <b>{'روشن' if scan else 'خاموش'}</b>",
+                ],
+                "حالا لینک دانلود یا نام برنامه را بفرستید:",
+            ),
+            reply_markup=hub_inline_kb(os_key, scan),
+            parse_mode="HTML",
+        )
+
+
+@router.callback_query(F.data == "ff:scan")
+async def cb_toggle_scan(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    scan = not bool(data.get("scan", False))
+    os_key = data.get("os") or "windows"
+    await state.update_data(scan=scan)
+    await call.answer("ویروس‌یابی فعال شد ✅" if scan else "ویروس‌یابی غیرفعال شد")
+    if call.message:
+        await safe_edit_text(
+            call.message,
+            step_card(
+                "⚙️",
+                "تنظیمات سریع دریافت فایل",
+                [
+                    f"◈ سیستم‌عامل فعال: <b>{service.OS_LABELS.get(os_key, 'Windows')}</b>",
+                    f"◉ ویروس‌یابی ClamAV: <b>{'روشن (فایل‌های دریافتی و ارسالی اسکن می‌شوند)' if scan else 'خاموش'}</b>",
+                ],
+                "لینک فایل، نام برنامه یا فایل مورد نظر برای اسکن را بفرستید:",
+            ),
+            reply_markup=hub_inline_kb(os_key, scan),
+            parse_mode="HTML",
+        )
+
+
+@router.callback_query(F.data == "ff:abdm")
+async def cb_open_abdm(call: CallbackQuery) -> None:
+    await call.answer()
+    if call.message:
+        await safe_edit_text(
+            call.message,
+            step_card(
+                "⚡",
+                "AB Download Manager (رایگان و متن‌باز)",
+                [
+                    "◈ دانلود منیجر سریع و مدرن (جایگزین رایگان IDM) برای مدیریت و افزایش سرعت دانلود فایل‌های حجیم و چندپارتی.",
+                    "◉ پشتیبانی از دانلود چندرشته‌ای، صف دانلود، افزونه مرورگر و نسخه‌های رسمی <b>Windows</b> و <b>Linux</b>.",
+                    f'🔗 مخزن رسمی: <a href="{ABDM_URL}">amir1376/ab-download-manager</a>',
+                ],
+                "می‌توانید آخرین نسخه را مستقیم همین‌جا دریافت کنید یا صفحه رسمی را باز کنید:",
+            ),
+            reply_markup=abdm_inline_kb(),
+            parse_mode="HTML",
+        )
+
+
+@router.callback_query(F.data == "ff:abdm_dl")
+async def fetch_abdm_latest(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer("در حال بررسی آخرین نسخه AB Download Manager…")
+    os_key = (await state.get_data()).get("os") or "windows"
+    if os_key not in ("windows", "linux"):
+        os_key = "windows"
+    status = await call.message.answer(
+        f"{emoji('wait')} در حال بررسی آخرین نسخه در GitHub ({service.OS_LABELS[os_key]})…",
+        parse_mode="HTML",
+    )
+    try:
+        plan = await service.plan_from_url(ABDM_URL, os_key)
+    except Exception:
+        await call.message.answer(
+            f"{emoji('error')} دریافت خودکار نسخه ممکن نشد؛ مستقیم از صفحه GitHub دانلود کنید:\n{ABDM_URL}",
+            parse_mode="HTML",
+        )
+        return
+    finally:
+        await safe_delete(status)
+    await _show_plan(call.message, state, plan)
+
+
+# ---------- Plan & Input Resolution ----------
+
+
+def _friendly_fetch_error(exc: Exception) -> str:
+    low = str(exc).lower()
+    if "404" in low or "not found" in low:
+        return "لینک مورد نظر پیدا نشد یا حذف شده است (404)."
+    if "403" in low or "401" in low or "forbidden" in low or "unauthorized" in low:
+        return "دسترسی به این لینک مسدود است یا نیاز به ورود دارد."
+    return _ui_friendly_error(exc)
+
+
+async def _show_plan(message: Message, state: FSMContext, plan: list[dict], failed_count: int = 0) -> None:
+    if not plan:
+        await message.answer(
+            f"{emoji('error')} فایل قابل دانلودی در این آدرس پیدا نشد (اگر صفحه برنامه است، سیستم‌عامل را از پنل شیشه‌ای تغییر دهید).",
+            parse_mode="HTML",
+        )
+        return
+    order = service.order_parts([p["name"] for p in plan])
+    plan = [plan[i] for i in order]
+    await state.update_data(plan=plan)
+    lines = [
+        f"• <code>{html.escape(p['name'])}</code>" + (f" ({human_size(p['size'])})" if p.get("size") else "")
+        for p in plan[:15]
+    ]
+    if len(plan) > 15:
+        lines.append(f"• و {len(plan) - 15} فایل دیگر…")
+    if any((p.get("size") or 0) > 49 * 1024 * 1024 for p in plan):
+        lines.append("")
+        lines.append("📦 فایل‌های بزرگ‌تر از ۴۹MB به‌صورت خودکار بخش‌بندی و با تایمر حذف خودکار تحویل داده می‌شوند.")
+    if failed_count:
+        lines.append(f"⚠️ {failed_count} لینک قابل بررسی نبود و رد شد.")
+    await message.answer(
+        step_card("📋", f"فایل‌های آماده دریافت ({len(plan)} مورد)", lines, "آیا دانلود و ارسال آغاز شود؟"),
+        reply_markup=_confirm_kb(),
+        parse_mode="HTML",
+    )
+
+
+@router.message(FetchSG.input, F.text, ~F.text.in_(MENU_TEXTS))
+async def handle_input(message: Message, state: FSMContext) -> None:
+    text = (message.text or "").strip()
+    if not text:
+        return
+    data = await state.get_data()
+    os_key = data.get("os") or "windows"
+    urls = service.extract_urls(text)
+    if urls:
+        safe_urls = [u for u in urls if is_public_http_url(u)]
+        if not safe_urls:
+            await message.answer(
+                f"{emoji('error')} آدرس‌های داخلی یا خصوصی مجاز نیستند؛ لطفاً یک لینک عمومی معتبر بفرستید.",
+                parse_mode="HTML",
+            )
+            return
+        urls = safe_urls
+
+    status = await message.answer(f"{emoji('wait')} در حال بررسی…", parse_mode="HTML")
+    try:
+        if urls:
+            failed = 0
+            if len(urls) == 1:
+                plan = await service.plan_from_url(urls[0], os_key)
+            else:
+                plan = []
+                for u in urls[:20]:
+                    try:
+                        plan += (await service.plan_from_url(u, os_key))[:1]
+                    except Exception as exc:
+                        log.warning("fetch multi-url probe failed %s: %s", u, exc)
+                        failed += 1
+            await _show_plan(message, state, plan, failed_count=failed)
+        else:
+            if len(text) < 2:
+                await message.answer(f"{emoji('error')} لطفاً لینک کامل یا نام دقیق‌تری بفرستید.", parse_mode="HTML")
+                return
+            results = [r for r in await service.search_web(text, os_key) if r.get("href")]
+            if not results:
+                await message.answer(
+                    f"{emoji('error')} نتیجه‌ای برای «{html.escape(text[:60])}» در نسخه {service.OS_LABELS.get(os_key, os_key)} پیدا نشد.",
+                    parse_mode="HTML",
+                )
+                return
+            await state.update_data(results=results)
+            rows = [
+                [InlineKeyboardButton(text=f"📦 {(r['title'] or r['href'])[:56]}", callback_data=f"ff:r:{i}")]
+                for i, r in enumerate(results)
+            ]
+            await message.answer(
+                step_card(
+                    "🔎",
+                    f"نتایج جست‌وجو ({service.OS_LABELS.get(os_key, os_key)})",
+                    [f"◈ {len(results)} منبع معتبر برای «{html.escape(text[:50])}» پیدا شد."],
+                    "یکی از نتایج زیر را انتخاب کنید:",
+                ),
+                reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+                parse_mode="HTML",
+            )
+    except Exception as exc:
+        log.warning("fetch plan failed: %s", exc)
+        hint = _friendly_fetch_error(exc)
+        if hint:
+            await message.answer(f"{emoji('error')} {hint}", parse_mode="HTML")
+        else:
+            await message.answer(
+                f"{emoji('error')} بررسی درخواست ناموفق بود:\n<code>{html.escape(str(exc)[-200:])}</code>",
+                parse_mode="HTML",
+            )
+    finally:
+        await safe_delete(status)
+
+
+# ---------- Uploaded File ClamAV Scan ----------
+
+
+def _scan_text(name: str, status: str, detail: str) -> str:
+    n = f"<code>{html.escape(name)}</code>"
+    body = {
+        "clean": f"{emoji('scan')} {n}\n✅ فایل پاک است و بدافزاری شناسایی نشد.",
+        "infected": f"{emoji('scan')} {n}\n🚨 آلوده شناسایی شد: <b>{html.escape(detail)}</b>",
+        "unavailable": f"{emoji('scan')} {n}\n⚠️ موتور ویروس‌یاب در دسترس نیست ({html.escape(detail)}).",
+    }.get(status, f"{emoji('scan')} {n}\n⚠️ خطا در اسکن: {html.escape(detail[-150:])}")
+    return with_signature(body)
+
+
+@router.message(FetchSG.input, MEDIA_FILTER)
+async def handle_upload_scan(message: Message, state: FSMContext) -> None:
+    from core.config import settings
+    from utils.queue_manager import PreviewModeIdle
+
+    if getattr(settings, "ui_preview_mode", False):
+        raise PreviewModeIdle("ui_preview_mode_active")
+    status = await message.answer(f"{emoji('wait')} در حال ویروس‌یابی فایل با ClamAV…", parse_mode="HTML")
+    uid = message.from_user.id if message.from_user else 0
+    workdir = new_workdir(uid)
+    try:
+        path = await save_incoming(message.bot, message, workdir)
+        scan_status, detail = await run_limited(clam.scan_file, path, user_id=uid)
+        await message.answer(_scan_text(path.name, scan_status, detail), parse_mode="HTML")
+    except FileTooBig:
+        await message.answer(f"{emoji('error')} حداکثر حجم فایل ارسالی برای اسکن مستقیم ۲۰MB است.", parse_mode="HTML")
+    finally:
+        cleanup(workdir)
+        await safe_delete(status)
+
+
+# ---------- Search Result Selection & Download Execution ----------
+
+
+async def _clear_markup(call: CallbackQuery) -> None:
+    await safe_clear_markup(call)
+
+
+@router.callback_query(F.data.startswith("ff:r:"))
+async def pick_result(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    results = data.get("results") or []
+    try:
+        i = int(call.data.split(":")[2])
+    except (IndexError, ValueError):
+        await call.answer("دکمه نامعتبر است.")
+        return
+    await call.answer()
+    if i < 0 or i >= len(results):
+        await call.message.answer(f"{emoji('error')} این فهرست منقضی شده؛ دوباره جست‌وجو کنید.", parse_mode="HTML")
+        return
+    status = await call.message.answer(f"{emoji('wait')} در حال بررسی صفحه دانلود…", parse_mode="HTML")
+    try:
+        plan = await service.plan_from_url(results[i]["href"], data.get("os", "windows"))
+    except Exception as exc:
+        hint = _friendly_fetch_error(exc)
+        await call.message.answer(
+            f"{emoji('error')} {hint or html.escape(str(exc)[-150:])}",
+            parse_mode="HTML",
+        )
+        return
+    finally:
+        await safe_delete(status)
+    await _show_plan(call.message, state, plan)
+
+
+@router.callback_query(F.data == "ff:no")
+async def cancel(call: CallbackQuery, state: FSMContext) -> None:
+    await state.update_data(plan=[])
+    await call.answer("لغو شد")
+    await _clear_markup(call)
+
+
+def _supported_dl_kwargs(func, **kwargs) -> dict:
+    try:
+        params = inspect.signature(func).parameters
+    except (TypeError, ValueError):
+        return {}
+    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        return kwargs
+    return {k: v for k, v in kwargs.items() if k in params}
+
+
+@router.callback_query(F.data == "ff:go")
+async def go(call: CallbackQuery, state: FSMContext) -> None:
+    from core.config import settings
+    from utils.queue_manager import PreviewModeIdle
+
+    data = await state.get_data()
+    plan = data.get("plan") or []
+    if not plan:
+        await call.answer("این درخواست قبلاً اجرا یا لغو شده است.")
+        await _clear_markup(call)
+        return
+    if getattr(settings, "ui_preview_mode", False):
+        raise PreviewModeIdle("ui_preview_mode_active")
+    # Clear plan immediately to prevent duplicate downloads on rapid double-tap
+    await state.update_data(plan=[])
+    await call.answer("در حال شروع دانلود…")
+    await _clear_markup(call)
+
+    scan = bool(data.get("scan", False))
+    uid = call.from_user.id if call.from_user else 0
+    workdir = new_workdir(uid)
+    msg = call.message
+    status = await msg.answer(f"{emoji('wait')} در حال دانلود ({len(plan)} فایل)…", parse_mode="HTML")
+    last_edit = [0.0]
+    loop = asyncio.get_running_loop()
+
+    def _make_progress(label_name: str):
+        def _cb(done: int, total: int) -> None:
+            now = time.monotonic()
+            if now - last_edit[0] < 4.0 or not hasattr(status, "edit_text"):
+                return
+            last_edit[0] = now
+            short = html.escape(label_name[:40])
+            if total > 0:
+                pct = min(99, int(done * 100 / total))
+                txt = f"{emoji('wait')} دریافت <code>{short}</code>… {pct}% ({human_size(done)} / {human_size(total)})"
+            else:
+                txt = f"{emoji('wait')} دریافت <code>{short}</code>… ({human_size(done)})"
+            asyncio.run_coroutine_threadsafe(safe_edit_text(status, txt, parse_mode="HTML"), loop)
+        return _cb
+
+    try:
+        from utils import limit_bypass
+
+        downloaded_paths: list[Path] = []
+        for item in plan:
+            try:
+                dl_kw = _supported_dl_kwargs(service.download_file, on_progress=_make_progress(item.get("name") or "file"))
+                path = await run_limited(service.download_file, item["url"], workdir, user_id=uid, **dl_kw)
+            except ValueError as exc:
+                parts = str(exc).split(":")
+                size = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
+                size_note = f" ({human_size(size)})" if size else ""
+                await msg.answer(
+                    f"{emoji('error')} «{html.escape(item['name'])}» بزرگ‌تر از سقف مجاز سرور است{size_note} و قابل دریافت نیست.",
+                    parse_mode="HTML",
+                )
+                continue
+            if scan:
+                scan_status, detail = await run_limited(clam.scan_file, path, user_id=uid)
+                await msg.answer(_scan_text(path.name, scan_status, detail), parse_mode="HTML")
+                if scan_status == "infected":
+                    path.unlink(missing_ok=True)
+                    continue
+            downloaded_paths.append(path)
+
+        if len(downloaded_paths) > limit_bypass.get_item_threshold():
+            await limit_bypass.deliver_files_sequenced(
+                msg,
+                downloaded_paths,
+                title=f"دریافت فایل ({len(downloaded_paths)} مورد)",
+                delete_after_send=True,
+            )
+        else:
+            for path in downloaded_paths:
+                fid, ftype = await send_path(msg, path, display_name=path.name)
+                if len(downloaded_paths) == 1 and fid:
+                    ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": path.name})
+                    await msg.answer(
+                        "✨  <b>فایل آماده است</b>\n\n"
+                        + glass_box([f"📄 <code>{html.escape(path.name)}</code>"]),
+                        reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]),
+                        parse_mode="HTML",
+                    )
+    except FileTooBig:
+        await msg.answer(f"{emoji('error')} حجم فایل بیش از سقف مجاز سرور است.", parse_mode="HTML")
+    except Exception as exc:
+        log.warning("fetch go failed: %s", exc)
+        hint = _friendly_fetch_error(exc)
+        if hint:
+            await msg.answer(f"{emoji('error')} {hint}", parse_mode="HTML")
+        else:
+            await msg.answer(
+                f"{emoji('error')} دانلود ناموفق بود:\n<code>{html.escape(str(exc)[-200:])}</code>",
+                parse_mode="HTML",
+            )
+    finally:
+        cleanup(workdir)
+        await safe_delete(status)

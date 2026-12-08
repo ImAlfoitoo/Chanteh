@@ -1,0 +1,40 @@
+[Unit]
+Description=Chanteh (@ChantehTools_bot) — Modular Open-Source Telegram Utility Bot
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=chanteh
+Group=chanteh
+WorkingDirectory=/opt/chanteh
+EnvironmentFile=/opt/chanteh/.env
+
+# Production 8 GB RAM / 60 GB SSD CPU-Only VPS Runtime Overrides
+Environment="PYTHONUNBUFFERED=1"
+Environment="PYTHONUTF8=1"
+Environment="UI_PREVIEW_MODE=0"
+Environment="WHISPER_MODEL=small"
+Environment="MAX_CONCURRENT_JOBS=2"
+Environment="AI_CPU_THREADS=4"
+Environment="FFMPEG_THREADS=2"
+Environment="MODEL_IDLE_TIMEOUT_SECONDS=900"
+
+ExecStart=/opt/chanteh/venv/bin/python /opt/chanteh/main.py
+Restart=always
+RestartSec=5
+TimeoutStopSec=30
+KillSignal=SIGINT
+
+# Hard Memory & Security Sandboxing (leaves >= 2 GB headroom for OS & CLI subprocesses)
+MemoryHigh=5G
+MemoryMax=6G
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/chanteh/database /opt/chanteh/logs /opt/chanteh/temp /opt/chanteh/models /opt/chanteh/clamdb
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,37 @@
+{
+  "mcpServers": {
+    "chanteh-workspace": {
+      "command": "C:\\Projects\\Chanteh\\venv\\Scripts\\python.exe",
+      "args": [
+        "-B",
+        "C:\\Projects\\Chanteh\\mcp_servers\\chanteh_workspace_mcp.py"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1"
+      }
+    },
+    "chanteh-research": {
+      "command": "C:\\Projects\\Chanteh\\venv\\Scripts\\python.exe",
+      "args": [
+        "-B",
+        "C:\\Projects\\Chanteh\\mcp_servers\\chanteh_research_mcp.py"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1"
+      }
+    },
+    "chanteh-vision": {
+      "command": "C:\\Projects\\Chanteh\\venv\\Scripts\\python.exe",
+      "args": [
+        "-B",
+        "C:\\Projects\\Chanteh\\mcp_servers\\chanteh_vision_mcp.py"
+      ],
+      "env": {
+        "PYTHONUNBUFFERED": "1",
+        "PYTHONUTF8": "1"
+      }
+    }
+  }
+}
