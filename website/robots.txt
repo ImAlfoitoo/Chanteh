@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://chanteh.ir/sitemap.xml
+Sitemap: https://chanteh.pages.dev/sitemap.xml

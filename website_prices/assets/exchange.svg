@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 124">
+  <defs>
+    <linearGradient id="jade" x2="1" y2="1"><stop stop-color="#c3ffe1"/><stop offset=".45" stop-color="#44dfb4"/><stop offset="1" stop-color="#038166"/></linearGradient>
+    <linearGradient id="edge"><stop stop-color="#129480"/><stop offset=".5" stop-color="#00483e"/><stop offset="1" stop-color="#20bca1"/></linearGradient>
+    <linearGradient id="gold" x2=".8" y2="1"><stop stop-color="#fffce0"/><stop offset=".46" stop-color="#ffdf69"/><stop offset="1" stop-color="#ed9221"/></linearGradient>
+    <linearGradient id="rim"><stop stop-color="#ab5509"/><stop offset=".4" stop-color="#ffdf63"/><stop offset=".8" stop-color="#bc6304"/><stop offset="1" stop-color="#ffe685"/></linearGradient>
+  </defs>
+  <ellipse cx="80" cy="101" rx="66" ry="17" fill="#046350" opacity=".13"/>
+  <g stroke-linejoin="round">
+    <path fill="url(#edge)" d="M10 76 80 46 150 76V87L80 118 10 87Z"/>
+    <path fill="url(#jade)" stroke="#caffed" d="M10 76 80 46 150 76 80 107Z"/>
+    <path fill="url(#edge)" d="M63 76V46L82 38 101 46V76L82 84ZM98 62V17L117 9 136 17V62L117 70Z"/>
+    <path fill="url(#jade)" d="M63 46 82 54V84L63 76ZM98 17 117 25V70L98 62Z"/>
+    <path fill="#a3ffe3" stroke="white" d="M63 46 82 38 101 46 82 54ZM98 17 117 9 136 17 117 25Z"/>
+  </g>
+  <g transform="translate(46 54) rotate(-19)">
+    <ellipse cx="8" rx="29" ry="35" fill="url(#rim)"/>
+    <ellipse rx="29" ry="35" fill="url(#gold)" stroke="#fff3aa" stroke-width="2"/>
+    <ellipse rx="23" ry="29" fill="none" stroke="#d78611" stroke-width="2"/>
+    <path d="M8-10C4-16-9-14-9-7S9-2 9 6-5 16-9 10M0-19V19" fill="none" stroke="#985007" stroke-width="5" stroke-linecap="round"/>
+  </g>
+  <path fill="#fff6a5" d="M79 4 82 14 91 17 82 20 79 30 76 20 67 17 76 14Z"/>
+</svg>

@@ -1,0 +1,81 @@
+// Pages adapter for the two read-only endpoints consumed by assets/data.js.
+const pairs = {
+  BTC: ['XXBTZUSD', 'بیت‌کوین'], ETH: ['XETHZUSD', 'اتریوم'], USDT: ['USDTZUSD', 'تتر'],
+  SOL: ['SOLUSD', 'سولانا'], XRP: ['XXRPZUSD', 'ریپل'], DOGE: ['XDGUSD', 'دوج‌کوین'], ADA: ['ADAUSD', 'کاردانو'],
+};
+const iran = {
+  USD: ['price_dollar_rl', 'دلار آزاد'], GOLD18: ['geram18', 'طلای ۱۸ عیار'], EMAMI: ['sekee', 'سکه امامی'],
+  USDT: ['crypto-tether-irr', 'تتر'], EUR: ['price_eur', 'یورو'], AED: ['price_aed', 'درهم'],
+  SILVER: ['silver_999', 'گرم نقره ۹۹۹'], HALF: ['nim', 'نیم سکه'],
+};
+const metals = { XAU: ['ons', 'اونس طلا'], XAG: ['silver', 'اونس نقره'], XPT: ['platinum', 'اونس پلاتین'], XPD: ['palladium', 'اونس پالادیوم'] };
+const kraken = 'https://api.kraken.com/0/public/';
+
+async function read(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(5000), cf: {cacheEverything: true, cacheTtl: 60} });
+  if (!response.ok) throw new Error('Market feed unavailable');
+  return JSON.parse((await response.text()).trim());
+}
+
+async function snapshot() {
+  const [local, tickers] = await Promise.all([
+    Promise.any([1, 2].map(async n => {
+      const { current } = await read(`https://call${n}.tgju.org/ajax.json`);
+      if (!current?.price_dollar_rl?.p) throw new Error('Missing rate');
+      return current;
+    })).catch(() => ({})),
+    read(kraken + 'Ticker?pair=XBTUSD,ETHUSD,USDTUSD,SOLUSD,XRPUSD,DOGEUSD,ADAUSD').then(r => r.result || {}).catch(() => ({})),
+  ]);
+  function quotes(items, domestic) {
+    const result = [];
+    for (const [code, [key, name]] of Object.entries(items)) {
+      const q = local[key];
+      const price = Number(String(q?.p).replaceAll(',', ''));
+      if (!(price > 0)) continue;
+      const updated_at = q.ts?.replace(' ', 'T') + '+03:30';
+      const age = Date.now() - Date.parse(updated_at);
+      if (!Number.isFinite(age) || age > 3 * 86400000) continue;
+      result.push({ code, name, updated_at, source: 'TGJU', stale: age > 86400000,
+        change_24h: Number(q.dp) * (q.dt === 'low' ? -1 : 1),
+        ...(domestic ? { price: price / 10 } : { price_usd: price }) });
+    }
+    return result;
+  }
+  const coins = [];
+  for (const [code, [pair, name]] of Object.entries(pairs)) {
+    const q = tickers[pair];
+    const price_usd = Number(q?.c?.[0]);
+    if (price_usd > 0) coins.push({code, name, price_usd, source: 'Kraken'});
+  }
+  // Use TGJU if Kraken cannot serve the edge location. Never mix chart sources.
+  const fallback = {BTC:'bitcoin', ETH:'ethereum', USDT:'tether', SOL:'solana', XRP:'ripple', DOGE:'dogecoin', ADA:'cardano', BNB:'binance-coin'};
+  for (const [code, slug] of Object.entries(fallback)) {
+    if (!coins.some(q => q.code === code)) coins.push(...quotes({[code]: [`crypto-${slug}`, pairs[code]?.[1] || 'بایننس کوین']}, false));
+  }
+  const everyday = quotes(iran, true), global = quotes(metals, false);
+  const complete = everyday.some(q => q.code === 'USD') && global.length && coins.length;
+  return { everyday, coins, metals: global, fetched_at: new Date().toISOString(), status: complete ? 'ok' : 'partial' };
+}
+
+async function history(params) {
+  const code = params.get('symbol'), days = Number(params.get('days'));
+  if (!Object.hasOwn(pairs, code) || params.get('source') !== 'Kraken' || ![1, 7, 30].includes(days)) return {status:'unavailable'};
+  const pair = pairs[code][0], interval = days === 1 ? 5 : days === 7 ? 60 : 240;
+  const { result } = await read(`${kraken}OHLC?pair=${pair}&interval=${interval}`);
+  const start = Date.now() - days * 86400000;
+  const points = (result?.[pair] || []).map(bar => [bar[0]*1000, Number(bar[4])]).filter(([time]) => time >= start);
+  return {status: points.length ? 'ok' : 'unavailable', currency:'USD', source:'Kraken', points};
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (!['/api/market', '/api/market/history'].includes(url.pathname)) return env.ASSETS.fetch(request);
+    try {
+      const data = url.pathname === '/api/market' ? await snapshot() : await history(url.searchParams);
+      return Response.json(data, {headers:{'Cache-Control':'public, max-age=30'}});
+    } catch {
+      return Response.json({status:'unavailable'});
+    }
+  },
+};

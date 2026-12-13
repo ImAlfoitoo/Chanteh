@@ -1,1075 +1,151 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="fa" dir="rtl">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>چنته | ربات تلگرام رایگان ابزارها، هوش مصنوعی آفلاین و رصد</title>
-  <meta name="description" content="ربات تلگرام چنته (@ChantehTools_bot)؛ ۱۹ ابزار رایگان شامل حذف نویز و Whisper آفلاین، عبور از سقف ۵۰MB تا ۵۰۰MB، تبدیل ۳۲ فرمت، آنتی‌ویروس و رصدگر هوشمند.">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ربات تلگرام چنته | تبدیل فایل و ویس به متن، قیمت ارز و جست‌وجوی فیلم</title>
+  <meta name="description" content="با ربات فارسی چنته در تلگرام، ویس را به متن تبدیل کنید، نویز صدا را کم کنید، فایل‌ها را تبدیل و فشرده کنید، قیمت ارز و طلا را ببینید و فیلم و سریال پیدا کنید.">
+  <meta name="theme-color" content="#09221e">
   <meta name="robots" content="index, follow, max-image-preview:large">
-  <meta name="theme-color" content="#091712">
-  <link rel="canonical" href="https://chanteh.ir/">
-  <link rel="alternate" hreflang="fa-IR" href="https://chanteh.ir/">
-  <link rel="icon" href="assets/chanteh-logo.jpg" type="image/jpeg">
-
-  <!-- OpenGraph -->
+  <link rel="alternate" hreflang="fa-IR" href="https://chanteh.pages.dev/">
+  <link rel="canonical" href="https://chanteh.pages.dev/">
+  <meta property="og:title" content="چنته | دستیار فارسی شما در تلگرام">
+  <meta property="og:description" content="ابزارها، ارز دیجیتال، فیلم و سریال و پشتیبانی در یک گفت‌وگوی تلگرامی">
+  <meta property="og:image" content="https://chanteh.pages.dev/assets/chanteh-logo.jpg">
+  <meta property="og:image:alt" content="نشان ربات تلگرام چنته">
+  <meta property="og:url" content="https://chanteh.pages.dev/">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="fa_IR">
-  <meta property="og:site_name" content="چنته — Chanteh">
-  <meta property="og:title" content="چنته | ربات تلگرام رایگان ابزارها، هوش مصنوعی آفلاین و رصد">
-  <meta property="og:description" content="۱۹ قابلیت رایگان و متن‌باز در یک ربات تلگرام فارسی: حذف نویز عصبی، صوت به متن Whisper، عبور از محدودیت ۵۰MB تا ۵۰۰MB، تبدیل ۳۲ فرمت، آنتی‌ویروس ClamAV و رصدگر هوشمند کانال‌ها.">
-  <meta property="og:url" content="https://chanteh.ir/">
-  <meta property="og:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
-  <meta property="og:image:width" content="640">
-  <meta property="og:image:height" content="640">
-  <meta property="og:image:alt" content="لوگوی درخت هوشمند ربات تلگرام چنته">
-
-  <!-- Twitter Card -->
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="چنته | ربات تلگرام رایگان ابزارها، هوش مصنوعی آفلاین و رصد">
-  <meta name="twitter:description" content="۱۹ قابلیت رایگان با هوش مصنوعی آفلاین در @ChantehTools_bot؛ از حذف نویز و Whisper فارسی تا عبور از سقف ۵۰MB و رصد هوشمند کانال‌ها.">
-  <meta name="twitter:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
-
-  <!-- Fonts: Vazirmatn (font-display: swap) -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-
+  <meta property="og:site_name" content="چنته">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="چنته | دستیار فارسی تلگرام">
+  <meta name="twitter:description" content="تبدیل فایل، پیاده‌سازی صدا، قیمت ارز و طلا و جست‌وجوی فیلم در تلگرام">
+  <meta name="twitter:image" content="https://chanteh.pages.dev/assets/chanteh-logo.jpg">
+  <link rel="icon" href="assets/mark.svg">
+  <link rel="preload" href="assets/fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="assets/styles.css">
-
-  <!-- Structured Data: SoftwareApplication + WebSite + FAQPage -->
+  <link rel="stylesheet" href="assets/glass.css">
+  <script defer src="assets/glass.js"></script>
+  <script src="assets/app.js" defer></script>
   <script type="application/ld+json">
-  {
-    "@context": "https://schema.org",
-    "@graph": [
-      {
-        "@type": "WebSite",
-        "@id": "https://chanteh.ir/#website",
-        "name": "چنته (Chanteh)",
-        "url": "https://chanteh.ir/",
-        "inLanguage": "fa-IR",
-        "description": "وب‌سایت رسمی معرفی و راهنمای تخصصی ربات تلگرام رایگان و متن‌باز چنته (@ChantehTools_bot)."
-      },
-      {
-        "@type": "SoftwareApplication",
-        "@id": "https://chanteh.ir/#software",
-        "name": "ربات تلگرام چنته (@ChantehTools_bot)",
-        "alternateName": "Chanteh Telegram Bot",
-        "applicationCategory": "UtilitiesApplication",
-        "operatingSystem": "Telegram, Android, iOS, Windows, macOS, Web",
-        "inLanguage": "fa",
-        "url": "https://t.me/ChantehTools_bot",
-        "image": "https://chanteh.ir/assets/chanteh-logo.jpg",
-        "description": "جعبه ابزار جامع، رایگان و متن‌باز تلگرام با ۵ بخش اصلی و ۱۹ قابلیت فعال شامل هوش مصنوعی آفلاین (حذف نویز DPDFNet2/GTCRN، صوت به متن Whisper فارسی، افزایش کیفیت تصویر ONNX)، عبور از محدودیت ۵۰ مگابایت تا ۵۰۰ مگابایت، تبدیل ۳۲ فرمت، آنتی‌ویروس ClamAV، ارز دیجیتال و طلا، فیلم و سریال و رصدگر هوشمند کانال‌ها.",
-        "offers": {
-          "@type": "Offer",
-          "price": "0",
-          "priceCurrency": "IRR"
-        },
-        "featureList": [
-          "دانلودر چندپلتفرمه یوتیوب، اینستاگرام، تیک‌تاک و ساندکلود",
-          "دریافت مستقیم فایل و اسکن آنتی‌ویروس ClamAV با بیش از ۳.۶۴ میلیون امضا",
-          "تبدیل ۳۲ فرمت خالص صوتی، ویدیویی، تصویری و سندی به همراه OCR فارسی",
-          "آرشیو ZIP/7z/RAR و موتور فشرده‌سازی هوشمند",
-          "بهینه‌ساز وب و تصاویر برای Core Web Vitals",
-          "هاب کیفیت و افزایش کیفیت تصویر با مدل‌های آفلاین ONNX",
-          "ارتقای ویدیو با FFmpeg و بهبود صدا با استاندارد EBU R128",
-          "حذف نویز عصبی صدا و ویدیو با DPDFNet2 48kHz و GTCRN",
-          "تبدیل ویس و صوت فارسی به متن با faster-whisper و ۵ فرمت خروجی",
-          "موزیک‌یاب چندمرحله‌ای، ترجمه هوشمند اسناد، QR Code و لینکسازی",
-          "قیمت لحظه‌ای ۳۴ ارز دیجیتال و طلا با نمودار ۷ روزه",
-          "جستجوی فیلم و سریال با اولویت دوبله و زیرنویس فارسی",
-          "رصدگر هوشمند کانال‌های تلگرام، RSS و وب‌سایت با جستجوی FTS5",
-          "عبور هوشمند از سقف ۵۰ مگابایت تلگرام تا ۵۰۰ مگابایت"
-        ]
-      },
-      {
-        "@type": "FAQPage",
-        "@id": "https://chanteh.ir/#faq",
-        "mainEntity": [
-          {
-            "@type": "Question",
-            "name": "آیا استفاده از تمام ۱۹ قابلیت ربات چنته کاملاً رایگان است؟",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "بله؛ تمام ۵ بخش اصلی و ۱۹ قابلیت فعال ربات @ChantehTools_bot صددرصد رایگان، بدون اشتراک پولی و بدون نیاز به APIهای تجاری طراحی شده‌اند و روی مدل‌های هوش مصنوعی آفلاین و موتورهای متن‌باز اجرا می‌شوند."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "چنته چگونه فایل‌های بزرگ‌تر از ۵۰ مگابایت (تا ۵۰۰ مگابایت) را در تلگرام ارسال می‌کند؟",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "موتور عبور از محدودیت چنته، فایل‌ها و ویدیوهای حجیم تا ۵۰۰ مگابایت را بدون افت کیفیت به‌صورت جریانی به قطعات امن ۴۵ مگابایتی تقسیم می‌کند یا پس از فشرده‌سازی هوشمند ارسال می‌نماید و فایل‌های موقت سرور پس از تحویل به‌طور خودکار پاک می‌شوند."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "حریم خصوصی فایل‌ها، ویس‌ها و اسناد ارسالی در چنته چگونه حفظ می‌شود؟",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "تمام پردازش‌های هوش مصنوعی مانند Whisper، حذف نویز عصبی، ارتقای تصویر ONNX و اسکن آنتی‌ویروس ClamAV به‌صورت محلی و آفلاین روی سرور چنته انجام می‌شود و به سرویس‌های ثالث ارسال نمی‌گردد. همچنین فضای موقت هر کاربر پس از اتمام عملیات به شکل خودکار و زمان‌بندی‌شده پاکسازی می‌شود."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "برای استفاده از رصدگر هوشمند کانال‌های تلگرام آیا نیاز به ورود با اکانت شخصی است؟",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "خیر؛ رصدگر هوشمند چنته کاملاً مستقل عمل می‌کند و هیچ نیازی به لاگین کردن با شماره تلفن، API_ID یا نشست شخصی تلگرام شما ندارد. کافی است آدرس کانال عمومی، فید RSS یا وب‌سایت را ثبت کنید تا پست‌ها با متن و رسانه کامل رصد و با موتور FTS5 جستجو شوند."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "کیفیت تبدیل ویس فارسی به متن و حذف نویز چنته چقدر دقیق است؟",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "در بخش صوت به متن از موتور faster-whisper با کوانتیزاسیون int8 و پشتیبانی کامل زبان فارسی استفاده می‌شود که خروجی را در ۵ قالب (پیام متنی، Word، PDF، TXT و زیرنویس SRT) تحویل می‌دهد. در بخش حذف نویز نیز مدل‌های عصبی DPDFNet2 48kHz و GTCRN صدای گوینده را از نویز محیطی به‌شکل شفاف تفکیک می‌کنند."
-            }
-          },
-          {
-            "@type": "Question",
-            "name": "آیا فایل‌های دانلودی قبل از تحویل از نظر بدافزار بررسی می‌شوند؟",
-            "acceptedAnswer": {
-              "@type": "Answer",
-              "text": "بله؛ ابزار دریافت فایل (File Fetcher) در چنته مجهز به موتور آنتی‌ویروس محلی ClamAV با پایگاه‌داده بیش از ۳.۶۴ میلیون امضای بدافزار است تا پیش از دانلود روی گوشی یا رایانه از سلامت فایل‌ها مطمئن شوید."
-            }
-          }
-        ]
-      }
-    ]
-  }
+    {"@context":"https://schema.org","@graph":[
+      {"@type":"FAQPage","@id":"https://chanteh.pages.dev/#faq","inLanguage":"fa-IR","mainEntity":[
+        {"@type":"Question","name":"آیا چنته رایگان است؟","acceptedAnswer":{"@type":"Answer","text":"بله، برای استفاده از بخش‌های معرفی‌شده فقط به حساب تلگرام نیاز داری."}},
+        {"@type":"Question","name":"آیا اسکن، سالم بودن فایل را تضمین می‌کند؟","acceptedAnswer":{"@type":"Answer","text":"خیر. ممکن است اسکنر تهدید تازه‌ای را تشخیص ندهد. پیش از باز کردن فایل، فرستنده و پسوند واقعی فایل را بررسی کن."}},
+        {"@type":"Question","name":"چطور تاریخچهٔ جست‌وجوی فیلم را پاک کنم؟","acceptedAnswer":{"@type":"Answer","text":"در «فیلم و سریال» وارد «آخرین جستجوها» شو و «پاک کردن تاریخچه» را بزن. فهرست‌های «دیده‌شده‌ها» و «دنبال‌شده‌ها» جداگانه مدیریت می‌شوند."}},
+        {"@type":"Question","name":"برای ویس فارسی کدام تنظیم زبان را انتخاب کنم؟","acceptedAnswer":{"@type":"Answer","text":"برای تشخیص زبان و رونویسی روی سرور چنته، «خودکار» را انتخاب کن. انتخاب دستی فارسی ممکن است صدا را به Groq بفرستد."}},
+        {"@type":"Question","name":"چطور دسترسی به یک بستهٔ اشتراکی را قطع کنم؟","acceptedAnswer":{"@type":"Answer","text":"در «ساخت لینک و اشتراک‌گذاری» به «لینک‌های من» برو، عنوان بسته را بررسی کن و «حذف دائم» را بزن."}},
+        {"@type":"Question","name":"قیمت‌ها برای معامله قابل اتکا هستند؟","acceptedAnswer":{"@type":"Answer","text":"نرخ‌ها از منابع بیرونی می‌آیند و ممکن است با تأخیر یا اختلاف نمایش داده شوند. برای معامله، نرخ نهایی را از صرافی یا فروشنده بپرس."}}
+      ]},
+      {"@type":"WebSite","name":"چنته","url":"https://chanteh.pages.dev/","inLanguage":"fa","about":{"@id":"https://chanteh.pages.dev/#bot"}},
+      {"@type":"SoftwareApplication","@id":"https://chanteh.pages.dev/#bot","name":"چنته","alternateName":"ChantehTools_bot","applicationCategory":"UtilitiesApplication","softwareRequirements":"Telegram","url":"https://chanteh.pages.dev/","sameAs":"https://t.me/ChantehTools_bot","image":"https://chanteh.pages.dev/assets/chanteh-logo.jpg","inLanguage":"fa","offers":{"@type":"Offer","price":0,"priceCurrency":"IRR"},"featureList":["تبدیل ویس به متن","تبدیل نوع فایل","ترجمه متن و فایل","قیمت ارز و طلا","جست‌وجوی فیلم و سریال","پشتیبانی"]}
+    ]}
   </script>
 </head>
 <body>
-  <a class="skip-link" href="#main-content">پرش به محتوای اصلی</a>
-
-  <!-- Sticky Glass Navigation -->
-  <header class="site-header">
-    <div class="container nav-inner">
-      <a class="brand-link" href="index.html" aria-label="صفحه اصلی چنته">
-        <span class="brand-avatar">
-          <img src="assets/chanteh-logo.jpg" alt="لوگوی ربات تلگرام چنته" width="44" height="44">
-        </span>
-        <span class="brand-text">
-          <span class="brand-name">چنته</span>
-          <span class="brand-sub ltr-inline" dir="ltr">@ChantehTools_bot</span>
-        </span>
-      </a>
-
-      <nav aria-label="ناوبری اصلی">
-        <ul class="nav-links">
-          <li><a href="#capabilities">امکانات (۱۹)</a></li>
-          <li><a href="#architecture">معماری و امنیت</a></li>
-          <li><a href="articles/index.html">مقالات</a></li>
-          <li><a href="#faq">سوالات متداول</a></li>
-        </ul>
-      </nav>
-
-      <div class="nav-actions">
-        <a class="btn btn-primary btn-sm nav-cta-desktop" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
-          شروع رایگان در تلگرام
-        </a>
-        <button class="menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="باز کردن منوی موبایل">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-            <path d="M4 7h16M4 12h16M4 17h16"/>
-          </svg>
-        </button>
-      </div>
+  <a class="skip-link" href="#main-content">پرش به محتوا</a>
+  <svg width="0" height="0" class="symbols" aria-hidden="true">
+    <symbol id="plane" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 11 21 3q2-.7 1.5 1.5L19 20q-.4 1.7-2 .6l-6-4.4-3 3 .5-5L18 6.8 7 13l-5-1q-1-.5 0-1"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M21 12H3m7-7-7 7 7 7"/></symbol>
+  </svg>
+  <header class="site-header"><div class="container nav-inner">
+    <a class="brand-link" href="./"><img src="assets/mark.svg" width="43" height="43" alt="">چنته</a>
+    <nav aria-label="ناوبری اصلی" id="mobile-drawer" class="home-nav">
+      <a href="#sections">بخش‌های ربات</a><a href="#capabilities">امکانات</a><a href="https://chanteh-prices.pages.dev/">بازار چنته</a><a href="articles/">راهنماها</a><a href="#faq">پرسش‌های متداول</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="theme" type="button" aria-label="حالت شب"></button>
+      <a class="btn btn-sm" href="https://t.me/ChantehTools_bot"><svg aria-hidden="true"><use href="#plane"/></svg>ورود به ربات</a>
+      <button class="menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="منو"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
     </div>
-  </header>
-
-  <!-- Mobile Navigation Drawer -->
-  <nav id="mobile-drawer" class="mobile-drawer" aria-label="منوی موبایل">
-    <ul>
-      <li><a href="#capabilities">۱۹ قابلیت فعال چنته</a></li>
-      <li><a href="#architecture">معماری، سرعت و حریم خصوصی</a></li>
-      <li><a href="articles/index.html">مقالات و راهنماهای تخصصی</a></li>
-      <li><a href="#faq">سوالات متداول</a></li>
-    </ul>
-    <a class="btn btn-primary" style="width: 100%;" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
-      شروع رایگان در تلگرام
-    </a>
-  </nav>
-
-  <main id="main-content">
-    <!-- Grand Hero Section -->
+  </div></header>
+  <main id="main-content" class="container" tabindex="-1">
     <section class="hero">
-      <div class="container">
-        <div class="hero-grid">
-          <div class="hero-content">
-            <span class="eyebrow">
-              <span class="eyebrow-dot" aria-hidden="true"></span>
-              جعبه ابزار هوشمند و متن‌باز تلگرام فارسی
-            </span>
-
-            <h1>
-              همه ابزارهای هوش مصنوعی، رسانه و رصد در یک
-              <span class="text-gold">چنته رایگان</span>
-            </h1>
-
-            <p class="lead">
-              ربات <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> پنج بخش اصلی و <strong>۱۹ قابلیت فعال و واقعی</strong> را با هوش مصنوعی آفلاین، عبور هوشمند از محدودیت ۵۰ مگابایت تا ۵۰۰ مگابایت و امنیت کامل ClamAV بدون نیاز به نصب هیچ برنامه اضافی مستقیماً در تلگرام در اختیار شما قرار می‌دهد.
-            </p>
-
-            <div class="hero-actions">
-              <a class="btn btn-primary" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
-                شروع رایگان در تلگرام
-              </a>
-              <a class="btn btn-secondary" href="#capabilities">
-                مشاهده ۱۹ قابلیت فعال
-              </a>
-            </div>
-
-            <div class="hero-handle-bar">
-              <span>آیدی رسمی ربات:</span>
-              <strong class="ltr-inline text-gold" dir="ltr">@ChantehTools_bot</strong>
-              <button class="copy-btn" type="button" data-copy-handle="@ChantehTools_bot">
-                کپی آیدی
-              </button>
-            </div>
-          </div>
-
-          <div class="hero-visual">
-            <div class="glass-panel medallion-stage">
-              <div class="logo-medallion">
-                <div class="logo-medallion-inner">
-                  <img
-                    src="assets/chanteh-logo.jpg"
-                    alt="نشان رسمی درخت مدارهای هوشمند ربات چنته"
-                    width="220"
-                    height="220"
-                    fetchpriority="high"
-                  >
-                </div>
-              </div>
-              <p style="margin-block-end: 6px; font-weight: 700; color: var(--text-ivory);">
-                یک ربات سبک، ۱۹ موتور تخصصی آفلاین و زنده
-              </p>
-              <p style="font-size: 0.86rem; margin-block-end: 0; color: var(--text-muted);">
-                مبتنی بر Python 3.12، aiogram 3، SQLite WAL و مدل‌های ONNX
-              </p>
-
-              <div class="hero-mini-stats" aria-label="آمار کلیدی چنته">
-                <div class="mini-stat">
-                  <span class="mini-stat-value">۱۹</span>
-                  <span class="mini-stat-label">قابلیت فعال</span>
-                </div>
-                <div class="mini-stat">
-                  <span class="mini-stat-value">۵۰۰MB</span>
-                  <span class="mini-stat-label">عبور از سقف</span>
-                </div>
-                <div class="mini-stat">
-                  <span class="mini-stat-value">۱۰۰٪</span>
-                  <span class="mini-stat-label">رایگان و آزاد</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Trust Badges Strip -->
-        <div class="trust-strip" aria-label="مزایای اصلی چنته">
-          <div class="glass-card trust-badge">
-            <span class="trust-icon" aria-hidden="true">🌿</span>
-            <div>
-              <strong>۱۰۰٪ رایگان و متن‌باز</strong>
-              <span>بدون اشتراک، بدون محدودیت پولی و بدون تبلیغات مزاحم</span>
-            </div>
-          </div>
-          <div class="glass-card trust-badge">
-            <span class="trust-icon" aria-hidden="true">🧠</span>
-            <div>
-              <strong>هوش مصنوعی آفلاین بدون API پولی</strong>
-              <span>اجرای محلی Whisper، DPDFNet2، GTCRN و ONNX</span>
-            </div>
-          </div>
-          <div class="glass-card trust-badge">
-            <span class="trust-icon" aria-hidden="true">⚡</span>
-            <div>
-              <strong>عبور هوشمند از سقف ۵۰MB تا ۵۰۰MB</strong>
-              <span>ارسال جریانی قطعات ۴۵MB بدون افت کیفیت فایل</span>
-            </div>
-          </div>
-          <div class="glass-card trust-badge">
-            <span class="trust-icon" aria-hidden="true">🛡️</span>
-            <div>
-              <strong>حریم خصوصی کامل و اسکن امنیتی</strong>
-              <span>آنتی‌ویروس ClamAV و حذف خودکار فایل‌های موقت</span>
-            </div>
-          </div>
+      <div>
+        <span class="intro"><i></i>ربات فارسی و رایگان تلگرام</span>
+        <h1>یه دنیا ابزار،<br>توی یه <em>چنته<svg viewBox="0 0 150 15" preserveAspectRatio="none" aria-hidden="true"><path d="M3 12Q55-3 147 6M39 13Q79 6 126 9"/></svg></em></h1>
+        <p>از صدای کلاس جزوه بگیر، چند عکس را به یک فایل PDF تبدیل کن یا قسمت بعدی سریالت را پیدا کن. برای همهٔ این کارها کافی است چنته را در تلگرام باز کنی.</p>
+        <div class="actions"><a class="btn btn-primary" href="https://t.me/ChantehTools_bot"><svg aria-hidden="true"><use href="#plane"/></svg>شروع رایگان در تلگرام</a><a class="btn" href="#capabilities">دیدن امکانات <svg aria-hidden="true"><use href="#arrow"/></svg></a></div>
+        <button class="copy" data-copy-handle="@ChantehTools_bot" aria-label="کپی شناسهٔ ربات @ChantehTools_bot"><bdi dir="ltr">@ChantehTools_bot</bdi><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M15 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10q0 2 3 2"/></svg></button>
+      </div>
+      <div class="scene" aria-hidden="true">
+        <div class="model">
+          <img class="art" src="assets/satchel.svg" width="620" height="500" alt="" fetchpriority="high">
+          <img class="orbit" src="assets/orbit.svg" width="620" height="500" alt="">
         </div>
       </div>
     </section>
-
-    <!-- 5 Main Sections Overview -->
-    <section class="section" aria-labelledby="sections-heading">
-      <div class="container">
-        <div class="section-header reveal">
-          <span class="eyebrow">ساختار منظم ۵ بخشی در منوی اصلی</span>
-          <h2 id="sections-heading">پنج بخش تخصصی، همیشه در دسترس شما</h2>
-          <p class="lead">
-            منوی اصلی <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> با طراحی تمیز و ایزوله، هر نیاز روزمره شما را در یک بخش مستقل و سریع دسته‌بندی کرده است.
-          </p>
-        </div>
-
-        <div class="pillars-grid reveal">
-          <article class="glass-card pillar-card">
-            <span class="pillar-emoji" aria-hidden="true">🧰</span>
-            <h3>ابزارها (۱۵ موتور)</h3>
-            <p>دانلودر، دریافت فایل و ClamAV، تبدیل ۳۲ فرمت، آرشیو، بهینه‌ساز وب، هاب کیفیت، حذف نویز، Whisper، ترجمه، موزیک‌یاب، QR و لینکسازی.</p>
-          </article>
-          <article class="glass-card pillar-card">
-            <span class="pillar-emoji" aria-hidden="true">💎</span>
-            <h3>ارز دیجیتال و طلا</h3>
-            <p>قیمت زنده ۳۴ رمزارز برتر، طلا و فلزات گران‌بها، بیشترین رشد بازار، نمودارهای ۷ روزه شیشه‌ای و مبدل هوشمند ارز.</p>
-          </article>
-          <article class="glass-card pillar-card">
-            <span class="pillar-emoji" aria-hidden="true">🎬</span>
-            <h3>فیلم و سریال</h3>
-            <p>جستجوی دقیق فیلم، سریال و انیمه با اولویت دوبله و زیرنویس فارسی (زرین‌فیلم و آینه‌های معتبر)، لیست پیگیری و سابقه تماشا.</p>
-          </article>
-          <article class="glass-card pillar-card">
-            <span class="pillar-emoji" aria-hidden="true">🔔</span>
-            <h3>رصدگر هوشمند</h3>
-            <p>رصد لحظه‌ای کانال‌های تلگرام، فیدهای RSS/Atom و وب‌سایت‌ها با جستجوی دقیق فارسی FTS5 و دریافت کامل متن و رسانه.</p>
-          </article>
-          <article class="glass-card pillar-card">
-            <span class="pillar-emoji" aria-hidden="true">💬</span>
-            <h3>پشتیبانی تیکتی</h3>
-            <p>ثبت و پیگیری ساختاریافته درخواست‌ها با امکان ارسال اسکرین‌شات، ذخیره در دیتابیس SQLite، پاسخ مستقیم ادمین و راهنما.</p>
-          </article>
-        </div>
+    <section id="sections" aria-labelledby="section-title">
+      <h2 id="section-title" class="center">توی چنته چی هست؟</h2>
+      <div class="pillars">
+        <a href="#capabilities" data-open="tools"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="3"/><path d="M8 7V5q0-2 2-2h4q2 0 2 2v2M2 12h20m-14-1v3m8-3v3"/></svg><h3>ابزارها</h3><p>۱۰ ابزار برای کار با فایل، عکس، صدا، ویدیو و متن</p></a>
+        <a href="#capabilities" data-open="market"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v17h18M6 14l5-5 3 3 7-7m-6 0h6v6M7 17v-1m5 1v-4m5 4v-3"/></svg><h3>ارز دیجیتال</h3><p>قیمت رمزارزها، طلا و ارز در بازار ایران، همراه با نمودار</p></a>
+        <a href="#capabilities" data-open="movies"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 6 18-4 1 4-18 4zm1 4h18v9q0 2-2 2H5q-2 0-2-2zm3-5 3 3m3-4 3 3"/><path d="m10 13 5 2.5-5 2.5z"/></svg><h3>فیلم و سریال</h3><p>جست‌وجوی فیلم و سریال، تماشای تریلر و پیگیری قسمت‌ها</p></a>
+        <a href="#capabilities" data-open="support"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 15v-4a9 9 0 0 1 18 0v5q0 5-6 5h-3"/><rect x="2" y="11" width="5" height="7" rx="2"/><rect x="17" y="11" width="5" height="7" rx="2"/></svg><h3>پشتیبانی</h3><p>راهنمای استفاده، ثبت پرسش و پیگیری پاسخ تیم چنته</p></a>
       </div>
     </section>
-
-    <!-- Interactive Showcase of All 19 Real Capabilities -->
-    <section id="capabilities" class="section" aria-labelledby="capabilities-heading">
-      <div class="container">
-        <div class="section-header reveal">
-          <span class="eyebrow">فهرست کامل و زنده قابلیت‌ها</span>
-          <h2 id="capabilities-heading">هر ۱۹ قابلیت فعال <span class="text-gold">چنته</span> را کاوش کنید</h2>
-          <p class="lead">
-            بر اساس دسته‌بندی فیلتر کنید یا نام ابزار، فرمت، مدل هوش مصنوعی یا نیاز خود را به فارسی یا انگلیسی جستجو نمایید.
-          </p>
-        </div>
-
-        <!-- Filter Tabs & Instant Search -->
-        <div class="glass-panel tools-controls reveal">
-          <div class="filter-tabs" role="group" aria-label="فیلتر دسته‌بندی قابلیت‌ها">
-            <button class="filter-tab is-active" type="button" data-filter="all" aria-pressed="true">همه (۱۹)</button>
-            <button class="filter-tab" type="button" data-filter="ai" aria-pressed="false">هوش مصنوعی آفلاین</button>
-            <button class="filter-tab" type="button" data-filter="media" aria-pressed="false">رسانه و دانلود</button>
-            <button class="filter-tab" type="button" data-filter="files" aria-pressed="false">فایل و سند</button>
-            <button class="filter-tab" type="button" data-filter="live" aria-pressed="false">بازار، فیلم و رصد</button>
-          </div>
-
-          <div class="search-row">
-            <div class="search-input-wrap">
-              <label class="sr-only" for="tools-search">جستجو میان ۱۹ قابلیت چنته</label>
-              <span class="search-icon" aria-hidden="true">🔍</span>
-              <input
-                id="tools-search"
-                class="search-input"
-                type="search"
-                placeholder="جستجو: مثلاً حذف نویز، Whisper، یوتیوب، آنتی‌ویروس، PDF، ارز، رصد کانال..."
-                autocomplete="off"
-              >
-            </div>
-            <span id="tools-count" class="results-count" aria-live="polite">نمایش ۱۹ از ۱۹ قابلیت فعال</span>
-          </div>
-        </div>
-
-        <!-- 19 Real Capabilities Grid -->
-        <div class="tools-grid" id="tools-grid">
-          <!-- 1. Downloader -->
-          <article class="glass-card tool-card" data-tool-card data-category="media" data-keywords="دانلودر downloader youtube instagram tiktok x twitter soundcloud ویدیو لینک">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">⬇️</span>
-              <span class="tool-badge">رسانه و دانلود</span>
-            </div>
-            <div>
-              <h3 class="tool-title">دانلودر چندپلتفرمه</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Downloader • Auto-Detect + oEmbed</p>
-            </div>
-            <p class="tool-desc">
-              دانلود مستقیم ویدیو و صوت از یوتیوب، اینستاگرام، تیک‌تاک، ایکس، ساندکلود و وب‌سایت‌ها با تشخیص خودکار پلتفرم، پیش‌نمایش و انتخاب کیفیت دلخواه تا ۵۰۰ مگابایت.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">YouTube / IG</span>
-              <span class="tool-tag">انتخاب کیفیت</span>
-              <span class="tool-tag">تا ۵۰۰MB</span>
-            </div>
-          </article>
-
-          <!-- 2. File Fetcher + ClamAV -->
-          <article class="glass-card tool-card" data-tool-card data-category="files" data-keywords="دریافت فایل file fetcher آنتی ویروس clamav google drive dropbox github gitlab huggingface امنیت بدافزار">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">📦</span>
-              <span class="tool-badge">فایل و سند</span>
-            </div>
-            <div>
-              <h3 class="tool-title">دریافت فایل و آنتی‌ویروس ClamAV</h3>
-              <p class="tool-en ltr-inline" dir="ltr">File Fetcher + ClamAV Antivirus</p>
-            </div>
-            <p class="tool-desc">
-              دریافت مستقیم لینک‌ها از گوگل‌درایو، دراپ‌باکس، گیت‌هاب ریلیز، گیت‌لب و هاگینگ‌فیس با فیلتر سیستم‌عامل و اسکن محلی آنتی‌ویروس ClamAV با ۳.۶۴ میلیون امضای بدافزار.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">ClamAV 3.64M</span>
-              <span class="tool-tag">GitHub / Drive</span>
-              <span class="tool-tag">فیلتر OS</span>
-            </div>
-          </article>
-
-          <!-- 3. Converter (32 formats + OCR) -->
-          <article class="glass-card tool-card" data-tool-card data-category="files" data-keywords="تبدیل فرمت converter 32 ocr تسرکت فارسی pdf docx mp3 mp4 webp png عکس سند">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🔄</span>
-              <span class="tool-badge">فایل و سند</span>
-            </div>
-            <div>
-              <h3 class="tool-title">تبدیل ۳۲ فرمت و OCR فارسی</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Converter • 32 Pure Formats + Tesseract OCR</p>
-            </div>
-            <p class="tool-desc">
-              تبدیل سریع و بدون افت کیفیت میان ۳۲ فرمت صوتی، ویدیویی، تصویری و سندی (PDF، Word، MP4، MP3، WebP و...) به همراه استخراج متن فارسی و انگلیسی از عکس با Tesseract OCR آفلاین.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">۳۲ فرمت خالص</span>
-              <span class="tool-tag">OCR فارسی</span>
-              <span class="tool-tag">LibreOffice</span>
-            </div>
-          </article>
-
-          <!-- 4. Archiver & Smart Compression -->
-          <article class="glass-card tool-card" data-tool-card data-category="files" data-keywords="آرشیو فشرده سازی archiver zip 7z rar کم حجم سازی هوشمند">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🗜️</span>
-              <span class="tool-badge">فایل و سند</span>
-            </div>
-            <div>
-              <h3 class="tool-title">آرشیو و فشرده‌سازی هوشمند</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Archive • ZIP / 7z / RAR + Smart Compress</p>
-            </div>
-            <p class="tool-desc">
-              باز کردن و ساخت فایل‌های فشرده ZIP، 7z و RAR (حتی فایل‌های رمزدار) به همراه موتور فشرده‌سازی هوشمند برای کاهش شدید حجم ویدیو، تصویر و PDF بدون افت محسوس کیفیت.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">ZIP / 7z / RAR</span>
-              <span class="tool-tag">کاهش حجم هوشمند</span>
-              <span class="tool-tag">7-Zip Engine</span>
-            </div>
-          </article>
-
-          <!-- 5. Web Optimizer -->
-          <article class="glass-card tool-card" data-tool-card data-category="files" data-keywords="بهینه ساز وب web optimizer core web vitals webp avif css js html سئو سرعت سایت">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🌐</span>
-              <span class="tool-badge">فایل و سند</span>
-            </div>
-            <div>
-              <h3 class="tool-title">بهینه‌ساز وب و تصاویر</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Web Optimizer • Core Web Vitals</p>
-            </div>
-            <p class="tool-desc">
-              بهینه‌سازی تخصصی تصاویر وب (تبدیل و فشرده‌سازی هوشمند WebP/AVIF و حذف متادیتای اضافی) و کوچک‌سازی کدهای وب برای ارتقای سرعت بارگذاری و امتیاز Core Web Vitals.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">Core Web Vitals</span>
-              <span class="tool-tag">WebP / AVIF</span>
-              <span class="tool-tag">بهینه‌سازی کد</span>
-            </div>
-          </article>
-
-          <!-- 6. Quality Hub -->
-          <article class="glass-card tool-card" data-tool-card data-category="media" data-keywords="هاب کیفیت quality hub ارتقا تصویر ویدیو صدا نویز">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">✨</span>
-              <span class="tool-badge">رسانه و دانلود</span>
-            </div>
-            <div>
-              <h3 class="tool-title">هاب جامع کیفیت رسانه</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Quality Hub • Unified Media Studio</p>
-            </div>
-            <p class="tool-desc">
-              دروازه یکپارچه ارتقای کیفیت در چنته که به‌طور هوشمند نوع فایل شما (عکس، ویدیو یا صوت) را تشخیص می‌دهد و بهترین خط لوله پردازشی را با تنظیمات آماده پیشنهاد می‌کند.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">تشخیص هوشمند</span>
-              <span class="tool-tag">استودیوی یکپارچه</span>
-              <span class="tool-tag">۴ زیرموتور</span>
-            </div>
-          </article>
-
-          <!-- 7. Image Quality (ONNX) -->
-          <article class="glass-card tool-card" data-tool-card data-category="ai" data-keywords="افزایش کیفیت تصویر image quality onnx realesrgan span espcn yunet عکس شفاف سازی بزرگنمایی هوش مصنوعی">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🖼️</span>
-              <span class="tool-badge">هوش مصنوعی آفلاین</span>
-            </div>
-            <div>
-              <h3 class="tool-title">افزایش کیفیت تصویر (ONNX)</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Image Quality • Real-ESRGAN / SPAN / YuNet</p>
-            </div>
-            <p class="tool-desc">
-              شفاف‌سازی، رفع تاری و افزایش وضوح تصاویر تا ۴ برابر با مدل‌های عصبی آفلاین Real-ESRGAN، SPAN، ESPCN و تشخیص دقیق چهره YuNet بدون ارسال تصویر به سرورهای خارجی.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">Real-ESRGAN x4</span>
-              <span class="tool-tag">SPAN / ESPCN</span>
-              <span class="tool-tag">YuNet Face</span>
-            </div>
-          </article>
-
-          <!-- 8. Video Quality -->
-          <article class="glass-card tool-card" data-tool-card data-category="media" data-keywords="ارتقای ویدیو video quality ffmpeg rtx vsr وضوح فیلم شفاف سازی">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🎞️</span>
-              <span class="tool-badge">رسانه و دانلود</span>
-            </div>
-            <div>
-              <h3 class="tool-title">ارتقای کیفیت ویدیو</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Video Quality • FFmpeg RTX-VSR Pipeline</p>
-            </div>
-            <p class="tool-desc">
-              بهبود وضوح فریم‌ها، کاهش نویز فشرده‌سازی و شارپنس تطبیقی ویدیوها با خط لوله بهینه‌شده FFmpeg الهام‌گرفته از فناوری RTX-VSR و کدگذاری استاندارد H.264.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">FFmpeg Pipeline</span>
-              <span class="tool-tag">شارپنس تطبیقی</span>
-              <span class="tool-tag">رفع آرتیفکت</span>
-            </div>
-          </article>
-
-          <!-- 9. Audio Quality -->
-          <article class="glass-card tool-card" data-tool-card data-category="media" data-keywords="بهبود صدا audio quality ebu r128 نرمال سازی پادکست مسترینگ ویس">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🎚️</span>
-              <span class="tool-badge">رسانه و دانلود</span>
-            </div>
-            <div>
-              <h3 class="tool-title">بهبود و مسترینگ صدا</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Audio Quality • 2-Pass EBU R128</p>
-            </div>
-            <p class="tool-desc">
-              تنظیم حرفه‌ای بلندی صدا با الگوریتم دوگذره استاندارد پخش EBU R128، متعادل‌سازی داینامیک و شفاف‌سازی فرکانس گفتار؛ ایده‌آل برای پادکست‌ها، دوره‌های آموزشی و ویس‌ها.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">EBU R128 دوگذره</span>
-              <span class="tool-tag">مسترینگ پادکست</span>
-              <span class="tool-tag">تعادل صدا</span>
-            </div>
-          </article>
-
-          <!-- 10. AI Noise Cancelling -->
-          <article class="glass-card tool-card" data-tool-card data-category="ai" data-keywords="حذف نویز عصبی noise cancelling sherpa onnx dpdfnet2 dpdfnet8 gtcrn صدا ویدیو ویس هوش مصنوعی">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🔇</span>
-              <span class="tool-badge">هوش مصنوعی آفلاین</span>
-            </div>
-            <div>
-              <h3 class="tool-title">حذف نویز عصبی صدا و ویدیو</h3>
-              <p class="tool-en ltr-inline" dir="ltr">AI Noise Cancelling • DPDFNet2 48kHz &amp; GTCRN</p>
-            </div>
-            <p class="tool-desc">
-              جداسازی فوق‌العاده تمیز صدای گوینده از همهمه خیابان، باد، فن و نویز میکروفون با مدل‌های آفلاین sherpa-onnx شامل DPDFNet2 48kHz باکیفیت استودیویی، DPDFNet8 و GTCRN.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">DPDFNet2 48kHz</span>
-              <span class="tool-tag">GTCRN / DPDFNet8</span>
-              <span class="tool-tag">صوت و ویدیو</span>
-            </div>
-          </article>
-
-          <!-- 11. Music Finder -->
-          <article class="glass-card tool-card" data-tool-card data-category="ai" data-keywords="موزیک یاب music finder shazam آهنگ تشخیص موزیک کاور id3 لیریک">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🎧</span>
-              <span class="tool-badge">هوش مصنوعی آفلاین</span>
-            </div>
-            <div>
-              <h3 class="tool-title">موزیک‌یاب چندمرحله‌ای</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Music Finder • Shazam + GTCRN + Whisper</p>
-            </div>
-            <p class="tool-desc">
-              یافتن نام آهنگ حتی از روی ویدیوهای پرنویز یا بخش کوتاه ویس؛ ترکیب Shazam با پیش‌پردازش حذف نویز GTCRN، تشخیص متن ترانه با Whisper و تکمیل خودکار تگ ID3 و کاور آلبوم.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">Shazam چندمرحله‌ای</span>
-              <span class="tool-tag">تگ ID3 و کاور</span>
-              <span class="tool-tag">متن آهنگ</span>
-            </div>
-          </article>
-
-          <!-- 12. QR Code -->
-          <article class="glass-card tool-card" data-tool-card data-category="files" data-keywords="کیوآر کد qr code ساخت اسکن بارکد لینک">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🔳</span>
-              <span class="tool-badge">فایل و سند</span>
-            </div>
-            <div>
-              <h3 class="tool-title">ساخت و اسکن QR Code</h3>
-              <p class="tool-en ltr-inline" dir="ltr">QR Code Studio • Generator &amp; Scanner</p>
-            </div>
-            <p class="tool-desc">
-              ساخت آنی کدهای QR باکیفیت بالا برای لینک، متن، اطلاعات تماس و وای‌فای، همراه با قابلیت اسکن و رمزگشایی دقیق از هر تصویر یا اسکرین‌شات ارسالی در چت.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">ساخت باکیفیت</span>
-              <span class="tool-tag">اسکن از عکس</span>
-              <span class="tool-tag">بدون واترمارک</span>
-            </div>
-          </article>
-
-          <!-- 13. Voice to Text (Whisper) -->
-          <article class="glass-card tool-card" data-tool-card data-category="ai" data-keywords="صوت به متن voice to text whisper ویس فارسی تایپ صوتی word pdf srt txt زیرنویس">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🎙️</span>
-              <span class="tool-badge">هوش مصنوعی آفلاین</span>
-            </div>
-            <div>
-              <h3 class="tool-title">صوت به متن فارسی (Whisper)</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Voice to Text • faster-whisper int8</p>
-            </div>
-            <p class="tool-desc">
-              تبدیل دقیق ویس، فایل صوتی و صدای ویدیو به متن فارسی و چندزبانه با موتور آفلاین faster-whisper و ارائه خروجی آماده در ۵ فرمت: پیام تلگرامی، Word، PDF، TXT و زیرنویس SRT.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">faster-whisper</span>
-              <span class="tool-tag">۵ فرمت خروجی</span>
-              <span class="tool-tag">زیرنویس SRT</span>
-            </div>
-          </article>
-
-          <!-- 14. Smart Translator -->
-          <article class="glass-card tool-card" data-tool-card data-category="ai" data-keywords="ترجمه هوشمند translator ترجمه pdf docx srt زیرنویس مقاله انگلیسی فارسی">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🗣️</span>
-              <span class="tool-badge">هوش مصنوعی آفلاین</span>
-            </div>
-            <div>
-              <h3 class="tool-title">ترجمه هوشمند متن و اسناد</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Smart Translator • 4-Tier Free Engine</p>
-            </div>
-            <p class="tool-desc">
-              ترجمه روان و رایگان متن و فایل‌های PDF، DOCX، TXT و زیرنویس SRT با حفظ ساختار فایل و زمان‌بندی زیرنویس؛ مجهز به ۴ لایه پشتیبان خودکار برای پایداری همیشگی.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">۴ لایه پشتیبان</span>
-              <span class="tool-tag">PDF / DOCX / SRT</span>
-              <span class="tool-tag">حفظ ساختار</span>
-            </div>
-          </article>
-
-          <!-- 15. Link Maker -->
-          <article class="glass-card tool-card" data-tool-card data-category="media" data-keywords="لینکسازی link maker لینک مستقیم بسته فایل deep link پست امضادار آپلودر">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🔗</span>
-              <span class="tool-badge">رسانه و دانلود</span>
-            </div>
-            <div>
-              <h3 class="tool-title">لینکسازی و اشتراک بسته فایل</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Link Maker • Deep-Link Bundles</p>
-            </div>
-            <p class="tool-desc">
-              تبدیل یک یا چند فایل به یک لینک اختصاصی تلگرامی (Deep-Link Bundle) برای اشتراک‌گذاری منظم در کانال‌ها و گروه‌ها به همراه امکان تولید پست‌های امضادار و تمیز.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">بسته چندفایلی</span>
-              <span class="tool-tag">لینک اختصاصی</span>
-              <span class="tool-tag">پست امضادار</span>
-            </div>
-          </article>
-
-          <!-- 16. Crypto & Gold -->
-          <article class="glass-card tool-card" data-tool-card data-category="live" data-keywords="ارز دیجیتال طلا crypto bitcoin tether سکه نقره نمودار بازار قیمت لحظه ای مبدل ارز">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">💎</span>
-              <span class="tool-badge">بازار، فیلم و رصد</span>
-            </div>
-            <div>
-              <h3 class="tool-title">ارز دیجیتال، طلا و بازار زنده</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Crypto &amp; Metals • 34 Coins + 7-Day Glass Charts</p>
-            </div>
-            <p class="tool-desc">
-              نمایش لحظه‌ای قیمت ۳۴ رمزارز معتبر، طلا و فلزات گران‌بها، فهرست بیشترین رشد و افت بازار، تولید نمودارهای ۷ روزه با طراحی شیشه‌ای و مبدل هوشمند ارزها.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">۳۴ رمزارز + طلا</span>
-              <span class="tool-tag">نمودار ۷ روزه</span>
-              <span class="tool-tag">مبدل هوشمند</span>
-            </div>
-          </article>
-
-          <!-- 17. Movies & Series -->
-          <article class="glass-card tool-card" data-tool-card data-category="live" data-keywords="فیلم سریال انیمه movies دوبله فارسی زیرنویس زرین فیلم imdb دانلود فیلم">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🎬</span>
-              <span class="tool-badge">بازار، فیلم و رصد</span>
-            </div>
-            <div>
-              <h3 class="tool-title">فیلم، سریال و انیمه (دوبله و زیرنویس)</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Movies &amp; Series • Persian Dub / Sub Adapter</p>
-            </div>
-            <p class="tool-desc">
-              جستجوی هوشمند فیلم، سریال و انیمه با اطلاعات دقیق IMDb و TVMaze، اولویت‌دهی خودکار به نسخه‌های دوبله فارسی و زیرنویس (همراه با منابع فارسی نظیر زرین‌فیلم و آینه‌های فعال)، لیست پیگیری و سابقه تماشا.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">اولویت دوبله فارسی</span>
-              <span class="tool-tag">زرین‌فیلم و آینه‌ها</span>
-              <span class="tool-tag">پیگیری فصل جدید</span>
-            </div>
-          </article>
-
-          <!-- 18. Smart Channel Tracker -->
-          <article class="glass-card tool-card" data-tool-card data-category="live" data-keywords="رصدگر هوشمند tracker رصد کانال تلگرام rss وبسایت جستجو fts5 رسانه کامل هوشیار">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">🔔</span>
-              <span class="tool-badge">بازار، فیلم و رصد</span>
-            </div>
-            <div>
-              <h3 class="tool-title">رصدگر هوشمند کانال‌ها با رسانه کامل</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Smart Tracker • SQLite WAL + FTS5 + Full Media</p>
-            </div>
-            <p class="tool-desc">
-              رصد خودکار کانال‌های عمومی تلگرام، فیدهای RSS/Atom و وب‌سایت‌ها بدون نیاز به اکانت شخصی؛ مجهز به موتور جستجوی دقیق فارسی FTS5، هشدار کلیدواژه و ارسال کامل عکس و ویدیو.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">جستجوی فارسی FTS5</span>
-              <span class="tool-tag">رسانه کامل</span>
-              <span class="tool-tag">تلگرام + RSS + وب</span>
-            </div>
-          </article>
-
-          <!-- 19. Ticket Support -->
-          <article class="glass-card tool-card" data-tool-card data-category="live" data-keywords="پشتیبانی تیکتی support تیکت راهنما ارتباط با ادمین اسکرین شات">
-            <div class="tool-card-top">
-              <span class="tool-icon" aria-hidden="true">💬</span>
-              <span class="tool-badge">بازار، فیلم و رصد</span>
-            </div>
-            <div>
-              <h3 class="tool-title">پشتیبانی تیکتی و راهنمای تعاملی</h3>
-              <p class="tool-en ltr-inline" dir="ltr">Support Desk • SQLite Tickets &amp; FAQ</p>
-            </div>
-            <p class="tool-desc">
-              ارسال گزارش خطا، پیشنهاد قابلیت جدید یا پرسش فنی همراه با اسکرین‌شات در قالب تیکت‌های پیگیری‌پذیر با ذخیره در پایگاه‌داده و دریافت پاسخ مستقیم از تیم پشتیبانی چنته.
-            </p>
-            <div class="tool-tags">
-              <span class="tool-tag">تیکت پیگیری‌پذیر</span>
-              <span class="tool-tag">ارسال اسکرین‌شات</span>
-              <span class="tool-tag">پاسخ مستقیم</span>
-            </div>
-          </article>
-        </div>
-
-        <div id="tools-empty" class="glass-card empty-search-state" role="status" aria-live="polite">
-          <p style="font-size: 1.05rem; color: var(--text-ivory); font-weight: 700; margin-block-end: 8px;">
-            موردی مطابق جستجوی شما پیدا نشد
-          </p>
-          <p style="margin-block-end: 18px;">
-            می‌توانید فیلتر را به «همه» برگردانید یا کلیدواژه ساده‌تری مثل «نویز»، «متن»، «PDF» یا «کانال» را امتحان کنید.
-          </p>
-          <button id="tools-reset" class="btn btn-ghost" type="button">نمایش دوباره همه ۱۹ قابلیت</button>
-        </div>
+    <section class="section" id="capabilities" aria-labelledby="catalog" tabindex="-1">
+      <div class="row"><h2 id="catalog">امکانات چنته</h2><input type="search" id="search" aria-label="جست‌وجو در امکانات" placeholder="جست‌وجو، مثلاً زیرنویس یا PDF"></div>
+      <div class="filters" role="group" aria-label="بخش ربات">
+        <button data-filter="all" aria-pressed="true">همه</button><button data-filter="tools" aria-pressed="false">ابزارها</button><button data-filter="market" aria-pressed="false">ارز دیجیتال</button><button data-filter="movies" aria-pressed="false">فیلم و سریال</button><button data-filter="support" aria-pressed="false">پشتیبانی</button>
       </div>
+      <p id="result-count" role="status" aria-atomic="true"></p>
+      <div id="catalog-items">
+        <article data-group="tools" data-tags="youtube instagram mp3 یوتیوب اینستاگرام"><h3>دانلود عکس و ویدیو</h3><p>لینک عمومی پست را بفرست. بسته به منبع، می‌توانی کیفیت ویدیو را انتخاب کنی یا فقط صدا را بگیری.</p><bdi dir="ltr">/download</bdi></article>
+        <article data-group="tools" data-tags="ClamAV آنتی ویروس"><h3>دریافت فایل از لینک</h3><p>آدرس مستقیم فایل را بفرست تا آن را در تلگرام بگیری. برای بررسی فایل مشکوک، گزینهٔ اسکن را انتخاب کن.</p><a href="articles/free-file-conversion-and-security-scan">راهنمای اسکن فایل ←</a></article>
+        <article data-group="tools" data-tags="OCR PDF MP4 JPG GIF فرمت"><h3>تبدیل نوع فایل</h3><p>چند عکس را در یک PDF جمع کن یا متن عکس را استخراج کن. برای ساخت استیکر و گیف هم می‌توانی نوع خروجی را انتخاب کنی.</p><bdi dir="ltr">/convert</bdi></article>
+        <article data-group="tools" data-tags="ZIP RAR 7z آرشیو WebP AVIF"><h3>کاهش حجم و فایل فشرده</h3><p>چند فایل را در یک آرشیو بگذار، فایل فشرده را باز کن یا حجم تصاویر را برای وب کم کن.</p><a href="articles/telegram-500mb-limit-bypass">راهنمای فایل‌های چندبخشی ←</a></article>
+        <article data-group="tools" data-tags="کیفیت حذف نویز"><h3>بهبود عکس، صدا و ویدیو</h3><p>وضوح عکس و ویدیو را تنظیم کن یا صدای باد و فن را در پس‌زمینهٔ گفتار کاهش بده.</p><a href="articles/ai-noise-cancellation-telegram">راهنمای کاهش نویز ←</a></article>
+        <article data-group="tools" data-tags="موزیک یاب موسیقی shazam اسپاتیفای"><h3>پیدا کردن آهنگ</h3><p>چند ثانیه از بخشی را بفرست که موسیقی واضح‌تر است. اگر قطعه شناسایی شود، نام آهنگ، اجراکننده و لینک‌های موجود برای شنیدن آن را می‌بینی.</p><a href="#privacy">صدا کجا پردازش می‌شود؟</a></article>
+        <article data-group="tools" data-tags="کیوآر اسکن wifi vcard بارکد"><h3>ساخت و خواندن کد QR</h3><p>برای متن، نشانی وب، شبکهٔ وای‌فای یا کارت تماس کد بساز. برای خواندن کد، عکس کامل آن را با حاشیهٔ سفید بفرست.</p><a href="#qr-privacy">چه کسی می‌تواند کد را بخواند؟</a></article>
+        <article data-group="tools" data-tags="Whisper SRT Word PDF صوت به متن"><h3>تبدیل به متن</h3><p>ویس فارسی، پادکست یا ویدیو را بفرست و خروجی را به شکل متن قابل ویرایش یا زیرنویس زمان‌بندی‌شده بگیر.</p><a href="articles/persian-voice-to-text-whisper">راهنمای تبدیل ویس به متن ←</a></article>
+        <article data-group="tools" data-tags="SRT DOCX VTT PDF TXT مترجم"><h3>ترجمه متن و فایل</h3><p>زبان مقصد را انتخاب کن و متن، سند ورد، PDF یا زیرنویس SRT و VTT بفرست. در ترجمهٔ زیرنویس، زمان نمایش جمله‌ها را با ویدیو تطبیق بده.</p><bdi dir="ltr">/translate</bdi></article>
+        <article data-group="tools" data-tags="لینک سازی دکمه امضا"><h3>ساخت لینک و اشتراک‌گذاری</h3><p>تا ۲۰ پیام یا فایل را در یک بسته بگذار، زیر پست دکمهٔ لینک‌دار بساز یا امضای پیش‌فرض تعیین کن. آمار بازدید در «لینک‌های من» است.</p><a href="articles/telegram-file-sharing">راهنمای ساخت و حذف لینک ←</a></article>
+        <article data-group="tools" data-tags="gif sticker"><h3>استیکر ثابت و ویدیویی</h3><p>در «تبدیل نوع فایل» برای عکس، استیکر ثابت و برای کلیپ، استیکر ویدیویی را انتخاب کن. اگر خروجی متحرک برای بیرون تلگرام می‌خواهی، گزینهٔ گیف را امتحان کن.</p><bdi dir="ltr">/sticker</bdi></article>
+        <article data-group="tools" data-tags="WebP AVIF HTML CSS JS SVG minify"><h3>بهینه‌سازی برای وب</h3><p>عکس‌ها را تکی یا دسته‌ای به WebP یا AVIF تبدیل کن و کد نمایش تصویر را بگیر. برای سبک‌تر کردن صفحه می‌توانی حجم فایل‌های HTML، CSS و جاوااسکریپت را هم کم کنی.</p><a href="#web-files">بررسی فایل‌های سایت ←</a></article>
+        <article id="web-files" data-group="tools" data-tags="هاست سایت انتشار"><h3>میزبانی وب‌سایت</h3><p>پیش از انتشار سایت ایستا، نام، تعداد و حجم فایل‌ها را بررسی کن. ساخت آدرس عمومی به اتصال میزبان و تأیید انتشار در ربات بستگی دارد.</p><bdi dir="ltr">/host</bdi></article>
+        <article data-group="market" data-tags="BTC USDT"><h3>نمودار رمزارزها</h3><p>قیمت بیت‌کوین، تتر و دیگر رمزارزها را ببین و رشد و افت آن‌ها را مقایسه کن.</p><a href="https://chanteh-prices.pages.dev/">دیدن قیمت‌ها در بازار چنته ←</a></article>
+        <article data-group="market"><h3>بازار ایران و مبدل</h3><p>نرخ دلار، طلا و سکه را بررسی کن و معادل مبلغت را به تومان ببین. پیش از مقایسه، زمان به‌روزرسانی را بخوان.</p><bdi dir="ltr">/crypto</bdi></article>
+        <article data-group="market" data-tags="فلزات بازار جهانی"><h3>نمای کلی بازار</h3><p>رمزارزهای با بیشترین رشد و افت را مرور کن. برای دنبال کردن فلزات، بخش «طلا، مس و نقره» را باز کن و قبل از مقایسه، واحد هر قیمت را بخوان.</p><bdi dir="ltr">/ch crypto BTC</bdi></article>
+        <article data-group="movies" data-tags="IMDb ترند"><h3>جست‌وجو و تریلر</h3><p>نام فارسی یا انگلیسی فیلم، سریال یا انیمه را بنویس. اگر هنوز انتخاب نکرده‌ای، محبوب‌ها را ببین یا ژانر و سال ساخت را با هم فیلتر کن و تریلر موجود را ببین.</p><bdi dir="ltr">/ch movie Interstellar</bdi></article>
+        <article data-group="movies" data-tags="دانلود سانسور"><h3>انتخاب نسخه و دریافت فایل</h3><p>نسخهٔ با سانسور یا بدون سانسور را انتخاب کن. برای سریال، فصل و قسمت را مشخص کن و از میان کیفیت‌های موجود یکی را بگیر. اگر عنوان پیدا نشد، «درخواست یک عنوان» را بزن.</p><bdi dir="ltr">/movies</bdi></article>
+        <article data-group="movies" data-tags="آرشیو تاریخچه"><h3>پیگیری سریال</h3><p>سریال را دنبال کن و قسمت‌های دیده‌شده را علامت بزن. دفعهٔ بعد از «در حال تماشا» ادامه بده یا در «آخرین جستجوها» به عنوان قبلی برگرد.</p><a href="#movie-history">چطور تاریخچه را پاک کنم؟</a></article>
+        <article data-group="support"><h3>راهنما و تیکت</h3><p>«ارسال پیام به پشتیبانی» را بزن و نام ابزار و متن خطا را بنویس. می‌توانی تصویر یا فایل همراه با توضیح بفرستی. شمارهٔ پیگیری را نگه دار تا پاسخ در همین چت برسد.</p><a href="https://t.me/ChantehTools_bot">ورود به ربات برای ثبت تیکت ←</a></article>
+        <article data-group="support" data-tags="گروه دستور لغو منو"><h3>میان‌برهای گفت‌وگو</h3><p>در گروهی که چنته عضو آن است، با ‎/ch‎ منو را باز کن. در گفت‌وگوی خصوصی با ‎/help‎ راهنما بگیر و با ‎/cancel‎ از مرحلهٔ فعلی خارج شو.</p><bdi dir="ltr">/menu</bdi></article>
+        <article data-group="support" data-tags="معرفی دوستان"><h3>دعوت دوستان</h3><p>برای معرفی چنته، لینک دعوت شخصی‌ات را بگیر و برای دوستت بفرست. برای فرستادن نشانی سادهٔ ربات هم می‌توانی شناسهٔ بالای همین صفحه را کپی کنی.</p><bdi dir="ltr">/invite</bdi></article>
+      </div>
+      <div id="empty" hidden role="status">موردی پیدا نشد. <button id="reset">نمایش همه</button></div>
     </section>
-
-    <!-- Architecture & Privacy Glass Section -->
-    <section id="architecture" class="section" aria-labelledby="arch-heading">
-      <div class="container">
-        <div class="section-header reveal">
-          <span class="eyebrow">مهندسی پایدار، سبک و شفاف</span>
-          <h2 id="arch-heading">چرا چنته <span class="text-gold">سریع، امن و رایگان</span> است؟</h2>
-          <p class="lead">
-            به‌جای وابستگی به سرویس‌های ابری گران‌قیمت و محدودکننده، چنته با معماری بومی روی موتورهای متن‌باز و مدل‌های هوش مصنوعی آفلاین مهندسی شده است.
-          </p>
-        </div>
-
-        <div class="arch-grid reveal">
-          <article class="glass-panel arch-card">
-            <span class="arch-metric">۵۰۰ MB</span>
-            <h3>عبور هوشمند از سقف ۵۰ مگابایت</h3>
-            <p>
-              موتور <span class="ltr-inline" dir="ltr">Limit-Bypass</span> محدودیت کلاسیک ۵۰ مگابایتی ربات‌های تلگرام و سقف ۴۰۹۶ کاراکتر پیام را با تقسیم جریانی به قطعات ۴۵ مگابایتی و صف‌بندی امن پشت سر می‌گذارد.
-            </p>
-          </article>
-
-          <article class="glass-panel arch-card">
-            <span class="arch-metric">۱۰۰٪ آفلاین</span>
-            <h3>هوش مصنوعی محلی بدون API پولی</h3>
-            <p>
-              مدل‌های <span class="ltr-inline" dir="ltr">faster-whisper</span>، <span class="ltr-inline" dir="ltr">sherpa-onnx</span> (DPDFNet2 و GTCRN) و <span class="ltr-inline" dir="ltr">ONNX Runtime</span> مستقیماً روی سرور اجرا می‌شوند؛ یعنی نه سقف سهمیه روزانه دارید و نه داده‌های شما به شرکت‌های ثالث فرستاده می‌شود.
-            </p>
-          </article>
-
-          <article class="glass-panel arch-card">
-            <span class="arch-metric">۳.۶۴M+</span>
-            <h3>سپر آنتی‌ویروس ClamAV</h3>
-            <p>
-              پایگاه‌داده آفلاین آنتی‌ویروس ClamAV با بیش از ۳.۶۴ میلیون امضای بدافزار، فایل‌های دریافتی از لینک‌های مستقیم و مخازن را پیش از تحویل بررسی امنیتی می‌کند.
-            </p>
-          </article>
-
-          <article class="glass-panel arch-card">
-            <span class="arch-metric">پاکسازی خودکار</span>
-            <h3>فضای موقت با انقضای زمان‌بندی‌شده</h3>
-            <p>
-              هر کاربر در پوشه ایزوله پردازش می‌شود و فایل‌های موقت پس از تحویل خروجی با زمان‌بند خودکار (<span class="ltr-inline" dir="ltr">TTL Auto-Clean</span>) به‌طور کامل حذف می‌گردند تا هیچ ردپایی باقی نماند.
-            </p>
-          </article>
-        </div>
-      </div>
+    <section id="architecture" class="glass-panel start"><h2>چطور شروع کنم؟</h2><ol><li>ربات <bdi dir="ltr">@ChantehTools_bot</bdi> را در تلگرام باز کن و «شروع» را بزن.</li><li>از چهار بخش منو یکی را انتخاب کن و طبق راهنما فایل، لینک یا نام مورد نظر را بفرست.</li><li>برای کارهای سنگین، نوبت و مرحلهٔ پردازش را در چت می‌بینی. برای توقف، «لغو» را بزن.</li></ol><a class="btn btn-primary" href="https://t.me/ChantehTools_bot">باز کردن چنته در تلگرام</a></section>
+    <section class="section" id="articles"><div class="row"><h2>راهنماهای کاربردی</h2><a href="articles/">همهٔ راهنماها ←</a></div>
+      <div class="articles-grid"><a class="glass-card" href="articles/persian-voice-to-text-whisper">چطور ویس فارسی را به متن و زیرنویس تبدیل کنم؟</a><a class="glass-card" href="articles/ai-noise-cancellation-telegram">چطور نویز صدا و ویدیو را کم کنم؟</a><a class="glass-card" href="articles/telegram-500mb-limit-bypass">چطور فایل‌های چندبخشی را ذخیره کنم؟</a><a class="glass-card" href="articles/free-file-conversion-and-security-scan">چطور فرمت فایل را تغییر بدهم و آن را اسکن کنم؟</a></div>
     </section>
-
-    <!-- Featured Articles Section -->
-    <section id="articles" class="section" aria-labelledby="articles-heading">
-      <div class="container">
-        <div class="section-header reveal">
-          <span class="eyebrow">بخش مقالات و آموزش‌های کاربردی</span>
-          <h2 id="articles-heading">راهنمای گام‌به‌گام استفاده حرفه‌ای از <span class="text-gold">چنته</span></h2>
-          <p class="lead">
-            با پنج راهنمای تخصصی و فارسی یاد بگیرید چگونه از هوش مصنوعی آفلاین، عبور از محدودیت حجم، رصدگر کانال و تبدیل امن فایل‌ها بیشترین بهره را ببرید.
-          </p>
-        </div>
-
-        <div class="articles-grid reveal">
-          <article class="glass-card article-card">
-            <div class="article-meta">
-              <span class="article-cat">هوش مصنوعی صدا</span>
-              <span>زمان مطالعه: ۵ دقیقه</span>
-            </div>
-            <h3>
-              <a href="articles/ai-noise-cancellation-telegram.html">
-                حذف نویز صدا و ویدیو با هوش مصنوعی آفلاین در تلگرام (DPDFNet2 و GTCRN)
-              </a>
-            </h3>
-            <p>
-              آشنایی با تفاوت مدل‌های DPDFNet2 48kHz، DPDFNet8 و GTCRN و نحوه پاکسازی نویز خیابان، باد و همهمه از ویس‌ها و ویدیوها در چند ثانیه.
-            </p>
-            <a class="article-read-more" href="articles/ai-noise-cancellation-telegram.html">مطالعه مقاله ←</a>
-          </article>
-
-          <article class="glass-card article-card">
-            <div class="article-meta">
-              <span class="article-cat">تایپ صوتی فارسی</span>
-              <span>زمان مطالعه: ۶ دقیقه</span>
-            </div>
-            <h3>
-              <a href="articles/persian-voice-to-text-whisper.html">
-                تبدیل ویس و صوت فارسی به متن دقیق با Whisper آفلاین و خروجی Word/PDF/SRT
-              </a>
-            </h3>
-            <p>
-              چگونه جلسات، ویس‌های طولانی و پادکست‌های فارسی را با موتور faster-whisper به متن قابل ویرایش و زیرنویس زمان‌بندی‌شده تبدیل کنیم؟
-            </p>
-            <a class="article-read-more" href="articles/persian-voice-to-text-whisper.html">مطالعه مقاله ←</a>
-          </article>
-
-          <article class="glass-card article-card">
-            <div class="article-meta">
-              <span class="article-cat">معماری و دانلود</span>
-              <span>زمان مطالعه: ۵ دقیقه</span>
-            </div>
-            <h3>
-              <a href="articles/telegram-500mb-limit-bypass.html">
-                عبور هوشمند از محدودیت ۵۰ مگابایتی تلگرام تا ۵۰۰ مگابایت بدون افت کیفیت
-              </a>
-            </h3>
-            <p>
-              پشت‌پرده موتور Limit-Bypass چنته: تقسیم جریانی به قطعات ۴۵ مگابایتی، فشرده‌سازی هوشمند و پاکسازی خودکار حافظه موقت.
-            </p>
-            <a class="article-read-more" href="articles/telegram-500mb-limit-bypass.html">مطالعه مقاله ←</a>
-          </article>
-
-          <article class="glass-card article-card">
-            <div class="article-meta">
-              <span class="article-cat">رصد و جستجو</span>
-              <span>زمان مطالعه: ۶ دقیقه</span>
-            </div>
-            <h3>
-              <a href="articles/smart-telegram-channel-tracker.html">
-                رصد هوشمند کانال‌های تلگرام و جستجوی دقیق فارسی (FTS5) با دریافت کامل رسانه
-              </a>
-            </h3>
-            <p>
-              ساخت اتاق خبر شخصی در تلگرام بدون نیاز به اکانت اضافه: رصد کانال‌ها، RSS و وب‌سایت‌ها با نرمال‌سازی حروف فارسی و دریافت عکس و ویدیو.
-            </p>
-            <a class="article-read-more" href="articles/smart-telegram-channel-tracker.html">مطالعه مقاله ←</a>
-          </article>
-
-          <article class="glass-card article-card">
-            <div class="article-meta">
-              <span class="article-cat">اسناد و امنیت</span>
-              <span>زمان مطالعه: ۵ دقیقه</span>
-            </div>
-            <h3>
-              <a href="articles/free-file-conversion-and-security-scan.html">
-                تبدیل ۳۲ فرمت فایل، OCR فارسی و اسکن آنتی‌ویروس ClamAV رایگان در تلگرام
-              </a>
-            </h3>
-            <p>
-              چگونه اسناد، عکس‌ها و فایل‌های دانلودی را بدون نصب نرم‌افزار تبدیل کنیم، متن فارسی را از تصویر استخراج کنیم و از سلامت بدافزاری مطمئن شویم؟
-            </p>
-            <a class="article-read-more" href="articles/free-file-conversion-and-security-scan.html">مطالعه مقاله ←</a>
-          </article>
-        </div>
-
-        <div style="text-align: center; margin-block-start: 30px;">
-          <a class="btn btn-secondary" href="articles/index.html">مشاهده همه مقالات و راهنماها</a>
-        </div>
+    <section id="privacy" class="glass-panel"><h2>حریم خصوصی در چنته</h2>
+      <p>فایلی که می‌فرستی از تلگرام به سرور چنته می‌رسد. ربات برای پردازش، نسخه‌های موقت می‌سازد و گاهی شناسهٔ تلگرامی خروجی را برای استفادهٔ دوباره نگه می‌دارد. پاک‌سازی فایل موقت، پیام تلگرام یا اطلاعات ذخیره‌شده در ربات را حذف نمی‌کند.</p>
+      <div class="privacy-grid">
+        <div><h3>حساب و فعالیت‌ها</h3><p>چنته شناسهٔ عددی، نام و نام کاربری تلگرام، زمان ورود و آخرین فعالیت را ثبت می‌کند. بسته به استفاده‌ات، تنظیمات ابزار، امضا، دعوت‌ها، جست‌وجوهای اخیر فیلم، رأی‌ها، درخواست‌ها و فهرست تماشا هم ذخیره می‌شوند.</p></div>
+        <div><h3>صدا و ترجمه</h3><p>برای رونویسی در حالت «خودکار»، پردازش روی سرور چنته انجام می‌شود. با انتخاب دستی فارسی ممکن است صدا به Groq فرستاده شود. برای شناسایی موسیقی از Shazam و برای ترجمهٔ متن یا بخش‌های سند از سرویس‌هایی مانند مترجم گوگل استفاده می‌شود.</p></div>
+        <div><h3>لینک و انتشار عمومی</h3><p>شناسهٔ سازنده، عنوان، توضیح، نشانی، تعداد بازدید، متن پیام یا نام و شناسهٔ فایل برای مدیریت لینک ثبت می‌شوند. هر کسی که لینک را بگیرد ممکن است به محتوا دسترسی پیدا کند. حذف لینک، نسخه‌های قبلی را از دستگاه دیگران پاک نمی‌کند. با تأیید انتشار سایت، فایل‌ها به میزبان فرستاده می‌شوند و مشخصات سایت و سازنده ثبت می‌شود.</p></div>
+        <div><h3>پشتیبانی و گزارش خطا</h3><p>متن درخواست، شناسه و نام کاربری، وضعیت و پاسخ تیکت ثبت می‌شود. مدیر می‌تواند پیام و پیوست را ببیند. پیش از ارسال، نام اشخاص، کد ورود و اطلاعات بانکی را از تصویر حذف کن. برای پرسش دربارهٔ داده‌هایت به «پشتیبانی» پیام بده.</p></div>
       </div>
+      <p>این وب‌سایت انتخاب حالت روز یا شب را در مرورگرت ذخیره می‌کند. برای پاک کردن این انتخاب، داده‌های همین سایت را در مرورگر پاک کن.</p>
     </section>
-
-    <!-- Interactive FAQ Section -->
-    <section id="faq" class="section" aria-labelledby="faq-heading">
-      <div class="container">
-        <div class="section-header reveal">
-          <span class="eyebrow">پرسش‌های پرتکرار کاربران</span>
-          <h2 id="faq-heading">پاسخ شفاف به سوالات متداول درباره <span class="text-gold">چنته</span></h2>
-        </div>
-
-        <div class="faq-list reveal">
-          <div class="glass-card faq-item">
-            <button class="faq-trigger" type="button" aria-expanded="true" aria-controls="faq-panel-1">
-              <span>آیا استفاده از تمام ۱۹ قابلیت ربات چنته کاملاً رایگان است؟</span>
-              <span class="faq-chevron" aria-hidden="true">▾</span>
-            </button>
-            <div id="faq-panel-1" class="faq-panel">
-              بله؛ تمام ۵ بخش اصلی و ۱۹ قابلیت فعال ربات <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> صددرصد رایگان، بدون اشتراک پولی و بدون نیاز به APIهای تجاری طراحی شده‌اند و روی مدل‌های هوش مصنوعی آفلاین و موتورهای متن‌باز اجرا می‌شوند.
-            </div>
-          </div>
-
-          <div class="glass-card faq-item">
-            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-panel-2">
-              <span>چنته چگونه فایل‌های بزرگ‌تر از ۵۰ مگابایت (تا ۵۰۰ مگابایت) را در تلگرام ارسال می‌کند؟</span>
-              <span class="faq-chevron" aria-hidden="true">▾</span>
-            </button>
-            <div id="faq-panel-2" class="faq-panel" hidden>
-              موتور عبور از محدودیت چنته، فایل‌ها و ویدیوهای حجیم تا ۵۰۰ مگابایت را بدون افت کیفیت به‌صورت جریانی به قطعات امن ۴۵ مگابایتی تقسیم می‌کند یا پس از فشرده‌سازی هوشمند ارسال می‌نماید و فایل‌های موقت سرور پس از تحویل به‌طور خودکار پاک می‌شوند.
-            </div>
-          </div>
-
-          <div class="glass-card faq-item">
-            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-panel-3">
-              <span>حریم خصوصی فایل‌ها، ویس‌ها و اسناد ارسالی در چنته چگونه حفظ می‌شود؟</span>
-              <span class="faq-chevron" aria-hidden="true">▾</span>
-            </button>
-            <div id="faq-panel-3" class="faq-panel" hidden>
-              تمام پردازش‌های هوش مصنوعی مانند Whisper، حذف نویز عصبی، ارتقای تصویر ONNX و اسکن آنتی‌ویروس ClamAV به‌صورت محلی و آفلاین روی سرور چنته انجام می‌شود و به سرویس‌های ثالث ارسال نمی‌گردد. همچنین فضای موقت هر کاربر پس از اتمام عملیات به شکل خودکار و زمان‌بندی‌شده پاکسازی می‌شود.
-            </div>
-          </div>
-
-          <div class="glass-card faq-item">
-            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-panel-4">
-              <span>برای استفاده از رصدگر هوشمند کانال‌های تلگرام آیا نیاز به ورود با اکانت شخصی است؟</span>
-              <span class="faq-chevron" aria-hidden="true">▾</span>
-            </button>
-            <div id="faq-panel-4" class="faq-panel" hidden>
-              خیر؛ رصدگر هوشمند چنته کاملاً مستقل عمل می‌کند و هیچ نیازی به لاگین کردن با شماره تلفن، <span class="ltr-inline" dir="ltr">API_ID</span> یا نشست شخصی تلگرام شما ندارد. کافی است آدرس کانال عمومی، فید RSS یا وب‌سایت را ثبت کنید تا پست‌ها با متن و رسانه کامل رصد و با موتور FTS5 جستجو شوند.
-            </div>
-          </div>
-
-          <div class="glass-card faq-item">
-            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-panel-5">
-              <span>کیفیت تبدیل ویس فارسی به متن و حذف نویز چنته چقدر دقیق است؟</span>
-              <span class="faq-chevron" aria-hidden="true">▾</span>
-            </button>
-            <div id="faq-panel-5" class="faq-panel" hidden>
-              در بخش صوت به متن از موتور <span class="ltr-inline" dir="ltr">faster-whisper</span> با کوانتیزاسیون int8 و پشتیبانی کامل زبان فارسی استفاده می‌شود که خروجی را در ۵ قالب (پیام متنی، Word، PDF، TXT و زیرنویس SRT) تحویل می‌دهد. در بخش حذف نویز نیز مدل‌های عصبی DPDFNet2 48kHz و GTCRN صدای گوینده را از نویز محیطی به‌شکل شفاف تفکیک می‌کنند.
-            </div>
-          </div>
-
-          <div class="glass-card faq-item">
-            <button class="faq-trigger" type="button" aria-expanded="false" aria-controls="faq-panel-6">
-              <span>آیا فایل‌های دانلودی قبل از تحویل از نظر بدافزار بررسی می‌شوند؟</span>
-              <span class="faq-chevron" aria-hidden="true">▾</span>
-            </button>
-            <div id="faq-panel-6" class="faq-panel" hidden>
-              بله؛ ابزار دریافت فایل (File Fetcher) در چنته مجهز به موتور آنتی‌ویروس محلی ClamAV با پایگاه‌داده بیش از ۳.۶۴ میلیون امضای بدافزار است تا پیش از دانلود روی گوشی یا رایانه از سلامت فایل‌ها مطمئن شوید.
-            </div>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- Final CTA Banner -->
-    <section class="section" style="padding-block-start: 16px;">
-      <div class="container">
-        <div class="glass-panel cta-banner reveal">
-          <h2>آماده‌اید ۱۹ ابزار حرفه‌ای را همیشه در تلگرام همراه داشته باشید؟</h2>
-          <p class="lead" style="max-width: 640px; margin-inline: auto; margin-block-end: 26px;">
-            بدون ثبت‌نام، بدون پرداخت هزینه و بدون نصب برنامه اضافی، همین حالا ربات <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> را باز کنید و اولین فایل یا لینک خود را بفرستید.
-          </p>
-          <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;">
-            <a class="btn btn-primary" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
-              ورود مستقیم به ربات چنته
-            </a>
-            <button class="btn btn-secondary" type="button" data-copy-handle="@ChantehTools_bot">
-              کپی آیدی <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span>
-            </button>
-          </div>
-        </div>
-      </div>
+    <section id="faq"><h2>پرسش‌های متداول</h2>
+      <details><summary>آیا چنته رایگان است؟</summary><p>بله، برای استفاده از بخش‌های معرفی‌شده فقط به حساب تلگرام نیاز داری.</p></details>
+      <details><summary>چطور یک ابزار را سریع باز کنم؟</summary><p>در گفت‌وگو با <a href="https://t.me/ChantehTools_bot">ربات چنته</a> دستور <bdi dir="ltr">/tools</bdi> را بفرست تا هر ۱۰ ابزار را ببینی. برای تبدیل ویس به متن می‌توانی مستقیم از <bdi dir="ltr">/voice</bdi> استفاده کنی.</p></details>
+      <details><summary>محدودیت حجم فایل چقدر است؟</summary><p>سقف ورودی و خروجی به ابزار و روش ارسال بستگی دارد. محدودیتی را که ربات در همان مرحله نشان می‌دهد بررسی کن. اگر خروجی چندبخشی است، همهٔ بخش‌ها را پیش از پایان مهلت دریافت ذخیره کن. <a href="articles/telegram-500mb-limit-bypass">راهنمای ذخیرهٔ بخش‌ها</a></p></details>
+      <details><summary>آیا اسکن، سالم بودن فایل را تضمین می‌کند؟</summary><p>خیر. ممکن است اسکنر تهدید تازه‌ای را تشخیص ندهد. پیش از باز کردن فایل، فرستنده و پسوند واقعی فایل را بررسی کن.</p></details>
+      <details><summary>«میزبانی وب‌سایت» آدرس عمومی می‌دهد؟</summary><p>اگر میزبان متصل باشد، بعد از بررسی فایل‌ها، «انتشار عمومی» را تأیید کن و وضعیت را ببین. وقتی انتشار غیرفعال است فقط فهرست فایل‌ها را می‌بینی.</p></details>
+      <details id="qr-privacy"><summary>چه کسی می‌تواند کد QR را بخواند؟</summary><p>هر کسی که تصویر کد را داشته باشد می‌تواند محتوایش را بخواند. اگر کد را برای شبکهٔ مهمان ساخته‌ای، آن را فقط به مهمان‌ها بده.</p></details>
+      <details id="movie-history"><summary>چطور تاریخچهٔ جست‌وجوی فیلم را پاک کنم؟</summary><p>در «فیلم و سریال» وارد «آخرین جستجوها» شو و «پاک کردن تاریخچه» را بزن. فهرست‌های «دیده‌شده‌ها» و «دنبال‌شده‌ها» جداگانه مدیریت می‌شوند.</p></details>
+      <details><summary>برای ویس فارسی کدام تنظیم زبان را انتخاب کنم؟</summary><p>برای تشخیص زبان و رونویسی روی سرور چنته، «خودکار» را انتخاب کن. انتخاب دستی فارسی ممکن است صدا را به Groq بفرستد. <a href="articles/persian-voice-to-text-whisper#engine">جزئیات پردازش صدا</a></p></details>
+      <details><summary>چطور دسترسی به یک بستهٔ اشتراکی را قطع کنم؟</summary><p>در «ساخت لینک و اشتراک‌گذاری» به «لینک‌های من» برو، عنوان بسته را بررسی کن و «حذف دائم» را بزن. <a href="articles/telegram-file-sharing#remove">راهنمای حذف لینک</a></p></details>
+      <details><summary>چرا لینک دانلود کار نمی‌کند؟</summary><p>لینک را در پنجرهٔ خصوصی مرورگر باز کن. اگر ورود به حساب یا مجوز لازم باشد، ربات هم ممکن است نتواند فایل را بگیرد. برای پست عمومی از «دانلود عکس و ویدیو» و برای نشانی مستقیم از «دریافت فایل از لینک» استفاده کن.</p></details>
+      <details><summary>قیمت‌ها برای معامله قابل اتکا هستند؟</summary><p>نرخ‌ها از منابع بیرونی می‌آیند و ممکن است با تأخیر یا اختلاف نمایش داده شوند. برای معامله، نرخ نهایی را از صرافی یا فروشنده بپرس.</p></details>
+      <details><summary>اگر به مشکلی برخوردم چه کنم؟</summary><p>از منوی اصلی «پشتیبانی» را باز کن. نام ابزار، مرحله‌ای که در آن مشکل پیش آمد و متن خطا را در تیکت بنویس.</p></details>
     </section>
   </main>
-
-  <!-- Clean Footer -->
-  <footer class="site-footer">
-    <div class="container">
-      <div class="footer-grid">
-        <div class="footer-col">
-          <a class="brand-link" href="index.html" style="margin-block-end: 14px;">
-            <span class="brand-avatar">
-              <img src="assets/chanteh-logo.jpg" alt="نشان ربات چنته" width="44" height="44" loading="lazy">
-            </span>
-            <span class="brand-text">
-              <span class="brand-name">چنته</span>
-              <span class="brand-sub ltr-inline" dir="ltr">@ChantehTools_bot</span>
-            </span>
-          </a>
-          <p style="font-size: 0.9rem; margin-block-end: 14px;">
-            جعبه ابزار جامع، رایگان و متن‌باز تلگرام فارسی با هوش مصنوعی آفلاین، عبور از محدودیت حجم تا ۵۰۰ مگابایت و امنیت کامل فایل‌ها.
-          </p>
-          <a class="btn btn-ghost btn-sm" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
-            باز کردن در تلگرام
-          </a>
-        </div>
-
-        <div class="footer-col">
-          <h3>دسترسی سریع</h3>
-          <ul class="footer-links">
-            <li><a href="#capabilities">۱۹ قابلیت فعال چنته</a></li>
-            <li><a href="#architecture">معماری، سرعت و حریم خصوصی</a></li>
-            <li><a href="articles/index.html">بخش مقالات و آموزش‌ها</a></li>
-            <li><a href="#faq">سوالات متداول</a></li>
-            <li><a href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">شروع ربات در تلگرام</a></li>
-          </ul>
-        </div>
-
-        <div class="footer-col">
-          <h3>مقالات و راهنماهای تخصصی</h3>
-          <ul class="footer-links">
-            <li><a href="articles/ai-noise-cancellation-telegram.html">حذف نویز صدا و ویدیو (DPDFNet2 و GTCRN)</a></li>
-            <li><a href="articles/persian-voice-to-text-whisper.html">تبدیل ویس فارسی به متن با Whisper</a></li>
-            <li><a href="articles/telegram-500mb-limit-bypass.html">عبور از محدودیت ۵۰MB تا ۵۰۰MB تلگرام</a></li>
-            <li><a href="articles/smart-telegram-channel-tracker.html">رصد هوشمند کانال‌های تلگرام و FTS5</a></li>
-            <li><a href="articles/free-file-conversion-and-security-scan.html">تبدیل ۳۲ فرمت، OCR و آنتی‌ویروس ClamAV</a></li>
-          </ul>
-        </div>
-      </div>
-
-      <div class="footer-bottom">
-        <span>© ۱۴۰۵ چنته (<span class="ltr-inline" dir="ltr">@ChantehTools_bot</span>) — پروژه آزاد، رایگان و متن‌باز فارسی</span>
-        <span>
-          <a href="sitemap.xml">نقشه سایت (Sitemap)</a>
-          &nbsp;•&nbsp;
-          <a href="articles/index.html">آرشیو مقالات</a>
-        </span>
-      </div>
-    </div>
-  </footer>
-
-  <div id="chanteh-toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-  <script src="assets/app.js" defer></script>
+  <footer class="site-footer"><div class="container footer-bottom"><span>© ۱۴۰۵ چنته</span><a href="#privacy">حریم خصوصی</a><a href="articles/">راهنماها</a><a href="https://t.me/ChantehTools_bot" dir="ltr">@ChantehTools_bot</a></div></footer>
+  <div id="toast" role="status"></div>
 </body>
 </html>

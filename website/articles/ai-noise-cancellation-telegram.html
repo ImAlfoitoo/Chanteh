@@ -3,63 +3,63 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>حذف نویز صدا و ویدیو با هوش مصنوعی در تلگرام | راهنمای چنته</title>
-  <meta name="description" content="آموزش حذف نویز پس‌زمینه صدا و ویدیو در تلگرام با مدل‌های آفلاین DPDFNet2 48kHz و GTCRN در ربات رایگان چنته؛ بدون نیاز به نرم‌افزار سنگین و بدون افت کیفیت صدا.">
+  <title>حذف نویز ویس، صدا و ویدیو در تلگرام | چنته</title>
+  <meta name="description" content="برای کم کردن صدای فن، باد یا خیابان در ویس و ویدیو، چهار سطح حذف نویز چنته را مقایسه کنید و یاد بگیرید چطور وضوح گفتار را بسنجید.">
   <meta name="robots" content="index, follow, max-image-preview:large">
-  <meta name="theme-color" content="#091712">
-  <link rel="canonical" href="https://chanteh.ir/articles/ai-noise-cancellation-telegram.html">
-  <link rel="alternate" hreflang="fa-IR" href="https://chanteh.ir/articles/ai-noise-cancellation-telegram.html">
-  <link rel="icon" href="../assets/chanteh-logo.jpg" type="image/jpeg">
+  <meta name="theme-color" content="#09221e">
+  <link rel="canonical" href="https://chanteh.pages.dev/articles/ai-noise-cancellation-telegram">
+  <link rel="alternate" hreflang="fa-IR" href="https://chanteh.pages.dev/articles/ai-noise-cancellation-telegram">
+  <link rel="icon" href="../assets/mark.svg">
 
   <!-- OpenGraph -->
   <meta property="og:type" content="article">
   <meta property="og:locale" content="fa_IR">
   <meta property="og:site_name" content="چنته — Chanteh">
-  <meta property="og:title" content="حذف نویز صدا و ویدیو با هوش مصنوعی آفلاین در تلگرام (DPDFNet2 و GTCRN)">
-  <meta property="og:description" content="آموزش کامل پاکسازی نویز خیابان، باد، فن و همهمه از ویس‌ها و ویدیوها با مدل‌های آفلاین sherpa-onnx در ربات تلگرام چنته.">
-  <meta property="og:url" content="https://chanteh.ir/articles/ai-noise-cancellation-telegram.html">
-  <meta property="og:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
+  <meta property="og:title" content="حذف نویز ویس، صدا و ویدیو در تلگرام">
+  <meta property="og:description" content="برای کم کردن صدای فن، باد یا خیابان در ویس و ویدیو، چهار سطح حذف نویز چنته را مقایسه کنید و یاد بگیرید چطور وضوح گفتار را بسنجید.">
+  <meta property="og:url" content="https://chanteh.pages.dev/articles/ai-noise-cancellation-telegram">
+  <meta property="og:image" content="https://chanteh.pages.dev/assets/chanteh-logo.jpg">
 
-  <!-- Twitter Card -->
-  <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="حذف نویز صدا و ویدیو با هوش مصنوعی در تلگرام | چنته">
-  <meta name="twitter:description" content="حذف هوشمند نویز صدا و ویدیو در تلگرام با مدل‌های آفلاین DPDFNet2 48kHz و GTCRN در @ChantehTools_bot.">
-  <meta name="twitter:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
+  <meta property="og:image:alt" content="نشان ربات تلگرام چنته">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="حذف نویز ویس، صدا و ویدیو در تلگرام">
+  <meta name="twitter:description" content="برای کم کردن صدای فن، باد یا خیابان در ویس و ویدیو، چهار سطح حذف نویز چنته را مقایسه کنید و یاد بگیرید چطور وضوح گفتار را بسنجید.">
+  <meta name="twitter:image" content="https://chanteh.pages.dev/assets/chanteh-logo.jpg">
 
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="../assets/styles.css">
-
+  <link rel="stylesheet" href="../assets/glass.css">
+  <script defer src="../assets/glass.js"></script>
+  <script defer src="../assets/app.js"></script>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
     "@graph": [
       {
         "@type": "Article",
-        "headline": "حذف نویز صدا و ویدیو با هوش مصنوعی آفلاین در تلگرام (DPDFNet2 و GTCRN)",
-        "description": "آموزش حذف نویز پس‌زمینه صدا و ویدیو در تلگرام با مدل‌های آفلاین DPDFNet2 48kHz و GTCRN در ربات رایگان چنته؛ بدون نیاز به نرم‌افزار سنگین و بدون افت کیفیت صدا.",
+        "headline": "حذف نویز ویس، صدا و ویدیو در تلگرام",
+        "description": "برای کم کردن صدای فن، باد یا خیابان در ویس و ویدیو، چهار سطح حذف نویز چنته را مقایسه کنید و یاد بگیرید چطور وضوح گفتار را بسنجید.",
         "inLanguage": "fa-IR",
         "datePublished": "2026-12-09",
-        "dateModified": "2026-12-09",
-        "image": "https://chanteh.ir/assets/chanteh-logo.jpg",
+        "dateModified": "2026-12-14",
+        "image": "https://chanteh.pages.dev/assets/chanteh-logo.jpg",
         "mainEntityOfPage": {
           "@type": "WebPage",
-          "@id": "https://chanteh.ir/articles/ai-noise-cancellation-telegram.html"
+          "@id": "https://chanteh.pages.dev/articles/ai-noise-cancellation-telegram"
         },
         "author": {
           "@type": "Organization",
           "name": "تیم فنی چنته",
-          "url": "https://chanteh.ir/"
+          "url": "https://chanteh.pages.dev/"
         },
         "publisher": {
           "@type": "Organization",
           "name": "چنته (Chanteh)",
           "logo": {
             "@type": "ImageObject",
-            "url": "https://chanteh.ir/assets/chanteh-logo.jpg"
+            "url": "https://chanteh.pages.dev/assets/chanteh-logo.jpg"
           }
-        }
+        },
+        "url": "https://chanteh.pages.dev/articles/ai-noise-cancellation-telegram"
       },
       {
         "@type": "BreadcrumbList",
@@ -68,19 +68,19 @@
             "@type": "ListItem",
             "position": 1,
             "name": "صفحه اصلی چنته",
-            "item": "https://chanteh.ir/"
+            "item": "https://chanteh.pages.dev/"
           },
           {
             "@type": "ListItem",
             "position": 2,
             "name": "مقالات",
-            "item": "https://chanteh.ir/articles/"
+            "item": "https://chanteh.pages.dev/articles/"
           },
           {
             "@type": "ListItem",
             "position": 3,
-            "name": "حذف نویز صدا و ویدیو با هوش مصنوعی در تلگرام",
-            "item": "https://chanteh.ir/articles/ai-noise-cancellation-telegram.html"
+            "name": "حذف نویز ویس، صدا و ویدیو در تلگرام",
+            "item": "https://chanteh.pages.dev/articles/ai-noise-cancellation-telegram"
           }
         ]
       }
@@ -90,189 +90,87 @@
 </head>
 <body>
   <a class="skip-link" href="#main-content">پرش به محتوای اصلی</a>
-
-  <header class="site-header">
-    <div class="container nav-inner">
-      <a class="brand-link" href="../index.html">
-        <span class="brand-avatar">
-          <img src="../assets/chanteh-logo.jpg" alt="لوگوی ربات تلگرام چنته" width="44" height="44">
-        </span>
-        <span class="brand-text">
-          <span class="brand-name">چنته</span>
-          <span class="brand-sub ltr-inline" dir="ltr">@ChantehTools_bot</span>
-        </span>
-      </a>
-      <nav aria-label="ناوبری اصلی">
-        <ul class="nav-links">
-          <li><a href="../index.html#capabilities">امکانات (۱۹)</a></li>
-          <li><a href="../index.html#architecture">معماری و امنیت</a></li>
-          <li><a href="index.html" aria-current="page">مقالات</a></li>
-          <li><a href="../index.html#faq">سوالات متداول</a></li>
-        </ul>
-      </nav>
-      <div class="nav-actions">
-        <a class="btn btn-primary btn-sm nav-cta-desktop" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">شروع رایگان در تلگرام</a>
-        <button class="menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="باز کردن منوی موبایل">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-            <path d="M4 7h16M4 12h16M4 17h16"/>
-          </svg>
-        </button>
-      </div>
+  <header class="site-header"><div class="container nav-inner">
+    <a class="brand-link" href="../"><img src="../assets/mark.svg" width="43" height="43" alt="">چنته</a>
+    <nav aria-label="ناوبری اصلی" id="mobile-drawer" class="home-nav">
+      <a href="../#sections">بخش‌های ربات</a><a href="../#capabilities">امکانات</a><a href="https://chanteh-prices.pages.dev/">بازار چنته</a><a href="./">راهنماها</a><a href="../#faq">پرسش‌های متداول</a>
+    </nav>
+    <div class="nav-actions">
+      <button class="theme" aria-label="شب و روز"></button>
+      <a class="btn btn-sm" href="https://t.me/ChantehTools_bot">ورود به ربات</a>
+      <button class="menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="منو"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
     </div>
-  </header>
-
-  <nav id="mobile-drawer" class="mobile-drawer" aria-label="منوی موبایل">
-    <ul>
-      <li><a href="../index.html">صفحه اصلی چنته</a></li>
-      <li><a href="index.html">آرشیو مقالات</a></li>
-      <li><a href="../index.html#capabilities">۱۹ قابلیت فعال</a></li>
-    </ul>
-    <a class="btn btn-primary" style="width: 100%;" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">شروع رایگان در تلگرام</a>
-  </nav>
-
-  <main id="main-content" class="section">
-    <div class="container">
-      <nav class="breadcrumb" aria-label="مسیر صفحه">
-        <a href="../index.html">صفحه اصلی</a>
-        <span aria-hidden="true">/</span>
-        <a href="index.html">مقالات</a>
-        <span aria-hidden="true">/</span>
-        <span aria-current="page">حذف نویز صدا و ویدیو با هوش مصنوعی</span>
-      </nav>
-
-      <div class="article-layout">
-        <article class="glass-panel article-shell">
-          <header class="article-header">
-            <div class="article-meta">
-              <span class="article-cat">هوش مصنوعی صدا</span>
-              <span>زمان مطالعه: ۵ دقیقه</span>
-              <span>به‌روزرسانی: آذر ۱۴۰۵</span>
-            </div>
-            <h1>حذف نویز صدا و ویدیو با هوش مصنوعی آفلاین در تلگرام (DPDFNet2 و GTCRN)</h1>
-            <p class="lead">
-              صدای باد در فضای باز، همهمه کافه، نویز فن لپ‌تاپ یا خش‌خش میکروفون گوشی می‌تواند ارزشمندترین ویدیوها و ویس‌های آموزشی را غیرقابل شنیدن کند. در ربات <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> بدون نصب هیچ نرم‌افزار سنگینی، سه مدل عصبی آفلاین برای پاکسازی استودیویی صدا در اختیار شماست.
-            </p>
-          </header>
-
-          <div class="article-prose">
-            <h2 id="why-neural">چرا حذف نویز عصبی از فیلترهای سنتی بسیار بهتر است؟</h2>
-            <p>
-              فیلترهای کلاسیک (مثل حذف فرکانس ثابت در ابزارهای قدیمی) تنها قادرند یک صدای یکنواخت مانند هوم برق را کم کنند و معمولاً صدای گوینده را رباتیک و خفه می‌کنند. در مقابل، شبکه‌های عصبی جدید روی هزاران ساعت گفتار انسانی و نویزهای غیرخطی آموزش دیده‌اند؛ بنابراین می‌توانند صدای گفتار را از بوق خودرو، همهمه جمعیت، صدای کیبورد و وزش باد با دقت بالا جدا کنند و گرمای طبیعی صدای انسان را حفظ نمایند.
-            </p>
-
-            <h2 id="models-comparison">مقایسه ۳ مدل آفلاین sherpa-onnx در ربات چنته</h2>
-            <p>
-              ماژول حذف نویز چنته بر پایه موتور فوق‌سریع <span class="ltr-inline" dir="ltr">sherpa-onnx</span> ساخته شده و تمام پردازش را به‌صورت محلی (آفلاین) انجام می‌دهد. بسته به نوع فایل شما، سه مدل تخصصی آماده استفاده است:
-            </p>
-
-            <div class="spec-table-wrap">
-              <table class="spec-table">
-                <thead>
-                  <tr>
-                    <th>مدل عصبی</th>
-                    <th>نرخ نمونه‌برداری</th>
-                    <th>بهترین کاربرد</th>
-                    <th>ویژگی کلیدی</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td><strong class="ltr-inline" dir="ltr">DPDFNet2 48kHz</strong></td>
-                    <td>۴۸ کیلوهرتز (Hi-Res)</td>
-                    <td>پادکست، ویدیوهای یوتیوب و دوره‌های آموزشی</td>
-                    <td>بالاترین شفافیت استودیویی بدون افت فرکانس‌های بالای صدا</td>
-                  </tr>
-                  <tr>
-                    <td><strong class="ltr-inline" dir="ltr">DPDFNet8</strong></td>
-                    <td>۱۶ کیلوهرتز</td>
-                    <td>ویس‌های شلوغ خیابان، کلاس‌ها و جلسات</td>
-                    <td>قدرت پاکسازی بسیار بالا در محیط‌های پرنویز</td>
-                  </tr>
-                  <tr>
-                    <td><strong class="ltr-inline" dir="ltr">GTCRN</strong></td>
-                    <td>۱۶ کیلوهرتز</td>
-                    <td>پاکسازی فوق‌سریع ویس‌های روزمره و پیش‌پردازش</td>
-                    <td>بسیار سبک، سریع و مناسب ویس‌های طولانی</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <h2 id="step-by-step">آموزش گام‌به‌گام حذف نویز در @ChantehTools_bot</h2>
-            <ol>
-              <li>وارد ربات <a href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer"><span class="ltr-inline" dir="ltr">@ChantehTools_bot</span></a> شوید و از منوی اصلی گزینه <strong>🧰 ابزارها</strong> را لمس کنید.</li>
-              <li>وارد بخش <strong>✨ کیفیت / Quality</strong> شوید و گزینه <strong>حذف نویز عصبی</strong> را انتخاب کنید.</li>
-              <li>ویس تلگرامی، فایل صوتی (MP3/WAV/M4A/OGG) یا حتی <strong>فایل ویدیویی (MP4/MOV)</strong> خود را مستقیماً به ربات بفرستید.</li>
-              <li>مدل دلخواه را از دکمه‌های شیشه‌ای انتخاب کنید؛ برای ویدیوها و پادکست‌ها پیشنهاد ما <strong>DPDFNet2 48kHz</strong> و برای ویس‌های خیلی شلوغ <strong>DPDFNet8</strong> است.</li>
-              <li>چنته در چند ثانیه صدای ویدیو یا ویس را استخراج، پاکسازی و در صورت ارسال ویدیو، تصویر اصلی را بدون افت کیفیت دوباره با صدای تمیز ترکیب (Remux) کرده و برایتان ارسال می‌کند.</li>
-            </ol>
-
-            <div class="callout-box">
-              <strong>نکته حرفه‌ای برای تولیدکنندگان محتوا</strong>
-              اگر پس از حذف نویز می‌خواهید بلندی صدای گوینده نیز در تمام طول ویدیو یا پادکست یکدست شود، می‌توانید خروجی را یک‌بار هم به ابزار <strong>بهبود صدا (EBU R128 دوگذره)</strong> در همین هاب کیفیت بسپارید تا صدایی کاملاً استاندارد و پخش‌محور تحویل بگیرید.
-            </div>
-
-            <h2 id="privacy">امنیت و حریم خصوصی فایل‌های صوتی شما</h2>
-            <p>
-              برخلاف بسیاری از وب‌سایت‌های حذف نویز که صدای شخصی یا جلسات محرمانه شما را به سرورهای ابری ثالث می‌فرستند و برای دانلود فایل کامل اشتراک دلاری می‌خواهند، چنته کل استنتاج شبکه عصبی را به‌صورت آفلاین اجرا می‌کند و پس از تحویل فایل، تمام نسخه‌های موقت را با مکانیزم پاکسازی خودکار از دیسک حذف می‌نماید.
-            </p>
-          </div>
+  </div></header>
+  <main id="main-content" class="container section" tabindex="-1">
+    <nav class="breadcrumb" aria-label="مسیر صفحه">
+      <a href="../">صفحهٔ اصلی</a> <span aria-hidden="true">/</span> <a href="./">راهنماها</a> <span aria-hidden="true">/</span> <span aria-current="page">پاک‌سازی صدا</span>
+    </nav>
+    <div class="article-layout">
+      <article class="glass-panel article-shell">
+        <header class="article-header">
+          <div class="article-meta"><span class="article-cat">پاک‌سازی صدا</span><time datetime="2026-12-14">به‌روزرسانی در ۲۳ آذر ۱۴۰۵</time></div>
+          <h1>حذف نویز ویس، صدا و ویدیو در تلگرام</h1>
+          <p class="lead">اگر در مکث‌های بین جمله‌ها صدای فن می‌شنوید، از حالت طبیعی شروع کنید. برای ضبط در خیابان، یک بخش کوتاه را با حالت قوی هم امتحان کنید. بهترین انتخاب حالتی است که کلمات در آن واضح‌تر شنیده شوند.</p>
+        </header>
+        <div class="article-prose">
+          <h2 id="step-by-step">چطور صدای مزاحم را کم کنیم؟</h2>
+          <ol>
+            <li>از فایل اصلی یک نمونهٔ کوتاه بردارید که هم گفتار و هم چند ثانیه صدای محیط داشته باشد. نسخهٔ اصلی را نگه دارید.</li>
+            <li>در <a href="https://t.me/ChantehTools_bot">ربات چنته</a> «شروع» و سپس «حذف صدای مزاحم» را انتخاب کنید.</li>
+            <li>ویس، فایل صوتی مانند <bdi>MP3</bdi> یا <bdi>WAV</bdi> یا یک ویدیوی دارای صدا بفرستید. سقف ورودی <strong>۲۰ مگابایت و ۲۰ دقیقه</strong> است. هر دو شرط باید برقرار باشد.</li>
+            <li>بعد از دریافت مشخصات فایل، شدت پاک‌سازی را انتخاب کنید. خروجی در همان گفت‌وگو می‌آید. برای ویدیو، صدای پردازش‌شده روی تصویر قرار می‌گیرد.</li>
+          </ol>
+          <h2 id="models-comparison">کدام سطح حذف نویز مناسب است؟</h2>
+          <ul>
+            <li><strong>پاک‌سازی فوق‌سریع</strong> برای شنیدن نتیجهٔ اولیه روی یک ویس روزمره مناسب است.</li>
+            <li><strong>طبیعی (۴۸ کیلوهرتز)</strong> را برای مصاحبه در اتاقی با همهمهٔ خفیف امتحان کنید تا ظرافت لحن گوینده بهتر بماند.</li>
+            <li><strong>حذف نویز قوی</strong> را وقتی انتخاب کنید که صدای کولر، باد یا خش‌خش میکروفون روی کلمات می‌افتد.</li>
+            <li><strong>حداکثری</strong> را برای محیط خیلی شلوغ امتحان کنید. اگر انتهای واژه‌ها بریده یا صدا فلزی شد، یک سطح پایین‌تر بروید.</li>
+          </ul>
+          <h2 id="why-neural">چطور کیفیت گفتار را بسنجیم؟</h2>
+          <p>مدل کاهش نویز تلاش می‌کند گفتار را از صدای زمینه جدا کند. وقتی دو نفر هم‌زمان حرف می‌زنند یا باد صدای گوینده را پوشانده، ممکن است بخشی از گفتار هم تضعیف شود. عدد کاهش نویز به‌تنهایی نشان نمی‌دهد که جمله‌ها خواناتر شده‌اند.</p>
+          <p>دو نسخه را با بلندی صدای مشابه گوش کنید. روی حروف «س» و «ش»، آخر جمله و اولین کلمه بعد از سکوت تمرکز کنید. برای مقایسهٔ چند حالت، هر بار از همان نمونهٔ اولیه استفاده کنید. اگر هدف تهیهٔ جزوه است، نسخهٔ واضح‌تر را برای <a href="persian-voice-to-text-whisper#how-to-use">تبدیل گفتار به متن</a> بفرستید.</p>
+          <h2 id="privacy">پیش از ارسال صدای دیگران</h2>
+          <p>پردازش صدا روی سرور چنته انجام می‌شود. فایل از تلگرام عبور می‌کند و ممکن است نسخهٔ موقت آن روی سرور بماند. برای ضبط جلسه از شرکت‌کنندگان اجازه بگیرید و بخش‌های خصوصی را پیش از ارسال برش بزنید. برای فایل شخصی از گزینهٔ ساخت لینک اشتراکی استفاده نکنید.</p>
+        </div>
+      </article>
+      <aside class="article-sidebar" aria-label="راهنمای مطالعه">
+        <nav class="glass-card toc-card" aria-labelledby="toc-heading">
+          <h2 id="toc-heading">فهرست مطالب</h2>
+          <ul class="toc-list">
+              <li><a href="#step-by-step">چطور صدای مزاحم را کم کنیم؟</a></li>
+              <li><a href="#models-comparison">کدام سطح حذف نویز مناسب است؟</a></li>
+              <li><a href="#why-neural">چطور کیفیت گفتار را بسنجیم؟</a></li>
+              <li><a href="#privacy">پیش از ارسال صدای دیگران</a></li>
+          </ul>
+        </nav>
+        <a class="btn btn-primary" href="https://t.me/ChantehTools_bot">باز کردن چنته در تلگرام</a>
+      </aside>
+    </div>
+    <section class="section" aria-labelledby="related-heading">
+      <h2 id="related-heading">راهنماهای مرتبط</h2>
+      <div class="articles-grid">
+        <article class="glass-card article-card">
+          <span class="article-cat">گفتار به متن</span>
+          <h3><a class="article-read-more" href="persian-voice-to-text-whisper">تبدیل ویس فارسی به متن و زیرنویس SRT در تلگرام</a></h3>
+          <p>با تنظیم زبان در چنته، از ویس یا ویدیو متن، Word، PDF و زیرنویس SRT بگیرید. تفاوت رونویسی روی سرور چنته با ارسال صدا به Groq را بشناسید.</p>
         </article>
-
-        <aside class="article-sidebar">
-          <div class="glass-card toc-card">
-            <h2>فهرست مطالب</h2>
-            <ul class="toc-list">
-              <li><a href="#why-neural">چرا حذف نویز عصبی بهتر است؟</a></li>
-              <li><a href="#models-comparison">مقایسه DPDFNet2 و GTCRN</a></li>
-              <li><a href="#step-by-step">آموزش گام‌به‌گام در چنته</a></li>
-              <li><a href="#privacy">امنیت و حریم خصوصی صدا</a></li>
-            </ul>
-          </div>
-
-          <div class="glass-card sidebar-cta">
-            <h3 style="margin-block-end: 8px;">همین الان امتحان کنید</h3>
-            <p style="font-size: 0.88rem; margin-block-end: 16px;">
-              یک ویس یا ویدیوی پرنویز به چنته بفرستید و تفاوت شفافیت صدا را در چند ثانیه بشنوید.
-            </p>
-            <a class="btn btn-primary btn-sm" style="width: 100%;" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
-              باز کردن در تلگرام
-            </a>
-          </div>
-        </aside>
+        <article class="glass-card article-card">
+          <span class="article-cat">دریافت فایل</span>
+          <h3><a class="article-read-more" href="telegram-500mb-limit-bypass">دریافت و اتصال فایل‌های چندبخشی تا ۵۰۰ مگابایت در تلگرام</a></h3>
+          <p>چطور بخش‌های ۴۵ مگابایتی چنته را پیش از پایان زمان ذخیره کنیم؟ روش اتصال فایل، بررسی شماره‌ها و رفع مشکل بخش ناقص را بخوانید.</p>
+        </article>
+        <article class="glass-card article-card">
+          <span class="article-cat">سند و امنیت</span>
+          <h3><a class="article-read-more" href="free-file-conversion-and-security-scan">تبدیل فایل، استخراج متن فارسی از عکس و اسکن با ClamAV</a></h3>
+          <p>در ربات تلگرام چنته از چند عکس یک PDF بسازید، با OCR متن فارسی را به Word ببرید و نتیجهٔ ویروس‌یابی فایل با ClamAV را درست تفسیر کنید.</p>
+        </article>
       </div>
-
-      <section class="related-section" aria-labelledby="related-heading">
-        <h2 id="related-heading" style="margin-block-end: 20px;">مقالات مرتبط</h2>
-        <div class="articles-grid">
-          <article class="glass-card article-card">
-            <span class="article-cat" style="align-self: flex-start;">تایپ صوتی فارسی</span>
-            <h3><a href="persian-voice-to-text-whisper.html">تبدیل ویس و صوت فارسی به متن دقیق با Whisper آفلاین</a></h3>
-            <a class="article-read-more" href="persian-voice-to-text-whisper.html">مطالعه مقاله ←</a>
-          </article>
-          <article class="glass-card article-card">
-            <span class="article-cat" style="align-self: flex-start;">معماری و دانلود</span>
-            <h3><a href="telegram-500mb-limit-bypass.html">عبور هوشمند از محدودیت ۵۰ مگابایتی تلگرام تا ۵۰۰ مگابایت</a></h3>
-            <a class="article-read-more" href="telegram-500mb-limit-bypass.html">مطالعه مقاله ←</a>
-          </article>
-        </div>
-        <div style="margin-block-start: 22px;">
-          <a class="btn btn-ghost" href="index.html">بازگشت به آرشیو همه مقالات</a>
-        </div>
-      </section>
-    </div>
+    </section>
   </main>
-
-  <footer class="site-footer">
-    <div class="container">
-      <div class="footer-bottom" style="border-block-start: 0; padding-block-start: 0;">
-        <span>© ۱۴۰۵ چنته (<span class="ltr-inline" dir="ltr">@ChantehTools_bot</span>)</span>
-        <span><a href="../index.html">صفحه اصلی</a> • <a href="index.html">همه مقالات</a></span>
-      </div>
-    </div>
-  </footer>
-
-  <div id="chanteh-toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
-  <script src="../assets/app.js" defer></script>
+  <footer class="site-footer"><div class="container footer-bottom">
+    <span>© ۱۴۰۵ چنته</span><a href="../#privacy">حریم خصوصی</a><a href="./">همهٔ راهنماها</a>
+    <a href="https://t.me/ChantehTools_bot" dir="ltr">@ChantehTools_bot</a>
+  </div></footer>
 </body>
 </html>

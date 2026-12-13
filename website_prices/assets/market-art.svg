@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 86">
+  <defs>
+    <linearGradient id="mint" x2=".8" y2="1"><stop stop-color="#ebfffb"/><stop offset=".5" stop-color="#6aefc9"/><stop offset="1" stop-color="#06a382"/></linearGradient>
+    <linearGradient id="jade"><stop stop-color="#089378"/><stop offset=".53" stop-color="#03443d"/><stop offset="1" stop-color="#20c99f"/></linearGradient>
+    <linearGradient id="metal" x2=".8" y2="1"><stop stop-color="#fffcea"/><stop offset=".37" stop-color="#ffeb81"/><stop offset="1" stop-color="#ffae22"/></linearGradient>
+    <linearGradient id="edge"><stop stop-color="#c76b16"/><stop offset=".32" stop-color="#ffcd47"/><stop offset=".67" stop-color="#a24a05"/><stop offset="1" stop-color="#ffbd34"/></linearGradient>
+    <g id="base" stroke-linejoin="round"><path fill="url(#jade)" d="M5 52 60 29l55 23v8L60 84 5 60Z"/><path fill="url(#mint)" stroke="#defffb" d="M5 52 60 29l55 23-55 23Z"/></g>
+    <g id="bar" stroke-linejoin="round"><path fill="url(#edge)" d="m0 16 6-12 27-4 18 9 5 13-35 8Z"/><path fill="url(#metal)" stroke="#fff6cb" d="M6 4 33 0l18 9-29 5Z"/><path fill="#fff1a3" opacity=".5" d="M6 4 22 14 21 30 0 16Z"/></g>
+    <g id="coin"><ellipse cx="5" rx="18" ry="23" fill="url(#edge)"/><ellipse rx="18" ry="23" fill="url(#metal)" stroke="#fff4ae" stroke-width="2"/><ellipse rx="14" ry="19" fill="none" stroke="#cb7314"/></g>
+    <path id="star" fill="#ffe480" d="M0-11 3-3 11 0 3 3 0 11-3 3-11 0-3-3Z"/>
+  </defs>
+  <symbol id="gold" viewBox="0 0 120 86">
+    <use href="#base"/><use href="#bar" x="44" y="24"/><use href="#bar" x="19" y="38"/><use href="#bar" x="30" y="16"/><use href="#star" x="93" y="13"/><use href="#star" transform="translate(19 27) scale(.6)"/>
+  </symbol>
+  <symbol id="cash" viewBox="0 0 120 86">
+    <use href="#base"/>
+    <g transform="translate(11 27) skewY(-15)"><rect width="74" height="41" rx="7" fill="url(#jade)"/><rect y="-5" width="74" height="41" rx="7" fill="url(#mint)" stroke="#ecfffe"/><path d="M9 3h55v25H9z" fill="none" stroke="#00856a"/><circle cx="36" cy="15" r="14" fill="#05745e"/><path d="M40 10c-8-6-13 3-4 5s5 11-5 6m5-15v19" stroke="white" stroke-width="2.5" fill="none"/></g>
+    <g transform="translate(81 45) rotate(15)"><use href="#coin"/><path d="M-10-9h20M0-9v21" stroke="#814711" stroke-width="4"/><ellipse rx="12" ry="3" stroke="#814711" fill="none"/></g>
+  </symbol>
+  <symbol id="chart" viewBox="0 0 120 86">
+    <use href="#base"/><path fill="url(#jade)" d="M23 34h15v20H23zM47 42h15v21H47zM71 25h15v30H71zM94 13h10v34H94z"/>
+    <path fill="url(#mint)" d="M23 34h9v20h-9zM47 42h9v21h-9zM71 25h9v30h-9zM94 13h6v34h-6z"/>
+    <path d="m15 32 16-11 22 10L80 9m-13 1 13-1-1 12" fill="none" stroke="#ffb029" stroke-linejoin="round" stroke-linecap="round" stroke-width="5"/>
+    <g transform="translate(32 50) rotate(-15) scale(.8)"><use href="#coin"/><path d="M-8-10h9c11 0 11 10 0 10h-7H3c10 0 10 10 0 10H-8m3-23v26m6-26v3m0 20v3" stroke="#8b4607" fill="none" stroke-width="3"/></g>
+  </symbol>
+</svg>
