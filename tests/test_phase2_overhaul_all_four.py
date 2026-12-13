@@ -160,7 +160,7 @@ def _ffmpeg_make_silent_mp4(path: Path, dur: float = 1.0) -> Path:
 async def test_1_converter_has_zero_compression_targets(tmp_path: Path):
     assert "pdf_compress" not in conv_s.TARGETS
     assert all("کاهش حجم" not in label for label in conv_s.TARGETS.values())
-    assert len(conv_s.TARGETS) == 32
+    assert len(conv_s.TARGETS) == 33 and "video_sticker" in conv_s.TARGETS
     assert conv_h.total_pages() == 3
 
     # Calling convert("pdf_compress", ...) must raise Unsupported
@@ -175,7 +175,8 @@ async def test_1_converter_has_zero_compression_targets(tmp_path: Path):
     txt = m.answer.await_args.args[0]
     assert "کاهش حجم PDF" not in txt
     assert "<blockquote>" in txt and "</blockquote>" in txt
-    _assert_strict_reply_colors(m.answer.await_args.kwargs["reply_markup"])
+    _assert_strict_reply_colors(m.answer.await_args_list[0].kwargs["reply_markup"])
+    _assert_neutral_inline(m.answer.await_args.kwargs["reply_markup"])
 
 
 # ---------------------------------------------------------------------------

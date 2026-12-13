@@ -604,7 +604,7 @@ def test_qr_wifi_formatting_and_translator_friendly_errors():
     assert "ChantehNet" in formatted and "Secret123" in formatted and "WPA" in formatted
     assert "ChantehNet" in qr_h._format_qr_item("ChantehNet")
     assert "ارتباط" in tr_h._friendly_translate_error(RuntimeError("Connection timed out via proxy"))
-    assert "محدود" in tr_h._friendly_translate_error(RuntimeError("MyMemory quota/empty response"))
+    assert "چند دقیقه بعد" in tr_h._friendly_translate_error(RuntimeError("MyMemory quota/empty response"))
 
 
 # ---------------- cycle 3: speed guards, stickers/30+ formats, naming & emojis ----------------
@@ -674,12 +674,12 @@ async def test_converter_stickers_rich_formats_and_subfmt_navigation(tmp_path):
 
 def test_naming_bilingual_slash_and_varied_emojis():
     labels = list(TOOL_LABELS.values())
-    assert len(labels) == 10
+    assert len(labels) == 12
     # First token of every tool button is a distinct emoji (no repetition)
     first_emojis = [lbl.split()[0] for lbl in labels]
-    assert len(set(first_emojis)) == 10
+    assert len(set(first_emojis)) == len(labels)
     assert "صوت به متن" in TOOL_LABELS["voice_to_text"]
-    assert "/" in TOOL_LABELS["downloader"] and "/" in TOOL_LABELS["music_finder"]
+    assert "دانلود عکس و ویدیو" in TOOL_LABELS["downloader"] and "پیدا کردن آهنگ" in TOOL_LABELS["music_finder"]
     assert "MP3 /" in dl_s.Q_MP3
     # Shazam link rendered cleanly in music_finder format_info
     txt = mf_s.format_info({"title": "Song", "artist": "Art", "album": "", "year": "", "shazam_url": "https://shazam.com/t/1"})
@@ -690,7 +690,7 @@ async def test_archiver_decluttered_labels_merge_guard_and_targz(tmp_path):
     import tarfile
 
     # Clean Persian labels with unique non-repetitive emojis across archiver actions
-    assert "/" in TOOL_LABELS["archiver"] and "Archive" in TOOL_LABELS["archiver"]
+    assert "کاهش حجم" in TOOL_LABELS["archiver"] and "فشرده" in TOOL_LABELS["archiver"]
     action_emojis = [lbl.split()[0] for lbl in arch_h.ACTIONS]
     assert len(set(action_emojis)) == len(arch_h.ACTIONS) and len(arch_h.ACTIONS) == 7
     assert all(len(lbl.split()) >= 2 for lbl in arch_h.ACTIONS)
@@ -767,8 +767,8 @@ async def test_bot_ui_helpers_and_english_tech_terms(tmp_path):
     from utils import bot_ui
 
     # Natural English terms kept cleanly (no forced awkward Persian translations)
-    assert list(ff_s.OS_LABELS.values()) == ["Windows", "Android", "iOS", "Linux"]
-    assert "QR Code" in TOOL_LABELS["qrcode_tool"] and "کیوآرکد" not in TOOL_LABELS["qrcode_tool"]
+    assert list(ff_s.OS_LABELS.values()) == ["Windows", "Android", "iOS", "Linux", "macOS"]
+    assert "ساخت و خواندن کد QR" in TOOL_LABELS["qrcode_tool"]
     assert conv_s.TARGETS["gif"] == "🎞 GIF"
 
     # extract_og_images finds both og:image and twitter:image deduplicated
@@ -805,6 +805,8 @@ async def test_downloader_photo_post_falls_back_to_gallery(tmp_path, monkeypatch
 
 
 async def test_music_finder_text_and_social_link_recognition(tmp_path, monkeypatch):
+    monkeypatch.setattr(mf_s, "enrich_links", AsyncMock(side_effect=lambda info: info))
+    monkeypatch.setattr(mf_s, "fetch_cover", AsyncMock(return_value=None))
     # 1. Text/song name search returns real metadata + explicit MP3/MP4 buttons
     monkeypatch.setattr(mf_s, "search_by_text", AsyncMock(return_value={
         "title": "Blinding Lights", "artist": "The Weeknd", "album": "After Hours",

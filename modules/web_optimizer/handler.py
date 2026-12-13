@@ -9,7 +9,7 @@ from pathlib import Path
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from core.config import ToolMissing
 from core.emoji_helper import emoji
@@ -17,8 +17,10 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.web_optimizer import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
     glass_box,
+    ltr,
     register_ctx_payload,
     safe_copy_btn,
     safe_delete,
@@ -53,9 +55,11 @@ def _controls_kb(preset: str, max_width: int, batch_mode: bool, batch_count: int
     def _mark(label: str, active: bool) -> str:
         return f"✓ {label}" if active else label
 
-    row_fmt = [
+    row_fmt1 = [
         InlineKeyboardButton(text=_mark("⚡ WebP", preset == "webp"), callback_data="wo:fmt:webp"),
         InlineKeyboardButton(text=_mark("🚀 AVIF", preset == "avif"), callback_data="wo:fmt:avif"),
+    ]
+    row_fmt2 = [
         InlineKeyboardButton(text=_mark("🖼 JPEG", preset == "jpeg"), callback_data="wo:fmt:jpeg"),
         InlineKeyboardButton(text=_mark("🎨 PNG", preset == "png"), callback_data="wo:fmt:png"),
     ]
@@ -67,16 +71,18 @@ def _controls_kb(preset: str, max_width: int, batch_mode: bool, batch_count: int
     row_w2 = [
         InlineKeyboardButton(text=_mark("🪪 400px", max_width == 400), callback_data="wo:w:400"),
         InlineKeyboardButton(text=_mark("📐 ابعاد اصلی", max_width == 0), callback_data="wo:w:0"),
+    ]
+    row_batch = [
         InlineKeyboardButton(
             text=f"📦 حالت دسته‌ای: {'روشن' if batch_mode else 'خاموش'}",
             callback_data="wo:batch:toggle",
         ),
     ]
-    rows = [row_fmt, row_w1, row_w2]
+    rows = [row_fmt1, row_fmt2, row_w1, row_w2, row_batch]
     if batch_mode and batch_count > 0:
         rows.append([
             InlineKeyboardButton(
-                text=f"✅ پردازش و ساخت بسته وب ({batch_count} فایل)",
+                text=f"✅ ساخت بسته وب ({batch_count} فایل)",
                 callback_data="wo:batch:run",
             ),
             InlineKeyboardButton(text="🗑 پاک کردن صف", callback_data="wo:batch:clear"),
@@ -89,29 +95,30 @@ def _result_kb(uid: int, file_id: str, file_type: str, file_name: str, html_snip
     snip_btn = safe_copy_btn("📋 کپی کد HTML بهینه (Lazy)", html_snippet, allow_truncate=False)
     if snip_btn:
         rows.append([snip_btn])
-    ctx_tok = register_ctx_payload(uid, {"item_type": file_type, "file_id": file_id, "file_name": file_name})
-    rows.append([
-        InlineKeyboardButton(text="🔗 دریافت لینک دانلود چنته", callback_data=f"ctx:mklink:{ctx_tok}"),
-        InlineKeyboardButton(text="🗜 بازگشت به آرشیو", callback_data="ctx:goto:archiver"),
-    ])
+    action_row: list[InlineKeyboardButton] = []
+    if file_id:
+        ctx_tok = register_ctx_payload(uid, {"item_type": file_type, "file_id": file_id, "file_name": file_name})
+        action_row.append(InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{ctx_tok}"))
+    action_row.append(InlineKeyboardButton(text="🗜 بازگشت به آرشیو", callback_data="ctx:goto:archiver"))
+    rows.append(action_row)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _dashboard_text(preset: str, max_width: int, batch_mode: bool, batch_count: int = 0) -> str:
-    fmt_name = service.FMT_LABELS.get(preset, service.FMT_LABELS["webp"])
-    w_name = service.WIDTH_PRESETS.get(max_width, "1920px")
-    mode_txt = f"دسته‌ای ({batch_count} فایل در صف)" if batch_mode else "تکی (پردازش فوری)"
     return tool_card(
         "🌐",
-        "بهینه‌سازی وب و سایت (Core Web Vitals)",
-        "بخش تخصصی توسعه‌دهندگان وب برای حداکثر سرعت لود سایت، کاهش حجم تصاویر مدرن و فشرده‌سازی کدهای فرانت‌اند.",
+        "بهینه‌سازی وب و سایت",
+        "حجم عکس و فایل‌های سایت را کمتر کنید تا صفحه سریع‌تر باز شود؛ تنظیمات پیش‌فرض برای شروع آماده‌اند.",
         [
-            f"<b>تنظیمات فعلی:</b> فرمت <code>{html.escape(fmt_name)}</code> | عرض ریسپانسیو <code>{html.escape(w_name)}</code> | حالت <b>{mode_txt}</b>",
             "<b>تصاویر مدرن:</b> تبدیل تکی یا دسته‌ای به <code>WebP / AVIF / Progressive JPEG / PNG</code> با حذف EXIF و تگ <code>&lt;img loading=\"lazy\"&gt;</code>",
             "<b>کدهای وب و رسانه:</b> مینیفای امن <code>HTML / CSS / JS / SVG / JSON / XML</code> + PDF و ویدیو با <code>FastStart</code> و گزارش سرعت 4G و 3G",
         ],
-        "سقف هر فایل ورودی ۲۰MB (حالت دسته‌ای تا ۲۰ فایل در یک بسته ZIP به همراه فایل تگ‌های HTML).",
-        "تنظیمات دلخواه را از دکمه‌های شیشه‌ای زیر انتخاب کرده و عکس یا فایل وب را ارسال کنید:",
+        "سقف هر فایل ورودی ۲۰MB (حالت دسته‌ای تا ۲۰ فایل در یک بسته ZIP همراه با تگ‌های HTML؛ بسته‌های بزرگ‌تر از ۴۹MB تا ۵۰۰MB خودکار بخش‌بندی می‌شوند).",
+        "یک عکس یا فایل سایت بفرستید:",
+        breadcrumb="🏠 منو › 🧰 ابزارها › ⚡ بهینه‌ساز وب",
+        send_now="یک عکس یا فایل سایت را بفرستید؛ تغییر اندازه و نوع خروجی در دکمه‌های پایین اختیاری است",
+        example="عکس <code>PNG / JPG</code> یا فایل <code>style.css</code> / <code>app.js</code>",
+        output="نسخه کم‌حجم‌تر فایل به‌همراه مقایسه حجم قبلی و جدید",
     )
 
 
@@ -134,7 +141,7 @@ def _settings_card_text(preset: str, max_width: int, batch_mode: bool, batch_cou
         "تنظیمات بهینه‌سازی وب",
         [
             f"◈ <b>فرمت خروجی تصویر:</b> <code>{html.escape(fmt_name)}</code>",
-            f"◉ <b>عرض ریسپانسیو:</b> <code>{html.escape(w_name)}</code> | <b>حالت:</b> {mode_txt}",
+            f"◉ <b>حداکثر عرض تصویر:</b> <code>{html.escape(w_name)}</code> | <b>حالت:</b> {mode_txt}",
         ],
         "تنظیمات را انتخاب کرده و عکس یا فایل وب را ارسال کنید:",
     )
@@ -147,7 +154,7 @@ async def open_tool(message: Message, state: FSMContext) -> None:
     # Message 1: Main glass tool_card sets Back/Home-only Reply keyboard
     await message.answer(
         _dashboard_text("webp", 1920, False, 0),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="عکس یا فایل وب (HTML/CSS/JS/SVG/PDF/MP4) بفرستید…"),
         parse_mode="HTML",
     )
     # Message 2: Live-editable neutral Inline settings dashboard
@@ -198,7 +205,7 @@ async def cb_set_width(call: CallbackQuery, state: FSMContext) -> None:
         max_w = 1920
     await state.set_state(WebOptSG.ready)
     await state.update_data(wo_width=max_w)
-    await call.answer(f"عرض ریسپانسیو: {service.WIDTH_PRESETS[max_w]} ✅")
+    await call.answer(f"حداکثر عرض تصویر: {service.WIDTH_PRESETS[max_w]} ✅")
     await _refresh_dashboard(call, state)
 
 
@@ -206,21 +213,21 @@ async def cb_set_width(call: CallbackQuery, state: FSMContext) -> None:
 async def cb_toggle_batch(call: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     new_mode = not bool(data.get("wo_batch", False))
+    await call.answer("حالت دسته‌ای روشن شد 📦" if new_mode else "حالت پردازش تکی فوری فعال شد ⚡")
     if not new_mode:
         await cleanup_state_workdir(state)
         await state.update_data(wo_batch=False, wo_files=[], workdir=None)
     else:
         await state.update_data(wo_batch=True)
     await state.set_state(WebOptSG.ready)
-    await call.answer("حالت دسته‌ای روشن شد 📦" if new_mode else "حالت پردازش تکی فوری فعال شد ⚡")
     await _refresh_dashboard(call, state)
 
 
 @router.callback_query(F.data == "wo:batch:clear")
 async def cb_clear_batch(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer("صف فایل‌ها پاک شد 🗑")
     await cleanup_state_workdir(state)
     await state.update_data(wo_files=[], workdir=None)
-    await call.answer("صف فایل‌ها پاک شد 🗑")
     await _refresh_dashboard(call, state)
 
 
@@ -239,8 +246,11 @@ async def cb_run_batch(call: CallbackQuery, state: FSMContext) -> None:
         await state.update_data(wo_files=[], workdir=None)
     await call.answer("شروع بهینه‌سازی دسته‌ای وب…")
     workdir = Path(wd_str)
+    if not call.message:
+        cleanup(workdir)
+        return
     status = await call.message.answer(
-        f"{emoji('wait')} در حال بهینه‌سازی دسته‌ای {len(files)} فایل برای وب ({preset.upper()})…",
+        bidi_safe(f"{emoji('wait')} در حال بهینه‌سازی دسته‌ای {len(files)} فایل برای وب ({preset.upper()})…"),
         parse_mode="HTML",
     )
     try:
@@ -251,34 +261,45 @@ async def cb_run_batch(call: CallbackQuery, state: FSMContext) -> None:
             preset=preset,
             max_width=max_w,
             user_id=uid,
+            status_msg=status,
         )
         orig_sz = int(metrics["orig_bytes"])
         new_sz = int(metrics["new_bytes"])
         pct = float(metrics["saved_pct"])
-        cap = (
-            f"🌐 <b>بسته بهینه‌سازی وب ({len(results)} فایل)</b>\n"
-            f"📦 {human_size(orig_sz)} ← {human_size(new_sz)} ({pct:.1f}% کاهش حجم)"
+        cap = step_card(
+            "🌐",
+            f"بسته بهینه‌سازی وب ({len(results)} فایل)",
+            [f"◉ {ltr(human_size(orig_sz))} ← {ltr(human_size(new_sz))} ({pct:.1f}% کاهش حجم)"],
         )
         fid, ftype = await send_path(call.message, bundle, display_name=bundle.name, caption=cap, kind="document")
         summary_lines = [
-            f"📦 <b>مجموع حجم:</b> {human_size(orig_sz)} ← {human_size(new_sz)} (<b>{pct:.1f}%</b> صرفه‌جویی)",
-            f"⚡ <b>سرعت لود 4G:</b> {service.format_ms(int(metrics['load_4g_before_ms']))} ← {service.format_ms(int(metrics['load_4g_after_ms']))}",
-            f"📶 <b>سرعت لود 3G:</b> {service.format_ms(int(metrics['load_3g_before_ms']))} ← {service.format_ms(int(metrics['load_3g_after_ms']))} ({metrics['speedup_x']}x سریع‌تر)",
+            f"📦 <b>مجموع حجم:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(new_sz))} (<b>{pct:.1f}%</b> صرفه‌جویی)",
+            f"⚡ <b>سرعت لود 4G:</b> {ltr(service.format_ms(int(metrics['load_4g_before_ms'])))} ← {ltr(service.format_ms(int(metrics['load_4g_after_ms'])))}",
+            f"📶 <b>سرعت لود 3G:</b> {ltr(service.format_ms(int(metrics['load_3g_before_ms'])))} ← {ltr(service.format_ms(int(metrics['load_3g_after_ms'])))} ({metrics['speedup_x']}x سریع‌تر)",
             "📄 فایل <code>img_snippets.html</code> با تگ‌های آماده <code>&lt;img loading=\"lazy\"&gt;</code> داخل بسته قرار دارد.",
         ]
         await call.message.answer(
-            "✨ <b>گزارش Core Web Vitals (پردازش دسته‌ای):</b>\n\n" + glass_box(summary_lines),
+            step_card(
+                "✨",
+                "گزارش سرعت و کیفیت وب (پردازش دسته‌ای)",
+                summary_lines,
+                "برای ساخت لینک اشتراکی بسته یا بازگشت به آرشیو از دکمه‌های زیر استفاده کنید:" if fid else "",
+            ),
             reply_markup=_result_kb(uid, fid, ftype, bundle.name),
             parse_mode="HTML",
         )
     except FileTooBig:
-        await call.message.answer(f"{emoji('error')} حجم بسته نهایی از سقف مجاز بزرگ‌تر شد.", parse_mode="HTML")
+        await call.message.answer(
+            step_card(emoji("error"), "حجم بسته نهایی بیش از سقف مجاز است", ["◈ تعداد فایل‌ها را کمتر کنید یا عرض تصویر را کاهش دهید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("web_optimizer batch failed: %s", exc)
         await call.message.answer(format_error_reply(emoji("error"), "بهینه‌سازی دسته‌ای ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
         await safe_delete(status)
+        await _refresh_dashboard(call, state)
 
 
 @router.message(WebOptSG.ready, MEDIA_FILTER)
@@ -295,7 +316,7 @@ async def handle_asset(message: Message, state: FSMContext) -> None:
             existing = list(fresh.get("wo_files") or [])
             if len(existing) >= MAX_BATCH_FILES:
                 await message.answer(
-                    f"{emoji('error')} سقف صف دسته‌ای ({MAX_BATCH_FILES} فایل) پر شده است. دکمه «پردازش و ساخت بسته وب» را بزنید.",
+                    f"{emoji('error')} سقف صف دسته‌ای ({MAX_BATCH_FILES} فایل) پر شده است. دکمه «✅ ساخت بسته وب» را بزنید.",
                     reply_markup=_controls_kb(preset, max_w, True, len(existing)),
                     parse_mode="HTML",
                 )
@@ -307,8 +328,20 @@ async def handle_asset(message: Message, state: FSMContext) -> None:
             except FileTooBig:
                 if created_wd and not existing:
                     cleanup(workdir)
-                await message.answer(f"{emoji('error')} حداکثر حجم هر فایل ورودی ۲۰MB است.", parse_mode="HTML")
+                await message.answer(
+                    step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم هر فایل ورودی 20 MB است."]),
+                    parse_mode="HTML",
+                )
                 return
+            except Exception as exc:
+                if created_wd and not existing:
+                    cleanup(workdir)
+                await message.answer(format_error_reply(emoji("error"), "دریافت فایل ناموفق بود", exc), parse_mode="HTML")
+                return
+            except BaseException:
+                if created_wd and not existing:
+                    cleanup(workdir)
+                raise
             files = existing + [str(src)]
             await state.update_data(workdir=str(workdir), wo_files=files)
         total_sz = sum(Path(f).stat().st_size for f in files if Path(f).exists())
@@ -339,47 +372,60 @@ async def handle_asset(message: Message, state: FSMContext) -> None:
             preset=preset,
             max_width=max_w,
             user_id=uid,
+            status_msg=status,
         )
         delta_txt = (
             f"<b>{res.saved_pct:.1f}%</b> کاهش ({human_size(res.saved_bytes)} صرفه‌جویی)"
             if res.saved_bytes > 0
             else "فایل از قبل کاملاً بهینه بوده است"
         )
-        cap = (
-            f"🌐 <b>بهینه‌سازی وب ({res.effective_format.upper()})</b>\n"
-            f"📦 {human_size(res.orig_bytes)} ← {human_size(res.new_bytes)} | {delta_txt}"
+        cap = step_card(
+            "🌐",
+            f"بهینه‌سازی وب ({res.effective_format.upper()})",
+            [f"◉ {ltr(human_size(res.orig_bytes))} ← {ltr(human_size(res.new_bytes))}  |  {delta_txt}"],
         )
         fid, ftype = await send_path(message, res.out_path, display_name=res.out_path.name, caption=cap, kind="document")
 
         report_lines = [
             f"⚡ <b>عملیات:</b> {html.escape(res.note)}",
-            f"📦 <b>حجم فایل:</b> {human_size(res.orig_bytes)} ← {human_size(res.new_bytes)} ({delta_txt})",
+            f"📦 <b>حجم فایل:</b> {ltr(human_size(res.orig_bytes))} ← {ltr(human_size(res.new_bytes))} ({delta_txt})",
         ]
         if res.orig_dims and res.new_dims:
             dims_txt = (
-                f"{res.orig_dims[0]}×{res.orig_dims[1]} ← {res.new_dims[0]}×{res.new_dims[1]} px"
+                f"{ltr(f'{res.orig_dims[0]}×{res.orig_dims[1]}')} ← {ltr(f'{res.new_dims[0]}×{res.new_dims[1]} px')}"
                 if res.orig_dims != res.new_dims
-                else f"{res.new_dims[0]}×{res.new_dims[1]} px"
+                else ltr(f"{res.new_dims[0]}×{res.new_dims[1]} px")
             )
             report_lines.append(f"📐 <b>ابعاد تصویر:</b> {dims_txt}")
         report_lines.append(
-            f"🚀 <b>سرعت لود 4G:</b> {service.format_ms(res.load_4g_before_ms)} ← {service.format_ms(res.load_4g_after_ms)}"
+            f"🚀 <b>سرعت لود 4G:</b> {ltr(service.format_ms(res.load_4g_before_ms))} ← {ltr(service.format_ms(res.load_4g_after_ms))}"
         )
         report_lines.append(
-            f"📶 <b>سرعت لود 3G:</b> {service.format_ms(res.load_3g_before_ms)} ← {service.format_ms(res.load_3g_after_ms)} ({res.speedup_x}x سریع‌تر)"
+            f"📶 <b>سرعت لود 3G:</b> {ltr(service.format_ms(res.load_3g_before_ms))} ← {ltr(service.format_ms(res.load_3g_after_ms))} ({res.speedup_x}x سریع‌تر)"
         )
         if res.html_snippet:
             report_lines.append(f"🧩 <b>کد آماده:</b> <code>{html.escape(res.html_snippet)}</code>")
 
         await message.answer(
-            "✨ <b>گزارش Core Web Vitals:</b>\n\n" + glass_box(report_lines),
+            step_card(
+                "✨",
+                "گزارش سرعت و کیفیت وب",
+                report_lines,
+                "برای ساخت لینک اشتراکی یا کپی کد آماده از دکمه‌های زیر استفاده کنید:" if (fid or res.html_snippet) else "",
+            ),
             reply_markup=_result_kb(uid, fid, ftype, res.out_path.name, res.html_snippet),
             parse_mode="HTML",
         )
     except FileTooBig:
-        await message.answer(f"{emoji('error')} حداکثر حجم فایل ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم فایل ورودی 20 MB است."]),
+            parse_mode="HTML",
+        )
     except ToolMissing as exc:
-        await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "کاهش حجم فعلاً آماده نیست", ["کمی بعد فایل را دوباره بفرستید یا از بخش «کاهش حجم و فایل فشرده» استفاده کنید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("web_optimizer single failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بهینه‌سازی وب ناموفق بود", exc), parse_mode="HTML")

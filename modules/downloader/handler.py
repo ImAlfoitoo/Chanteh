@@ -26,6 +26,8 @@ from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
 from database import db
 from modules.downloader import resolver, service
 from utils.bot_ui import (
+    bidi_safe,
+    format_error_reply,
     register_ctx_payload,
     related_actions_kb,
     safe_clear_markup,
@@ -104,7 +106,7 @@ def _fmt_dur(sec: int) -> str:
 def info_card(info: resolver.LinkInfo) -> str:
     lines = [
         f"◈ <b>پلتفرم:</b> {html.escape(info.platform_name)}",
-        f"◉ <b>نوع محتوا:</b> {KIND_LABELS.get(info.kind, info.kind)}",
+        f"◉ <b>نوع محتوا:</b> {html.escape(KIND_LABELS.get(info.kind, info.kind))}",
     ]
     if info.title:
         lines.append(f"○ <b>عنوان:</b> {html.escape(info.title[:120])}")
@@ -129,7 +131,12 @@ async def _edit_any(msg, text: str, kb: InlineKeyboardMarkup | None) -> None:
     """Edit a text or photo-caption message safely."""
     try:
         if getattr(msg, "photo", None):
-            await msg.edit_caption(caption=text, reply_markup=kb, parse_mode="HTML")
+            cap = text
+            if len(cap) > 1024:
+                from utils.tg_files import _safe_truncate
+
+                cap = _safe_truncate(cap, 1020) + "…"
+            await msg.edit_caption(caption=cap, reply_markup=kb, parse_mode="HTML")
         else:
             await msg.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
@@ -168,17 +175,21 @@ async def _show_prompt(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("download"),
-            "دانلودر / Downloader",
-            "فقط لینک را بفرستید؛ چنته پلتفرم و نوع محتوا را خودکار تشخیص می‌دهد و گزینه‌های مخصوص همان لینک را نشان می‌دهد.",
+            "دریافت عکس، ویدیو و آهنگ از لینک",
+            "عکس یا ویدیوی یک پست عمومی را از اینترنت بگیرید و در همین تلگرام ذخیره کنید.",
             [
                 "<b>تشخیص خودکار:</b> Instagram، Pinterest، YouTube، TikTok، X، Threads، Reddit، Facebook، Snapchat، SoundCloud، Spotify، Apple Music و لینک مستقیم فایل",
                 "<b>گزینه‌های هوشمند:</b> ویدیو با انتخاب کیفیت، عکس، فایل صوتی MP3 و پیدا کردن آهنگ ویدیوها",
                 "<b>فایل‌های حجیم:</b> خروجی بزرگ‌تر از ۴۹MB خودکار بخش‌بندی و به‌ترتیب ارسال می‌شود",
             ],
-            "پست‌های خصوصی، پخش زنده و ویدیوهای دارای قفل DRM قابل دانلود نیستند.",
+            "پست خصوصی، پخش زنده و محتوای قفل‌شده قابل دریافت نیست.",
             "لینک مورد نظر را بفرستید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › ⬇️ دانلودر",
+            send_now="فقط لینک عمومی ویدیو، عکس، آهنگ یا پست را مستقیم در چت بفرستید",
+            example="<code>https://youtube.com/...</code> یا <code>https://instagram.com/reel/...</code>",
+            output="فایل ویدیو، عکس یا MP3 با انتخاب کیفیت و بخش‌بندی خودکار تا 500 MB",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="لینک رسانه یا فایل (https://...) را ارسال کنید…"),
         parse_mode="HTML",
     )
 
@@ -194,7 +205,7 @@ async def handle_link(message: Message, state: FSMContext) -> None:
     url = service.extract_url(message.text or "")
     if not url:
         await message.answer(
-            f"{emoji('error')} لینک معتبر پیدا نشد. لینک کامل (با https://) را بفرستید.",
+            step_card(emoji("error"), "لینک معتبر پیدا نشد", ["◈ لطفاً لینک کامل (شروع‌شده با https://) را ارسال کنید."]),
             parse_mode="HTML",
         )
         return
@@ -211,7 +222,7 @@ async def handle_link(message: Message, state: FSMContext) -> None:
     tok = resolver.register_link(uid, info)
     kb = menu_kb(tok, info)
     card = info_card(info)
-    if info.thumb:
+    if info.thumb and len(card) <= 1024:
         try:
             await message.answer_photo(info.thumb, caption=card, reply_markup=kb, parse_mode="HTML")
             return
@@ -356,16 +367,16 @@ async def _execute(message: Message, state: FSMContext, uid: int, info: resolver
 async def _send_info(message: Message, info: resolver.LinkInfo) -> None:
     lines = []
     if info.title:
-        lines.append(f"◈ <b>نام:</b> {html.escape(info.title)}")
+        lines.append(f"◈ <b>نام:</b> {html.escape(info.title[:160])}")
     if info.author:
-        lines.append(f"◉ <b>هنرمند:</b> {html.escape(info.author)}")
+        lines.append(f"◉ <b>هنرمند:</b> {html.escape(info.author[:100])}")
     if info.album:
-        lines.append(f"○ <b>آلبوم:</b> {html.escape(info.album)}")
+        lines.append(f"○ <b>آلبوم:</b> {html.escape(info.album[:100])}")
     if info.duration:
         lines.append(f"○ <b>مدت:</b> {_fmt_dur(info.duration)}")
     lines.append(f"○ <b>منبع:</b> {html.escape(info.platform_name)}")
     card = step_card("ℹ️", "اطلاعات آهنگ", lines)
-    if info.thumb:
+    if info.thumb and len(card) <= 1024:
         try:
             await message.answer_photo(info.thumb, caption=card, parse_mode="HTML")
             return
@@ -382,7 +393,7 @@ async def _send_preview(message: Message, uid: int, info: resolver.LinkInfo) -> 
     workdir = new_workdir(uid)
     try:
         dest = workdir / f"{resolver.safe_stem(info.title or 'preview')}_preview.m4a"
-        await run_limited(resolver.download_binary, info.preview_url, dest, user_id=uid)
+        await run_limited(resolver.download_binary, info.preview_url, dest, user_id=uid, status_msg=status)
         await send_path(message, dest, display_name=dest.name, kind="audio", caption="▶️ پیش‌شنیدن رسمی ۳۰ ثانیه‌ای (Apple Music)")
     except Exception as exc:
         log.warning("apple preview failed: %s", exc)
@@ -398,18 +409,32 @@ async def _run_direct_file(message: Message, uid: int, info: resolver.LinkInfo) 
     status = await message.answer(f"{emoji('wait')} در حال دانلود فایل…", parse_mode="HTML")
     workdir = new_workdir(uid)
     try:
-        path = await run_limited(ff_service.download_file, info.url, workdir, user_id=uid)
+        path = await run_limited(ff_service.download_file, info.url, workdir, user_id=uid, status_msg=status)
         fid, ftype = await send_path(message, path, display_name=path.name, kind=service.file_kind(path))
         if fid:
             tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": path.name})
-            await message.answer("✨ اقدام پیشنهادی:", reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{tok}")]))
+            await message.answer(
+                "✨ <b>اقدام پیشنهادی:</b>",
+                reply_markup=related_actions_kb([
+                    ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{tok}"),
+                    ("✨ بهبود کیفیت", "ctx:goto:quality"),
+                    ("⚡ بهینه‌سازی وب", "ctx:goto:web_optimizer"),
+                ]),
+                parse_mode="HTML",
+            )
     except ValueError as exc:
-        await message.answer(f"{emoji('error')} حجم فایل از سقف مجاز سرور بیشتر است ({html.escape(str(exc)[:60])}).", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل زیاد است", ["کیفیت پایین‌تر یا فایل کوچک‌تری را انتخاب کنید و دوباره لینک را بفرستید."]),
+            parse_mode="HTML",
+        )
     except FileTooBig as exc:
-        await message.answer(f"{emoji('error')} حجم فایل ({human_size(exc.args[0])}) بیش از سقف مجاز است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", [f"◈ حجم فایل ({human_size(exc.args[0])}) بیش از سقف مجاز است."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("direct file failed %s: %s", info.url, exc)
-        await message.answer(f"{emoji('error')} دانلود ناموفق بود:\n<code>{html.escape(str(exc)[-200:])}</code>", parse_mode="HTML")
+        await message.answer(format_error_reply(emoji("error"), "دانلود ناموفق بود", exc, context="download"), parse_mode="HTML")
     finally:
         cleanup(workdir)
         await safe_delete(status)
@@ -425,11 +450,11 @@ async def _run_image(message: Message, uid: int, info: resolver.LinkInfo) -> Non
             ext = ext if ext in (".jpg", ".jpeg", ".png", ".webp", ".gif") else ".jpg"
             dest = workdir / f"{resolver.safe_stem(info.title or 'pin')}{ext}"
             try:
-                files = [await run_limited(resolver.download_binary, info.media_url, dest, user_id=uid)]
+                files = [await run_limited(resolver.download_binary, info.media_url, dest, user_id=uid, status_msg=status)]
             except Exception as exc:
                 log.info("direct image fetch failed (%s); trying gallery-dl", exc)
         if not files:
-            files = await run_limited(service._download_gallery_fallback, info.url, workdir, user_id=uid)
+            files = await run_limited(service._download_gallery_fallback, info.url, workdir, user_id=uid, status_msg=status)
         if not files:
             raise RuntimeError("no image found")
         from utils import limit_bypass
@@ -458,13 +483,22 @@ async def _run_audio_search(message: Message, uid: int, query: str, name: str, *
     status = await message.answer(f"{emoji('wait')} در حال پیدا کردن و دانلود آهنگ…", parse_mode="HTML")
     workdir = new_workdir(uid)
     try:
-        files = await run_limited(service.download_query, query, workdir, code, user_id=uid)
+        files = await run_limited(service.download_query, query, workdir, code, user_id=uid, status_msg=status)
         if not files:
             raise RuntimeError("no audio found")
         fid, ftype = await send_path(message, files[0], display_name=files[0].name, kind="audio", caption=_short_caption(files[0]))
         if fid:
             tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": files[0].name})
-            await message.answer("✨ اقدام پیشنهادی:", reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{tok}")]))
+            await message.answer(
+                "✨ <b>اقدام پیشنهادی:</b>",
+                reply_markup=related_actions_kb([
+                    ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{tok}"),
+                    ("✨ بهبود کیفیت", "ctx:goto:quality"),
+                    ("⚡ بهینه‌سازی وب", "ctx:goto:web_optimizer"),
+                    ("🎙 تبدیل به متن", "ctx:goto:voice_to_text"),
+                ]),
+                parse_mode="HTML",
+            )
     except FileTooBig as exc:
         await message.answer(f"{emoji('error')} حجم فایل ({human_size(exc.args[0])}) بیش از سقف مجاز است.", parse_mode="HTML")
     except Exception as exc:
@@ -484,12 +518,12 @@ async def _execute_find_music_bridge(message: Message, state: FSMContext, url: s
     workdir = new_workdir(uid)
     try:
         files = await run_limited(
-            service.download, url, platform, "mp3", workdir / "dl", user_id=uid,
+            service.download, url, platform, "mp3", workdir / "dl", user_id=uid, status_msg=status,
             **_supported_kwargs(service.download, big=True),
         )
         if not files:
             raise RuntimeError("empty audio")
-        info = await run_limited(mf_s.recognize, files[0], workdir / "rec", user_id=uid)
+        info = await run_limited(mf_s.recognize, files[0], workdir / "rec", user_id=uid, status_msg=status)
         if not info:
             await message.answer(
                 f"{emoji('error')} آهنگی از صدای این ویدیو شناسایی نشد (ممکن است گفتار ساده یا ریمیکس ناشناخته باشد).",
@@ -503,15 +537,20 @@ async def _execute_find_music_bridge(message: Message, state: FSMContext, url: s
         log.warning("downloader find_music bridge failed (%s): %s", url, exc)
         hint = service.friendly_error(exc)
         if hint:
-            await message.answer(f"{emoji('error')} {hint}", parse_mode="HTML")
+            await message.answer(step_card(emoji("error"), "شناسایی آهنگ ویدیو ناموفق بود", [f"◈ {hint}"]), parse_mode="HTML")
         else:
-            await message.answer(f"{emoji('error')} شناسایی آهنگ ویدیو ناموفق بود:\n<code>{html.escape(str(exc)[-220:])}</code>", parse_mode="HTML")
+            await message.answer(format_error_reply(emoji("error"), "شناسایی آهنگ ویدیو ناموفق بود", exc, context="download"), parse_mode="HTML")
     finally:
         cleanup(workdir)
         await safe_delete(status)
 
 
 async def _process_url(message: Message, state: FSMContext, url: str, platform: str, code: str, *, uid: int | None = None) -> None:
+    from core.config import settings
+    from utils.queue_manager import PreviewModeIdle
+
+    if getattr(settings, "ui_preview_mode", False):
+        raise PreviewModeIdle("ui_preview_mode_active")
     uid = uid if uid is not None else (message.from_user.id if message.from_user else 0)
     if code == "find_music":
         await _execute_find_music_bridge(message, state, url, platform, uid)
@@ -544,14 +583,14 @@ async def _process_url(message: Message, state: FSMContext, url: str, platform: 
         last_edit[0] = now
         if total > 0:
             pct = min(99, int(done * 100 / total))
-            txt = f"{emoji('wait')} در حال دانلود… {pct}% ({human_size(done)} / {human_size(total)})"
+            txt = bidi_safe(f"{emoji('wait')} در حال دانلود… {pct}% ({human_size(done)} / {human_size(total)})")
         else:
-            txt = f"{emoji('wait')} در حال دانلود… ({human_size(done)})"
+            txt = bidi_safe(f"{emoji('wait')} در حال دانلود… ({human_size(done)})")
         asyncio.run_coroutine_threadsafe(_safe_edit(status, txt), loop)
 
     try:
         kwargs = _supported_kwargs(service.download, on_progress=_on_progress, big=True)
-        files = await run_limited(service.download, url, platform, code, workdir, user_id=uid, **kwargs)
+        files = await run_limited(service.download, url, platform, code, workdir, user_id=uid, status_msg=status, **kwargs)
         if not files:
             raise RuntimeError("no output")
 
@@ -561,8 +600,12 @@ async def _process_url(message: Message, state: FSMContext, url: str, platform: 
             keep_workdir = True
             await state.update_data(workdir=str(workdir), pending_files=[str(f) for f in files])
             await message.answer(
-                f"این پست شامل <b>{len(videos)} ویدیو</b> و <b>{len(photos)} عکس</b> است.\n"
-                "کدام موارد ارسال شوند؟",
+                step_card(
+                    "📦",
+                    "آلبوم ترکیبی شناسایی شد",
+                    [f"◈ این پست شامل <b>{len(videos)} ویدیو</b> و <b>{len(photos)} عکس</b> است."],
+                    "کدام موارد ارسال شوند؟",
+                ),
                 reply_markup=_mixed_media_kb(len(videos), len(photos)),
                 parse_mode="HTML",
             )
@@ -586,7 +629,7 @@ async def _process_url(message: Message, state: FSMContext, url: str, platform: 
                 try:
                     fid, ftype = await send_path(message, f, kind=kind, caption=_short_caption(f))
                     last_fid, last_ftype, last_name = fid, ftype, f.name
-                    if len(files) == 1:
+                    if len(files) == 1 and fid:
                         await db.cache_put(key, f"{fid}|{ftype}", ftype)
                 except FileTooBig as exc:
                     await message.answer(
@@ -595,29 +638,45 @@ async def _process_url(message: Message, state: FSMContext, url: str, platform: 
                     )
         if last_fid and len(files) == 1:
             ctx_tok = register_ctx_payload(uid, {"item_type": last_ftype, "file_id": last_fid, "file_name": last_name})
-            next_btns = [("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]
+            next_btns = [
+                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
+                ("✨ بهبود کیفیت", "ctx:goto:quality"),
+                ("⚡ بهینه‌سازی وب", "ctx:goto:web_optimizer"),
+            ]
             if last_ftype == "video":
                 next_btns.append(("🎞 تغییر کیفیت ویدیو", "ctx:goto:video_quality"))
             elif last_ftype == "audio":
                 next_btns.append(("🎙 تبدیل به متن", "ctx:goto:voice_to_text"))
-            await message.answer("✨ اقدام پیشنهادی:", reply_markup=related_actions_kb(next_btns))
+            await message.answer(
+                "✨ <b>اقدام پیشنهادی:</b>",
+                reply_markup=related_actions_kb(next_btns),
+                parse_mode="HTML",
+            )
     except asyncio.TimeoutError:
         await message.answer(
-            f"{emoji('error')} زمان دانلود بیش از حد طولانی شد. لطفاً کیفیت پایین‌تر (مثل 480p) یا لینک کوتاه‌تری امتحان کنید.",
+            step_card(
+                emoji("error"),
+                "زمان دانلود به پایان رسید",
+                ["◈ لطفاً کیفیت پایین‌تر (مثل 480p) یا لینک کوتاه‌تری امتحان کنید."],
+            ),
             parse_mode="HTML",
         )
     except FileTooBig as exc:
         await message.answer(
-            f"{emoji('error')} حجم فایل ({human_size(exc.args[0])}) از سقف مجاز سرور بیشتر است. کیفیت پایین‌تر را امتحان کنید.",
+            step_card(
+                emoji("error"),
+                "حجم فایل بیش از سقف سرور است",
+                [f"◈ حجم فایل ({human_size(exc.args[0])}) از سقف مجاز سرور بیشتر است. کیفیت پایین‌تر را امتحان کنید."],
+            ),
             parse_mode="HTML",
         )
     except Exception as exc:
         log.warning("download failed %s: %s", url, exc)
         hint = service.friendly_error(exc)
         if hint:
-            await message.answer(f"{emoji('error')} {hint}", parse_mode="HTML")
+            await message.answer(step_card(emoji("error"), "دانلود ناموفق بود", [f"◈ {hint}"]), parse_mode="HTML")
         else:
-            await message.answer(f"{emoji('error')} دانلود ناموفق بود:\n<code>{html.escape(str(exc)[-250:])}</code>", parse_mode="HTML")
+            await message.answer(format_error_reply(emoji("error"), "دانلود ناموفق بود", exc, context="download"), parse_mode="HTML")
     finally:
         if not keep_workdir:
             cleanup(workdir)
@@ -631,29 +690,53 @@ async def pick_mixed_media(call: CallbackQuery, state: FSMContext) -> None:
     pending = [Path(p) for p in data.get("pending_files", [])]
     workdir = data.get("workdir")
     await state.update_data(pending_files=[], workdir=None)
-    await safe_clear_markup(call)
     if not pending:
         await call.answer("این درخواست قبلاً انجام یا لغو شده است.")
+        await safe_clear_markup(call)
         if workdir:
             cleanup(workdir)
         return
     if choice == "cancel":
         await call.answer("لغو شد")
+        await safe_clear_markup(call)
+        if call.message:
+            await safe_edit_text(
+                call.message,
+                step_card("❌", "ارسال آلبوم لغو شد", ["◈ فایل‌های موقت پاک‌سازی شدند."]),
+                parse_mode="HTML",
+            )
         if workdir:
             cleanup(workdir)
         return
     await call.answer("در حال ارسال…")
+    await safe_clear_markup(call)
+    if not call.message:
+        if workdir:
+            cleanup(workdir)
+        return
     try:
+        from utils import limit_bypass
+
         selected = [f for f in pending if f.exists() and (choice == "all" or service.file_kind(f) == choice)]
-        for f in selected:
-            kind = service.file_kind(f)
-            try:
-                await send_path(call.message, f, kind=kind, caption=_short_caption(f))
-            except FileTooBig as exc:
-                await call.message.answer(
-                    f"{emoji('error')} حجم فایل ({human_size(exc.args[0])}) بیش از سقف مجاز است.",
-                    parse_mode="HTML",
-                )
+        if len(selected) > limit_bypass.get_item_threshold():
+            await limit_bypass.deliver_files_sequenced(
+                call.message,
+                selected,
+                title=f"دانلود ({len(selected)} فایل)",
+                kind_fn=service.file_kind,
+                caption_fn=lambda f, idx, tot: f"📥 فایل {idx} از {tot}\n{_short_caption(f) or ''}".strip(),
+                delete_after_send=True,
+            )
+        else:
+            for f in selected:
+                kind = service.file_kind(f)
+                try:
+                    await send_path(call.message, f, kind=kind, caption=_short_caption(f))
+                except FileTooBig as exc:
+                    await call.message.answer(
+                        step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", [f"◈ حجم فایل ({human_size(exc.args[0])}) بیش از سقف مجاز است."]),
+                        parse_mode="HTML",
+                    )
     finally:
         if workdir:
             cleanup(workdir)

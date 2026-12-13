@@ -1,0 +1,855 @@
+{
+  "time_utc": "2026-12-11T09:56:54Z",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.36",
+  "python": "3.12.16",
+  "database": "isolated temporary SQLite; no production test writes",
+  "telegram_transport": "captured locally; no real Telegram UI clicks asserted",
+  "checks": [
+    {
+      "name": "all_19_entry_handlers_captured_transport",
+      "status": "pass",
+      "result": [
+        {
+          "module": "downloader",
+          "messages": 1,
+          "callbacks": [],
+          "state": "DownloaderSG:link"
+        },
+        {
+          "module": "file_fetcher",
+          "messages": 2,
+          "callbacks": [
+            "ff:os:windows",
+            "ff:os:android",
+            "ff:os:ios",
+            "ff:os:linux",
+            "ff:os:macos",
+            "ff:scan",
+            "ff:abdm"
+          ],
+          "state": "FetchSG:input"
+        },
+        {
+          "module": "converter",
+          "messages": 1,
+          "callbacks": [],
+          "state": "ConvertSG:target"
+        },
+        {
+          "module": "archiver",
+          "messages": 2,
+          "callbacks": [
+            "ar:act:compress",
+            "ar:act:web_opt",
+            "ar:act:zip",
+            "ar:act:7z",
+            "ar:act:extract",
+            "ar:act:merge",
+            "ar:act:convert"
+          ],
+          "state": "ArchSG:action"
+        },
+        {
+          "module": "quality",
+          "messages": 1,
+          "callbacks": [],
+          "state": "QualitySG:hub"
+        },
+        {
+          "module": "music_finder",
+          "messages": 1,
+          "callbacks": [],
+          "state": "MusicSG:waiting"
+        },
+        {
+          "module": "qrcode_tool",
+          "messages": 2,
+          "callbacks": [
+            "qr:mode:make",
+            "qr:mode:read"
+          ],
+          "state": "QRSG:mode"
+        },
+        {
+          "module": "voice_to_text",
+          "messages": 2,
+          "callbacks": [
+            "vt:lang:auto",
+            "vt:lang:fa",
+            "vt:lang:en",
+            "vt:mode:audio"
+          ],
+          "state": "VoiceSG:media"
+        },
+        {
+          "module": "translator",
+          "messages": 2,
+          "callbacks": [
+            "tr:lang:auto",
+            "tr:lang:fa",
+            "tr:lang:en",
+            "tr:lang:ar",
+            "tr:lang:tr",
+            "tr:lang:de",
+            "tr:lang:fr",
+            "tr:lang:ru",
+            "tr:lang:es"
+          ],
+          "state": "TransSG:input"
+        },
+        {
+          "module": "link_maker",
+          "messages": 2,
+          "callbacks": [
+            "lm:menu:single",
+            "lm:menu:bundle",
+            "lm:menu:post",
+            "lm:menu:ext",
+            "lm:menu:mine",
+            "lm:menu:sig",
+            "lm:menu:host"
+          ],
+          "state": "LinkMakerSG:menu"
+        },
+        {
+          "module": "web_optimizer",
+          "messages": 2,
+          "callbacks": [
+            "wo:fmt:webp",
+            "wo:fmt:avif",
+            "wo:fmt:jpeg",
+            "wo:fmt:png",
+            "wo:w:1920",
+            "wo:w:1280",
+            "wo:w:768",
+            "wo:w:400",
+            "wo:w:0",
+            "wo:batch:toggle"
+          ],
+          "state": "WebOptSG:ready"
+        },
+        {
+          "module": "image_quality",
+          "messages": 1,
+          "callbacks": [],
+          "state": "ImageQualitySG:waiting_image"
+        },
+        {
+          "module": "video_quality",
+          "messages": 1,
+          "callbacks": [],
+          "state": "VideoQualitySG:waiting_video"
+        },
+        {
+          "module": "audio_quality",
+          "messages": 1,
+          "callbacks": [],
+          "state": "AudioQualitySG:waiting_audio"
+        },
+        {
+          "module": "noise_cancelling",
+          "messages": 1,
+          "callbacks": [],
+          "state": "NoiseCancelSG:waiting_media"
+        },
+        {
+          "module": "crypto",
+          "messages": 1,
+          "callbacks": [],
+          "state": "CryptoSG:menu"
+        },
+        {
+          "module": "support",
+          "messages": 1,
+          "callbacks": [
+            "sp:new",
+            "sp:mine",
+            "sp:faq"
+          ],
+          "state": "SupportSG:home"
+        },
+        {
+          "module": "movies",
+          "messages": 1,
+          "callbacks": [],
+          "state": "MoviesSG:menu"
+        },
+        {
+          "module": "tracker",
+          "messages": 1,
+          "callbacks": [],
+          "state": "TrackerSG:menu"
+        }
+      ],
+      "ms": 410.037
+    },
+    {
+      "name": "converter",
+      "status": "pass",
+      "result": [
+        {
+          "name": "input.pdf",
+          "bytes": 2349
+        }
+      ],
+      "ms": 95.797
+    },
+    {
+      "name": "archiver",
+      "status": "pass",
+      "result": {
+        "archive_bytes": 178,
+        "restored_files": 1
+      },
+      "ms": 38.117
+    },
+    {
+      "name": "qrcode_tool",
+      "status": "pass",
+      "result": {
+        "decoded": [
+          "Chanteh real container audit"
+        ]
+      },
+      "ms": 296.668
+    },
+    {
+      "name": "web_optimizer",
+      "status": "pass",
+      "result": {
+        "bytes": 298,
+        "format": "webp"
+      },
+      "ms": 2.194
+    },
+    {
+      "name": "image_quality",
+      "status": "pass",
+      "result": {
+        "bytes": 4389,
+        "engine": "AI Neural (Real-ESRGAN Compact x4v3)",
+        "dimensions": [
+          192,
+          128
+        ]
+      },
+      "ms": 455.216
+    },
+    {
+      "name": "video_quality",
+      "status": "pass",
+      "result": {
+        "bytes": 11686,
+        "dimensions": [
+          320,
+          240
+        ]
+      },
+      "ms": 569.584
+    },
+    {
+      "name": "audio_quality",
+      "status": "pass",
+      "result": {
+        "bytes": 73395,
+        "fallback": false
+      },
+      "ms": 396.778
+    },
+    {
+      "name": "noise_cancelling",
+      "status": "pass",
+      "result": {
+        "engine": "DPDFNet2 48kHz HR",
+        "bytes": 73197
+      },
+      "ms": 1651.36
+    },
+    {
+      "name": "voice_to_text",
+      "status": "fail",
+      "error_type": "ClientResponseError",
+      "error": "403, message='Forbidden', url='https://download.pytorch.org/torchaudio/tutorial-assets/1272-128104-0000.wav'",
+      "traceback": "Traceback (most recent call last):\n  File \"/app/scripts/live_audit.py\", line 58, in check\n    value = await asyncio.wait_for(job(), timeout)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/asyncio/tasks.py\", line 520, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"/app/scripts/live_audit.py\", line 261, in voice\n    speech = await download_binary(speech_url, root / \"spoken.wav\", max_bytes=2_000_000)\n             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/app/modules/downloader/resolver.py\", line 445, in download_binary\n    r.raise_for_status()\n  File \"/usr/local/lib/python3.12/site-packages/aiohttp/client_reqrep.py\", line 842, in raise_for_status\n    raise ClientResponseError(\naiohttp.client_exceptions.ClientResponseError: 403, message='Forbidden', url='https://download.pytorch.org/torchaudio/tutorial-assets/1272-128104-0000.wav'\n",
+      "ms": 5455.445
+    },
+    {
+      "name": "translator",
+      "status": "pass",
+      "result": {
+        "translation": "سلام حالتون چطوره؟"
+      },
+      "ms": 3858.26
+    },
+    {
+      "name": "link_maker",
+      "status": "pass",
+      "result": {
+        "created": "https://t.me/ChantehTools_bot?start=lm_M2Eq1ZEmJpg",
+        "resolved": "ok",
+        "database": "isolated"
+      },
+      "ms": 29.482
+    },
+    {
+      "name": "support",
+      "status": "pass",
+      "result": {
+        "result": [
+          "ok",
+          1
+        ],
+        "database": "isolated"
+      },
+      "ms": 12.593
+    },
+    {
+      "name": "crypto",
+      "status": "pass",
+      "result": {
+        "usd": 46856.7,
+        "source": "OKX",
+        "toman_rate": 297187.0
+      },
+      "ms": 1642.959
+    },
+    {
+      "name": "music_finder",
+      "status": "pass",
+      "result": {
+        "title": "Imagine",
+        "artist": "John Lennon",
+        "links": {
+          "apple_music": "https://music.apple.com/us/album/imagine/1440853752?i=1440853776&uo=4",
+          "deezer": "https://www.deezer.com/track/7193834"
+        }
+      },
+      "ms": 485.104
+    },
+    {
+      "name": "tracker",
+      "status": "pass",
+      "result": {
+        "title": "Python Insider",
+        "posts": 30
+      },
+      "ms": 1115.27
+    },
+    {
+      "name": "movies",
+      "status": "pass",
+      "result": {
+        "trending": 180,
+        "search_titles": [
+          "Interstellar",
+          "Interstellar: Nolan's Odyssey",
+          "Interstellar Ella",
+          "Interstellar Civil War: Shadows of the Empire",
+          "Lolita from Interstellar Space",
+          "The Science of Interstellar"
+        ],
+        "download_sources": [
+          {
+            "url": "https://cdn.uptvs.com/?s=11&f=film/Interstellar_2014_720p_UPTV.co.mp4",
+            "quality": "720p",
+            "audio_tag": "دوبله فارسی",
+            "season": 0,
+            "episode": 0,
+            "size_label": "2.6 GB",
+            "size_bytes": 2791728742,
+            "mirror": "www.uptvs.com",
+            "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+            "label": "720p · دوبله فارسی · 2.6 GB",
+            "censorship": "censored"
+          },
+          {
+            "url": "https://cdn.uptvs.com/?s=11&f=film/Interstellar_2014_1080p_UPTV.co.mp4",
+            "quality": "1080p",
+            "audio_tag": "دوبله فارسی",
+            "season": 0,
+            "episode": 0,
+            "size_label": "2.6 GB",
+            "size_bytes": 2791728742,
+            "mirror": "www.uptvs.com",
+            "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+            "label": "1080p · دوبله فارسی · 2.6 GB",
+            "censorship": "censored"
+          },
+          {
+            "url": "https://upera.uptv.ir/2767491-11-720.mp4?ref=7xk",
+            "quality": "720p",
+            "audio_tag": "زیرنویس فارسی",
+            "season": 0,
+            "episode": 0,
+            "size_label": "3.1 GB",
+            "size_bytes": 3328599654,
+            "mirror": "www.uptvs.com",
+            "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+            "label": "720p · زیرنویس فارسی · 3.1 GB",
+            "censorship": "censored"
+          },
+          {
+            "url": "https://upera.uptv.ir/2767491-11-1080.mp4?ref=7xk",
+            "quality": "1080p",
+            "audio_tag": "زیرنویس فارسی",
+            "season": 0,
+            "episode": 0,
+            "size_label": "3.1 GB",
+            "size_bytes": 3328599654,
+            "mirror": "www.uptvs.com",
+            "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+            "label": "1080p · زیرنویس فارسی · 3.1 GB",
+            "censorship": "censored"
+          },
+          {
+            "url": "https://upera.uptv.ir/2767491-11-480.mp4?ref=7xk",
+            "quality": "480p",
+            "audio_tag": "زیرنویس فارسی",
+            "season": 0,
+            "episode": 0,
+            "size_label": "3.1 GB",
+            "size_bytes": 3328599654,
+            "mirror": "www.uptvs.com",
+            "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+            "label": "480p · زیرنویس فارسی · 3.1 GB",
+            "censorship": "censored"
+          }
+        ],
+        "provider_failures": {
+          "v3-cinemeta.strem.io": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T09:57:30.346306+00:00"
+          },
+          "film2serial.ir": {
+            "reason": "ClientConnectorCertificateError: Cannot connect to host film2serial.ir:443 ssl:True [SSLCertVerificationError: (1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1011)')]",
+            "time_utc": "2026-12-11T09:57:31.946815+00:00"
+          }
+        }
+      },
+      "ms": 6282.265
+    },
+    {
+      "name": "file_fetcher",
+      "status": "pass",
+      "result": {
+        "item": {
+          "title": "7zip",
+          "version": "24.09",
+          "platform": "windows",
+          "architecture": "x64",
+          "name": "7z2409-x64.exe",
+          "url": "https://github.com/ip7z/7zip/releases/download/24.09/7z2409-x64.exe",
+          "size": 1637343,
+          "source": "GitHub · ip7z/7zip",
+          "page_url": "https://github.com/ip7z/7zip/releases/tag/24.09",
+          "sha256": "",
+          "content_type": "application/octet-stream",
+          "http_status": 206,
+          "verified": true,
+          "verified_at": 1796983057.8490903
+        },
+        "download_bytes": 1637343,
+        "sha256": "bdd1a33de78618d16ee4ce148b849932c05d0015491c34887846d431d29f308e",
+        "scan": "clean",
+        "issues": [],
+        "telegram_delivery": "not asserted"
+      },
+      "ms": 34120.912
+    },
+    {
+      "name": "downloader",
+      "status": "pass",
+      "result": {
+        "download_bytes": 13936,
+        "scope": "direct download; social network extraction separately limited"
+      },
+      "ms": 921.211
+    },
+    {
+      "name": "quality",
+      "status": "pass",
+      "result": {
+        "state": "ImageQualitySG:waiting_image",
+        "scope": "real handler/state routing with captured transport"
+      },
+      "ms": 2.864
+    },
+    {
+      "name": "version_specific_platform_lookup",
+      "status": "fail",
+      "error_type": "AssertionError",
+      "error": "{'query': 'Godot 4.3 Linux x64', 'issues': []}",
+      "traceback": "Traceback (most recent call last):\n  File \"/app/scripts/live_audit.py\", line 58, in check\n    value = await asyncio.wait_for(job(), timeout)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/asyncio/tasks.py\", line 520, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"/app/scripts/live_audit.py\", line 359, in software_platforms\n    assert result[\"items\"], {\"query\": query, \"issues\": result[\"issues\"]}\n           ~~~~~~^^^^^^^^^\nAssertionError: {'query': 'Godot 4.3 Linux x64', 'issues': []}\n",
+      "ms": 13068.828
+    },
+    {
+      "name": "crypto_real_history_chart_and_metals",
+      "status": "pass",
+      "result": {
+        "chart_bytes": 187720,
+        "chart_points": 42,
+        "chart_source": "OKX",
+        "metals": [
+          "XAU",
+          "COPPER",
+          "XAG",
+          "BRENT",
+          "GOLD18",
+          "GOLD24",
+          "MESGHAL",
+          "SILVER999",
+          "SEKEE",
+          "SEKEB",
+          "NIM",
+          "ROB",
+          "GERAMI",
+          "EUR_IRT",
+          "GBP_IRT",
+          "AED_IRT",
+          "TRY_IRT",
+          "USD_IRT"
+        ]
+      },
+      "ms": 3410.572
+    },
+    {
+      "name": "youtube_real_video_download",
+      "status": "fail",
+      "error_type": "TypeError",
+      "error": "download() missing 1 required positional argument: 'workdir'",
+      "traceback": "Traceback (most recent call last):\n  File \"/app/scripts/live_audit.py\", line 58, in check\n    value = await asyncio.wait_for(job(), timeout)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/asyncio/tasks.py\", line 520, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"/app/scripts/live_audit.py\", line 329, in social_downloader\n    paths = await service.download(url, root / \"youtube\", \"360\")\n                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nTypeError: download() missing 1 required positional argument: 'workdir'\n",
+      "ms": 0.433
+    },
+    {
+      "name": "telegram_bot_api_identity",
+      "status": "pass",
+      "result": {
+        "username": "ChantehTools_bot",
+        "operation": "getMe only; no messages or test database writes"
+      },
+      "ms": 1622.704
+    }
+  ],
+  "providers": [
+    {
+      "name": "zarinfilm",
+      "url": "https://www.zarinfilm.com",
+      "status": 200,
+      "final_url": "https://www.zarinfilm.com",
+      "content_type": "text/html; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 6921.325
+    },
+    {
+      "name": "zarfilm",
+      "url": "https://zarfilm.com",
+      "status": 200,
+      "final_url": "https://zarfilm.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1143.062
+    },
+    {
+      "name": "digimoviez",
+      "url": "https://digimoviez.com",
+      "status": 200,
+      "final_url": "https://digimoviez.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1865.007
+    },
+    {
+      "name": "aniplus",
+      "url": "https://aniplus.my",
+      "status": 200,
+      "final_url": "https://aniplus.my",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1409.471
+    },
+    {
+      "name": "uptvs",
+      "url": "https://www.uptvs.com",
+      "status": 200,
+      "final_url": "https://www.uptvs.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": "38699",
+      "blocked_page": false,
+      "ms": 1157.678
+    },
+    {
+      "name": "film2movie",
+      "url": "https://www.film2movie.asia",
+      "status": 200,
+      "final_url": "https://www.film2movie.asia",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1962.575
+    },
+    {
+      "name": "doostihaa",
+      "url": "https://www.doostihaa.com",
+      "status": 200,
+      "final_url": "https://www.doostihaa.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1452.859
+    },
+    {
+      "name": "hexdownload",
+      "url": "https://hexdownload.co",
+      "status": 200,
+      "final_url": "https://hexdl.com/",
+      "content_type": "text/html",
+      "content_length": "990",
+      "blocked_page": true,
+      "ms": 2312.688
+    },
+    {
+      "name": "film2serial",
+      "url": "https://film2serial.ir",
+      "error_type": "ClientConnectorCertificateError",
+      "error": "Cannot connect to host film2serial.ir:443 ssl:True [SSLCertVerificationError: (1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1011)')]",
+      "ms": 938.668
+    },
+    {
+      "name": "tvmaze",
+      "url": "https://api.tvmaze.com/search/shows?q=Sherlock",
+      "status": 200,
+      "final_url": "https://api.tvmaze.com/search/shows?q=Sherlock",
+      "content_type": "application/json; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1745.709
+    },
+    {
+      "name": "imdb",
+      "url": "https://v3.sg.media-imdb.com/suggestion/i/Interstellar.json",
+      "status": 200,
+      "final_url": "https://v3.sg.media-imdb.com/suggestion/i/Interstellar.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "2329",
+      "blocked_page": false,
+      "ms": 1411.902
+    },
+    {
+      "name": "jikan",
+      "url": "https://api.jikan.moe/v4/anime?q=Naruto&limit=1",
+      "error_type": "ConnectionTimeoutError",
+      "error": "Connection timeout to host https://api.jikan.moe/v4/anime?q=Naruto&limit=1",
+      "ms": 6869.405
+    },
+    {
+      "name": "cinemeta",
+      "url": "https://v3-cinemeta.strem.io/catalog/movie/top.json",
+      "status": 200,
+      "final_url": "https://cinemeta-catalogs.strem.io/top/catalog/movie/top.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2702.746
+    },
+    {
+      "name": "wikipedia-fa",
+      "url": "https://fa.wikipedia.org/w/api.php?action=query&format=json&titles=Interstellar",
+      "status": 403,
+      "final_url": "https://fa.wikipedia.org/w/api.php?action=query&format=json&titles=Interstellar",
+      "content_type": "text/plain",
+      "content_length": "141",
+      "blocked_page": false,
+      "error_body": "Please respect our robot policy https://w.wiki/4wJS when crawling us. Contact bot-traffic@wikimedia.org if you need higher volumes. (30224bb)",
+      "ms": 764.858
+    },
+    {
+      "name": "github",
+      "url": "https://api.github.com/repos/godotengine/godot/releases/tags/4.3-stable",
+      "status": 200,
+      "final_url": "https://api.github.com/repos/godotengine/godot/releases/tags/4.3-stable",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1174.05
+    },
+    {
+      "name": "gitlab",
+      "url": "https://gitlab.com/api/v4/projects/inkscape%2Finkscape/releases",
+      "status": 200,
+      "final_url": "https://gitlab.com/api/v4/projects/inkscape%2Finkscape/releases",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1479.887
+    },
+    {
+      "name": "fdroid-search-existing",
+      "url": "https://search.f-droid.org/api/search_apps?q=Termux",
+      "status": 200,
+      "final_url": "https://search.f-droid.org/api/search_apps?q=Termux",
+      "content_type": "application/json",
+      "content_length": "2493",
+      "blocked_page": false,
+      "ms": 1183.59
+    },
+    {
+      "name": "fdroid-package",
+      "url": "https://f-droid.org/api/v1/packages/com.termux",
+      "status": 200,
+      "final_url": "https://f-droid.org/api/v1/packages/com.termux",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "128",
+      "blocked_page": false,
+      "ms": 1256.493
+    },
+    {
+      "name": "homebrew-cask",
+      "url": "https://formulae.brew.sh/api/cask/vlc.json",
+      "status": 200,
+      "final_url": "https://formulae.brew.sh/api/cask/vlc.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "1169",
+      "blocked_page": false,
+      "ms": 819.27
+    },
+    {
+      "name": "videolan",
+      "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/",
+      "status": 200,
+      "final_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/",
+      "content_type": "text/html",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1516.905
+    },
+    {
+      "name": "sourceforge",
+      "url": "https://sourceforge.net/projects/sevenzip/best_release.json",
+      "status": 200,
+      "final_url": "https://sourceforge.net/projects/sevenzip/best_release.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1276.131
+    },
+    {
+      "name": "itunes",
+      "url": "https://itunes.apple.com/search?term=Imagine+John+Lennon&media=music&limit=1",
+      "status": 200,
+      "final_url": "https://itunes.apple.com/search?term=Imagine+John+Lennon&media=music&limit=1",
+      "content_type": "text/javascript; charset=utf-8",
+      "content_length": "630",
+      "blocked_page": false,
+      "ms": 1838.231
+    },
+    {
+      "name": "deezer",
+      "url": "https://api.deezer.com/search/track?q=Imagine&limit=1",
+      "status": 200,
+      "final_url": "https://api.deezer.com/search/track?q=Imagine&limit=1",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "717",
+      "blocked_page": false,
+      "ms": 1790.742
+    },
+    {
+      "name": "telegram-api",
+      "url": "https://api.telegram.org/",
+      "status": 200,
+      "final_url": "https://core.telegram.org/bots",
+      "content_type": "text/html; charset=utf-8",
+      "content_length": "7472",
+      "blocked_page": false,
+      "ms": 2897.412
+    },
+    {
+      "name": "youtube-oembed",
+      "url": "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=jNQXAC9IVRw&format=json",
+      "status": 200,
+      "final_url": "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=jNQXAC9IVRw&format=json",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1111.361
+    },
+    {
+      "name": "tracker-rss",
+      "url": "https://blog.python.org/feeds/posts/default?alt=rss",
+      "status": 200,
+      "final_url": "https://blog.python.org/feeds/posts/default?alt=rss",
+      "content_type": "application/octet-stream",
+      "content_length": "4547",
+      "blocked_page": false,
+      "ms": 1091.651
+    },
+    {
+      "name": "kitsu",
+      "url": "https://kitsu.io/api/edge/trending/anime?limit=10",
+      "status": 200,
+      "final_url": "https://kitsu.io/api/edge/trending/anime?limit=10",
+      "content_type": "application/vnd.api+json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1374.148
+    },
+    {
+      "name": "tracker-telegram",
+      "url": "https://t.me/s/telegram",
+      "status": 200,
+      "final_url": "https://t.me/s/telegram",
+      "content_type": "text/html; charset=utf-8",
+      "content_length": "20317",
+      "blocked_page": false,
+      "ms": 1208.607
+    },
+    {
+      "name": "nobitex",
+      "url": "https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls",
+      "status": 200,
+      "final_url": "https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2003.954
+    },
+    {
+      "name": "binance",
+      "url": "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
+      "status": 451,
+      "final_url": "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
+      "content_type": "application/json",
+      "content_length": "224",
+      "blocked_page": false,
+      "error_body": "{\n  \"code\": 0,\n  \"msg\": \"Service unavailable from a restricted location according to 'b. Eligibility' in https://www.binance.com/en/terms. Please contact customer service if you believe you received this message in error.\"\n}",
+      "ms": 1393.27
+    },
+    {
+      "name": "coingecko",
+      "url": "https://api.coingecko.com/api/v3/ping",
+      "status": 200,
+      "final_url": "https://api.coingecko.com/api/v3/ping",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "60",
+      "blocked_page": false,
+      "ms": 1195.668
+    },
+    {
+      "name": "tgju",
+      "url": "https://call5.tgju.org/ajax.json",
+      "status": 200,
+      "final_url": "https://call5.tgju.org/ajax.json",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2106.064
+    }
+  ],
+  "optional_models": {
+    "GFPGANv1.4.onnx": false,
+    "realesr-general-x4v3.onnx": true
+  }
+}

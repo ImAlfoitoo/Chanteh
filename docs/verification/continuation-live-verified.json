@@ -1,0 +1,1203 @@
+{
+  "time_utc": "2026-12-11T10:43:34Z",
+  "platform": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.36",
+  "python": "3.12.16",
+  "database": "isolated temporary SQLite; no production test writes",
+  "telegram_transport": "captured locally; no real Telegram UI clicks asserted",
+  "checks": [
+    {
+      "name": "all_19_entry_handlers_captured_transport",
+      "status": "pass",
+      "result": [
+        {
+          "module": "downloader",
+          "messages": 1,
+          "callbacks": [],
+          "state": "DownloaderSG:link"
+        },
+        {
+          "module": "file_fetcher",
+          "messages": 2,
+          "callbacks": [
+            "ff:os:windows",
+            "ff:os:android",
+            "ff:os:ios",
+            "ff:os:linux",
+            "ff:os:macos",
+            "ff:scan",
+            "ff:abdm"
+          ],
+          "state": "FetchSG:input"
+        },
+        {
+          "module": "converter",
+          "messages": 2,
+          "callbacks": [
+            "cv:target:pdf",
+            "cv:target:docx",
+            "cv:target:mp3",
+            "cv:target:gif",
+            "cv:target:mp4",
+            "cv:target:png",
+            "cv:target:jpg",
+            "cv:target:ogg",
+            "cv:target:webp",
+            "cv:target:sticker",
+            "cv:target:pdf_merge",
+            "cv:target:wav",
+            "cv:page:1"
+          ],
+          "state": "ConvertSG:target"
+        },
+        {
+          "module": "archiver",
+          "messages": 2,
+          "callbacks": [
+            "ar:act:compress",
+            "ar:act:web_opt",
+            "ar:act:zip",
+            "ar:act:7z",
+            "ar:act:extract",
+            "ar:act:merge",
+            "ar:act:convert"
+          ],
+          "state": "ArchSG:action"
+        },
+        {
+          "module": "quality",
+          "messages": 2,
+          "callbacks": [
+            "ql:open:image_quality",
+            "ql:open:video_quality",
+            "ql:open:audio_quality",
+            "ql:open:noise_cancelling"
+          ],
+          "state": "QualitySG:hub"
+        },
+        {
+          "module": "music_finder",
+          "messages": 1,
+          "callbacks": [],
+          "state": "MusicSG:waiting"
+        },
+        {
+          "module": "qrcode_tool",
+          "messages": 2,
+          "callbacks": [
+            "qr:mode:make",
+            "qr:mode:read"
+          ],
+          "state": "QRSG:mode"
+        },
+        {
+          "module": "voice_to_text",
+          "messages": 2,
+          "callbacks": [
+            "vt:lang:auto",
+            "vt:lang:fa",
+            "vt:lang:en",
+            "vt:mode:audio"
+          ],
+          "state": "VoiceSG:media"
+        },
+        {
+          "module": "translator",
+          "messages": 2,
+          "callbacks": [
+            "tr:lang:auto",
+            "tr:lang:fa",
+            "tr:lang:en",
+            "tr:lang:ar",
+            "tr:lang:tr",
+            "tr:lang:de",
+            "tr:lang:fr",
+            "tr:lang:ru",
+            "tr:lang:es"
+          ],
+          "state": "TransSG:input"
+        },
+        {
+          "module": "link_maker",
+          "messages": 2,
+          "callbacks": [
+            "lm:menu:single",
+            "lm:menu:bundle",
+            "lm:menu:post",
+            "lm:menu:ext",
+            "lm:menu:mine",
+            "lm:menu:sig"
+          ],
+          "state": "LinkMakerSG:menu"
+        },
+        {
+          "module": "web_optimizer",
+          "messages": 2,
+          "callbacks": [
+            "wo:fmt:webp",
+            "wo:fmt:avif",
+            "wo:fmt:jpeg",
+            "wo:fmt:png",
+            "wo:w:1920",
+            "wo:w:1280",
+            "wo:w:768",
+            "wo:w:400",
+            "wo:w:0",
+            "wo:batch:toggle"
+          ],
+          "state": "WebOptSG:ready"
+        },
+        {
+          "module": "image_quality",
+          "messages": 1,
+          "callbacks": [],
+          "state": "ImageQualitySG:waiting_image"
+        },
+        {
+          "module": "video_quality",
+          "messages": 1,
+          "callbacks": [],
+          "state": "VideoQualitySG:waiting_video"
+        },
+        {
+          "module": "audio_quality",
+          "messages": 1,
+          "callbacks": [],
+          "state": "AudioQualitySG:waiting_audio"
+        },
+        {
+          "module": "noise_cancelling",
+          "messages": 1,
+          "callbacks": [],
+          "state": "NoiseCancelSG:waiting_media"
+        },
+        {
+          "module": "crypto",
+          "messages": 2,
+          "callbacks": [
+            "cr:prices",
+            "cr:metals",
+            "cr:all"
+          ],
+          "state": "CryptoSG:menu"
+        },
+        {
+          "module": "support",
+          "messages": 1,
+          "callbacks": [
+            "sp:new",
+            "sp:mine",
+            "sp:faq"
+          ],
+          "state": "SupportSG:home"
+        },
+        {
+          "module": "movies",
+          "messages": 2,
+          "callbacks": [
+            "mv:ver:u",
+            "mv:ver:c",
+            "mv:search",
+            "mv:trend",
+            "mv:flt:k:m",
+            "mv:flt:k:s",
+            "mv:flt:k:a",
+            "mv:flt:menu",
+            "mv:fl",
+            "mv:wh",
+            "mv:req:again"
+          ],
+          "state": "MoviesSG:menu"
+        },
+        {
+          "module": "tracker",
+          "messages": 1,
+          "callbacks": [],
+          "state": "TrackerSG:menu"
+        }
+      ],
+      "ms": 993.417
+    },
+    {
+      "name": "converter",
+      "status": "pass",
+      "result": [
+        {
+          "name": "input.pdf",
+          "bytes": 2349
+        }
+      ],
+      "ms": 100.822
+    },
+    {
+      "name": "archiver",
+      "status": "pass",
+      "result": {
+        "archive_bytes": 178,
+        "restored_files": 1
+      },
+      "ms": 35.434
+    },
+    {
+      "name": "qrcode_tool",
+      "status": "pass",
+      "result": {
+        "decoded": [
+          "Chanteh real container audit"
+        ]
+      },
+      "ms": 293.477
+    },
+    {
+      "name": "web_optimizer",
+      "status": "pass",
+      "result": {
+        "bytes": 298,
+        "format": "webp"
+      },
+      "ms": 2.308
+    },
+    {
+      "name": "image_quality",
+      "status": "pass",
+      "result": {
+        "bytes": 4389,
+        "engine": "AI Neural (Real-ESRGAN Compact x4v3)",
+        "dimensions": [
+          192,
+          128
+        ]
+      },
+      "ms": 453.109
+    },
+    {
+      "name": "video_quality",
+      "status": "pass",
+      "result": {
+        "bytes": 11686,
+        "dimensions": [
+          320,
+          240
+        ]
+      },
+      "ms": 540.189
+    },
+    {
+      "name": "audio_quality",
+      "status": "pass",
+      "result": {
+        "bytes": 73395,
+        "fallback": false
+      },
+      "ms": 395.642
+    },
+    {
+      "name": "noise_cancelling",
+      "status": "pass",
+      "result": {
+        "engine": "DPDFNet2 48kHz HR",
+        "bytes": 73197
+      },
+      "ms": 1735.884
+    },
+    {
+      "name": "voice_to_text",
+      "status": "pass",
+      "result": {
+        "non_speech_result": {
+          "text": "",
+          "language": "en",
+          "ts_text": "",
+          "srt_text": "",
+          "duration": 2.992
+        },
+        "real_speech_url": "https://raw.githubusercontent.com/openai/whisper/main/tests/jfk.flac",
+        "speech_bytes": 1152693,
+        "sample_download_attempts": [
+          {
+            "attempt": 1,
+            "status": "complete",
+            "bytes": 1152693
+          }
+        ],
+        "speech_result": {
+          "text": "And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+          "language": "en",
+          "ts_text": "[00:00 - 00:11] And so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.",
+          "srt_text": "1\n00:00:00,000 --> 00:00:11,180\nAnd so, my fellow Americans, ask not what your country can do for you, ask what you can do for your country.\n",
+          "duration": 10.992
+        },
+        "scope": "real CPU inference; generated tone is explicitly non-speech"
+      },
+      "ms": 12642.813
+    },
+    {
+      "name": "translator",
+      "status": "pass",
+      "result": {
+        "translation": "سلام حالتون چطوره؟"
+      },
+      "ms": 9842.512
+    },
+    {
+      "name": "link_maker",
+      "status": "pass",
+      "result": {
+        "created": "https://t.me/ChantehTools_bot?start=lm_V8mNsXVGClU",
+        "resolved": "ok",
+        "database": "isolated"
+      },
+      "ms": 28.839
+    },
+    {
+      "name": "support",
+      "status": "pass",
+      "result": {
+        "result": [
+          "ok",
+          1
+        ],
+        "database": "isolated"
+      },
+      "ms": 11.411
+    },
+    {
+      "name": "crypto",
+      "status": "pass",
+      "result": {
+        "usd": 46718.5,
+        "source": "OKX",
+        "toman_rate": 297736.0
+      },
+      "ms": 525.588
+    },
+    {
+      "name": "music_finder",
+      "status": "pass",
+      "result": {
+        "title": "Imagine",
+        "artist": "John Lennon",
+        "links": {
+          "apple_music": "https://music.apple.com/us/album/imagine/1440853752?i=1440853776&uo=4",
+          "deezer": "https://www.deezer.com/track/7193834"
+        }
+      },
+      "ms": 433.577
+    },
+    {
+      "name": "tracker",
+      "status": "pass",
+      "result": {
+        "title": "Python Insider",
+        "posts": 30
+      },
+      "ms": 1925.578
+    },
+    {
+      "name": "movies",
+      "status": "pass",
+      "result": {
+        "trending": 139,
+        "search_titles": [
+          "Interstellar",
+          "Interstellar: Nolan's Odyssey",
+          "Interstellar Ella",
+          "Interstellar Civil War: Shadows of the Empire",
+          "Lolita from Interstellar Space",
+          "The Science of Interstellar"
+        ],
+        "provider_failures": {
+          "uptvs.com": {
+            "reason": "ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2",
+            "time_utc": "2026-12-11T10:44:26.240472+00:00"
+          },
+          "api.jikan.moe": {
+            "reason": "ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25",
+            "time_utc": "2026-12-11T10:44:26.535127+00:00"
+          },
+          "kitsu.io": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.642186+00:00"
+          },
+          "v3-cinemeta.strem.io": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.647793+00:00"
+          },
+          "zarfilm.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.823991+00:00"
+          },
+          "digimoviez.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.826040+00:00"
+          },
+          "aniplus.my": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.827249+00:00"
+          },
+          "zarinfilm.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.827683+00:00"
+          },
+          "film2movie.asia": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.828964+00:00"
+          }
+        }
+      },
+      "ms": 3889.397
+    },
+    {
+      "name": "movies_censored_verified_media",
+      "status": "fail",
+      "error_type": "AssertionError",
+      "error": "{'requested_version': 'censored', 'title': 'Interstellar', 'parsed_sources': 0, 'verified_sources': [], 'provider_failures': {'uptvs.com': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2', 'time_utc': '2026-12-11T10:44:26.240472+00:00'}, 'api.jikan.moe': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25', 'time_utc': '2026-12-11T10:44:26.535127+00:00'}, 'kitsu.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.642186+00:00'}, 'v3-cinemeta.strem.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.647793+00:00'}, 'zarfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.823991+00:00'}, 'digimoviez.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.826040+00:00'}, 'aniplus.my': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827249+00:00'}, 'zarinfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827683+00:00'}, 'film2movie.asia': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.828964+00:00'}, 'doostihaa.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:30.319155+00:00'}}, 'telegram_movie_transfer': 'not asserted'}",
+      "traceback": "Traceback (most recent call last):\n  File \"/app/scripts/live_audit.py\", line 58, in check\n    value = await asyncio.wait_for(job(), timeout)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/asyncio/tasks.py\", line 520, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"/app/scripts/live_audit.py\", line 368, in movie_release\n    assert verified, details\n           ^^^^^^^^\nAssertionError: {'requested_version': 'censored', 'title': 'Interstellar', 'parsed_sources': 0, 'verified_sources': [], 'provider_failures': {'uptvs.com': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2', 'time_utc': '2026-12-11T10:44:26.240472+00:00'}, 'api.jikan.moe': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25', 'time_utc': '2026-12-11T10:44:26.535127+00:00'}, 'kitsu.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.642186+00:00'}, 'v3-cinemeta.strem.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.647793+00:00'}, 'zarfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.823991+00:00'}, 'digimoviez.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.826040+00:00'}, 'aniplus.my': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827249+00:00'}, 'zarinfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827683+00:00'}, 'film2movie.asia': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.828964+00:00'}, 'doostihaa.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:30.319155+00:00'}}, 'telegram_movie_transfer': 'not asserted'}\n",
+      "ms": 2413.358
+    },
+    {
+      "name": "movies_uncensored_verified_media",
+      "status": "fail",
+      "error_type": "AssertionError",
+      "error": "{'requested_version': 'uncensored', 'title': 'Interstellar', 'parsed_sources': 0, 'verified_sources': [], 'provider_failures': {'uptvs.com': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2', 'time_utc': '2026-12-11T10:44:26.240472+00:00'}, 'api.jikan.moe': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25', 'time_utc': '2026-12-11T10:44:26.535127+00:00'}, 'kitsu.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.642186+00:00'}, 'v3-cinemeta.strem.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.647793+00:00'}, 'zarfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.823991+00:00'}, 'digimoviez.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.826040+00:00'}, 'aniplus.my': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827249+00:00'}, 'zarinfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827683+00:00'}, 'film2movie.asia': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.828964+00:00'}, 'doostihaa.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:30.319155+00:00'}, 'zarinfilm.ir': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:31.941543+00:00'}}, 'telegram_movie_transfer': 'not asserted'}",
+      "traceback": "Traceback (most recent call last):\n  File \"/app/scripts/live_audit.py\", line 58, in check\n    value = await asyncio.wait_for(job(), timeout)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/asyncio/tasks.py\", line 520, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"/app/scripts/live_audit.py\", line 368, in movie_release\n    assert verified, details\n           ^^^^^^^^\nAssertionError: {'requested_version': 'uncensored', 'title': 'Interstellar', 'parsed_sources': 0, 'verified_sources': [], 'provider_failures': {'uptvs.com': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2', 'time_utc': '2026-12-11T10:44:26.240472+00:00'}, 'api.jikan.moe': {'reason': 'ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25', 'time_utc': '2026-12-11T10:44:26.535127+00:00'}, 'kitsu.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.642186+00:00'}, 'v3-cinemeta.strem.io': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.647793+00:00'}, 'zarfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.823991+00:00'}, 'digimoviez.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.826040+00:00'}, 'aniplus.my': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827249+00:00'}, 'zarinfilm.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.827683+00:00'}, 'film2movie.asia': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:26.828964+00:00'}, 'doostihaa.com': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:30.319155+00:00'}, 'zarinfilm.ir': {'reason': 'TimeoutError: ', 'time_utc': '2026-12-11T10:44:31.941543+00:00'}}, 'telegram_movie_transfer': 'not asserted'}\n",
+      "ms": 1614.639
+    },
+    {
+      "name": "movies_anime_kitsu",
+      "status": "fail",
+      "error_type": "AssertionError",
+      "error": "Kitsu returned no anime metadata",
+      "traceback": "Traceback (most recent call last):\n  File \"/app/scripts/live_audit.py\", line 58, in check\n    value = await asyncio.wait_for(job(), timeout)\n            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/usr/local/lib/python3.12/asyncio/tasks.py\", line 520, in wait_for\n    return await fut\n           ^^^^^^^^^\n  File \"/app/scripts/live_audit.py\", line 379, in anime\n    assert result and all(\"انیمه\" in item.genres for item in result), \"Kitsu returned no anime metadata\"\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\nAssertionError: Kitsu returned no anime metadata\n",
+      "ms": 0.901
+    },
+    {
+      "name": "movies_wikipedia_cache",
+      "status": "pass",
+      "result": {
+        "metadata": [
+          "میان‌ستاره‌ای",
+          "میان‌ستاره‌ای (انگلیسی: Interstellar) فیلمی علمی-تخیلی و حماسی به کارگردانی کریستوفر نولان است که در سال ۲۰۱۴ منتشر شد. فیلم‌نامهٔ این فیلم را نولان به همراه برادرش جاناتان نوشته است. در این فیلم متیو مک‌کانهی، ان هتوی، جسیکا چستین، بیل اروین، الن برستین، و مایکل کین ایفای نقش کرده‌اند.",
+          "Interstellar"
+        ],
+        "first_ms": 0.042,
+        "cached_ms": 0.015,
+        "upstream_available": true,
+        "fallback": "existing portal/IMDb/TVMaze/Kitsu metadata remains usable",
+        "provider_failures": {
+          "uptvs.com": {
+            "reason": "ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2",
+            "time_utc": "2026-12-11T10:44:26.240472+00:00"
+          },
+          "api.jikan.moe": {
+            "reason": "ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25",
+            "time_utc": "2026-12-11T10:44:26.535127+00:00"
+          },
+          "kitsu.io": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.642186+00:00"
+          },
+          "v3-cinemeta.strem.io": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.647793+00:00"
+          },
+          "zarfilm.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.823991+00:00"
+          },
+          "digimoviez.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.826040+00:00"
+          },
+          "aniplus.my": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.827249+00:00"
+          },
+          "zarinfilm.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.827683+00:00"
+          },
+          "film2movie.asia": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:26.828964+00:00"
+          },
+          "doostihaa.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:30.319155+00:00"
+          },
+          "zarinfilm.ir": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T10:44:31.941543+00:00"
+          }
+        }
+      },
+      "ms": 0.213
+    },
+    {
+      "name": "file_fetcher",
+      "status": "pass",
+      "result": {
+        "item": {
+          "title": "7zip",
+          "version": "24.09",
+          "platform": "windows",
+          "architecture": "x64",
+          "name": "7z2409-x64.exe",
+          "url": "https://github.com/ip7z/7zip/releases/download/24.09/7z2409-x64.exe",
+          "size": 1637343,
+          "source": "GitHub · ip7z/7zip",
+          "page_url": "https://github.com/ip7z/7zip/releases/tag/24.09",
+          "sha256": "",
+          "requirements": "",
+          "content_type": "application/octet-stream",
+          "http_status": 206,
+          "verified": true,
+          "verified_at": 1796985876.510402
+        },
+        "download_bytes": 1637343,
+        "sha256": "bdd1a33de78618d16ee4ce148b849932c05d0015491c34887846d431d29f308e",
+        "scan": "clean",
+        "issues": [],
+        "telegram_delivery": "not asserted"
+      },
+      "ms": 34278.851
+    },
+    {
+      "name": "downloader",
+      "status": "pass",
+      "result": {
+        "download_bytes": 13936,
+        "scope": "direct download; social network extraction separately limited"
+      },
+      "ms": 967.865
+    },
+    {
+      "name": "quality",
+      "status": "pass",
+      "result": {
+        "state": "ImageQualitySG:waiting_image",
+        "scope": "real handler/state routing with captured transport"
+      },
+      "ms": 1.47
+    },
+    {
+      "name": "version_specific_platform_lookup",
+      "status": "pass",
+      "result": {
+        "matched": [
+          {
+            "query": "Godot 4.3 Windows x64",
+            "item": {
+              "title": "godot",
+              "version": "4.3-stable",
+              "platform": "windows",
+              "architecture": "x64",
+              "name": "Godot_v4.3-stable_win64.exe.zip",
+              "url": "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_win64.exe.zip",
+              "size": 57381972,
+              "source": "GitHub · godotengine/godot",
+              "page_url": "https://github.com/godotengine/godot/releases/tag/4.3-stable",
+              "sha256": "",
+              "requirements": "",
+              "content_type": "application/octet-stream",
+              "http_status": 206,
+              "verified": true,
+              "verified_at": 1796985911.7537103
+            },
+            "issues": []
+          },
+          {
+            "query": "VLC 3.0.21 macOS arm64",
+            "item": {
+              "title": "VLC media player",
+              "version": "3.0.21",
+              "platform": "macos",
+              "architecture": "arm64",
+              "name": "vlc-3.0.21-arm64.dmg",
+              "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-arm64.dmg",
+              "size": 49101801,
+              "source": "VideoLAN official archive",
+              "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/",
+              "sha256": "15dd65bf6489da9ec6a67f5585c74c40a58993acff41a82958a916dd74178044",
+              "content_type": "application/octet-stream",
+              "http_status": 206,
+              "verified": true,
+              "verified_at": 1796985914.1732543
+            },
+            "issues": [
+              {
+                "source": "Homebrew",
+                "reason": "Only current version 3.0.24 is available; requested 3.0.21"
+              }
+            ]
+          },
+          {
+            "query": "Termux 0.118.0 Android",
+            "item": {
+              "title": "termux-app",
+              "version": "v0.118.0",
+              "platform": "android",
+              "architecture": "universal",
+              "name": "termux-app_v0.118.0+github-debug_universal.apk",
+              "url": "https://github.com/termux/termux-app/releases/download/v0.118.0/termux-app_v0.118.0%2Bgithub-debug_universal.apk",
+              "size": 105613905,
+              "source": "GitHub · termux/termux-app",
+              "page_url": "https://github.com/termux/termux-app/releases/tag/v0.118.0",
+              "sha256": "",
+              "requirements": "",
+              "content_type": "application/vnd.android.package-archive",
+              "http_status": 206,
+              "verified": true,
+              "verified_at": 1796985917.9177837
+            },
+            "issues": []
+          },
+          {
+            "query": "Godot 4.3 Linux x64",
+            "item": {
+              "title": "godot",
+              "version": "4.3-stable",
+              "platform": "linux",
+              "architecture": "x64",
+              "name": "Godot_v4.3-stable_linux.x86_64.zip",
+              "url": "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip",
+              "size": 50276070,
+              "source": "GitHub · godotengine/godot",
+              "page_url": "https://github.com/godotengine/godot/releases/tag/4.3-stable",
+              "sha256": "",
+              "requirements": "",
+              "content_type": "application/octet-stream",
+              "http_status": 206,
+              "verified": true,
+              "verified_at": 1796985920.2379792
+            },
+            "issues": []
+          },
+          {
+            "query": "Mindustry 146 Windows x64",
+            "item": {
+              "title": "Mindustry",
+              "version": "v146",
+              "platform": "windows",
+              "architecture": "universal",
+              "name": "Mindustry.jar",
+              "url": "https://github.com/Anuken/Mindustry/releases/download/v146/Mindustry.jar",
+              "size": 72939318,
+              "source": "GitHub · Anuken/Mindustry",
+              "page_url": "https://github.com/Anuken/Mindustry/releases/tag/v146",
+              "sha256": "",
+              "requirements": "برای اجرای این فایل، Java باید روی دستگاه نصب باشد.",
+              "content_type": "application/octet-stream",
+              "http_status": 206,
+              "verified": true,
+              "verified_at": 1796985921.6287389
+            },
+            "issues": []
+          },
+          {
+            "query": "F-Droid 2.0.3 Android",
+            "item": {
+              "title": "F-Droid",
+              "version": "2.0.3",
+              "platform": "android",
+              "architecture": "arm64-v8a, armeabi-v7a, x86, x86_64",
+              "name": "org.fdroid.fdroid_2000053.apk",
+              "url": "https://f-droid.org/repo/org.fdroid.fdroid_2000053.apk",
+              "size": 12774751,
+              "source": "F-Droid",
+              "page_url": "https://f-droid.org/en/packages/org.fdroid.fdroid",
+              "sha256": "",
+              "content_type": "application/vnd.android.package-archive",
+              "http_status": 206,
+              "verified": true,
+              "verified_at": 1796985926.2261448
+            },
+            "issues": []
+          }
+        ],
+        "unavailable_exact_version": {
+          "query": {
+            "name": "Godot",
+            "version": "0.0.0",
+            "platform": "windows",
+            "architecture": ""
+          },
+          "items": [],
+          "issues": [
+            {
+              "source": "GitHub · godotengine/godot",
+              "reason": "Requested exact version was not found in release tags or recent 30 releases"
+            }
+          ]
+        }
+      },
+      "ms": 22342.166
+    },
+    {
+      "name": "version_specific_game_download_and_scan",
+      "status": "pass",
+      "result": {
+        "query": {
+          "name": "Mindustry",
+          "version": "146",
+          "platform": "windows",
+          "architecture": "x64"
+        },
+        "item": {
+          "title": "Mindustry",
+          "version": "v146",
+          "platform": "windows",
+          "architecture": "universal",
+          "name": "Mindustry.jar",
+          "url": "https://github.com/Anuken/Mindustry/releases/download/v146/Mindustry.jar",
+          "size": 72939318,
+          "source": "GitHub · Anuken/Mindustry",
+          "page_url": "https://github.com/Anuken/Mindustry/releases/tag/v146",
+          "sha256": "",
+          "requirements": "برای اجرای این فایل، Java باید روی دستگاه نصب باشد.",
+          "content_type": "application/octet-stream",
+          "http_status": 206,
+          "verified": true,
+          "verified_at": 1796985921.6287389
+        },
+        "download_bytes": 72939318,
+        "sha256": "3ab0e46c3cbdc863529ba05e804847ef00e3dbdb4567b5c27c5e6dce071b93f9",
+        "publisher_checksum_available": false,
+        "scan": "clean",
+        "telegram_delivery": "not asserted",
+        "issues": []
+      },
+      "ms": 159880.427
+    },
+    {
+      "name": "crypto_real_history_chart_and_metals",
+      "status": "pass",
+      "result": {
+        "chart_bytes": 187684,
+        "chart_points": 42,
+        "chart_source": "OKX",
+        "metals": [
+          "XAU",
+          "COPPER",
+          "XAG",
+          "BRENT",
+          "GOLD18",
+          "GOLD24",
+          "MESGHAL",
+          "SILVER999",
+          "SEKEE",
+          "SEKEB",
+          "NIM",
+          "ROB",
+          "GERAMI",
+          "EUR_IRT",
+          "GBP_IRT",
+          "AED_IRT",
+          "TRY_IRT",
+          "USD_IRT"
+        ]
+      },
+      "ms": 3978.284
+    },
+    {
+      "name": "youtube_real_video_download",
+      "status": "pass",
+      "result": {
+        "url": "https://www.youtube.com/watch?v=jNQXAC9IVRw",
+        "files": [
+          {
+            "name": "Me at the zoo.mp4",
+            "bytes": 533916
+          }
+        ]
+      },
+      "ms": 8181.936
+    },
+    {
+      "name": "telegram_bot_api_identity",
+      "status": "pass",
+      "result": {
+        "username": "ChantehTools_bot",
+        "operation": "getMe only; no messages or test database writes"
+      },
+      "ms": 1628.653
+    },
+    {
+      "name": "large_file_lossless_split_and_delivery_handler",
+      "status": "pass",
+      "result": {
+        "bytes": 53477376,
+        "parts": 2,
+        "reassembled_sha256": "7b5412b27e2a5d585458f6d4cadd949e20c1f25256921ab0a4e47bd33a8692ae",
+        "ownership": "human chat ID from bot callback",
+        "transport": "captured; no Telegram upload asserted"
+      },
+      "ms": 324.805
+    }
+  ],
+  "providers": [
+    {
+      "name": "zarinfilm",
+      "url": "https://www.zarinfilm.com",
+      "status": 200,
+      "final_url": "https://www.zarinfilm.com",
+      "content_type": "text/html; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 6116.528
+    },
+    {
+      "name": "zarfilm",
+      "url": "https://zarfilm.com",
+      "status": 200,
+      "final_url": "https://zarfilm.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1249.204
+    },
+    {
+      "name": "digimoviez",
+      "url": "https://digimoviez.com",
+      "status": 200,
+      "final_url": "https://digimoviez.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2548.286
+    },
+    {
+      "name": "aniplus",
+      "url": "https://aniplus.my",
+      "status": 200,
+      "final_url": "https://aniplus.my",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2030.075
+    },
+    {
+      "name": "uptvs",
+      "url": "https://www.uptvs.com",
+      "status": 200,
+      "final_url": "https://www.uptvs.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": "38699",
+      "blocked_page": false,
+      "ms": 1746.987
+    },
+    {
+      "name": "film2movie",
+      "url": "https://www.film2movie.asia",
+      "status": 200,
+      "final_url": "https://www.film2movie.asia",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2209.236
+    },
+    {
+      "name": "doostihaa",
+      "url": "https://www.doostihaa.com",
+      "status": 200,
+      "final_url": "https://www.doostihaa.com",
+      "content_type": "text/html; charset=UTF-8",
+      "content_length": "73427",
+      "blocked_page": false,
+      "ms": 1910.954
+    },
+    {
+      "name": "hexdownload",
+      "url": "https://hexdownload.co",
+      "status": 200,
+      "final_url": "https://hexdl.com/",
+      "content_type": "text/html",
+      "content_length": "990",
+      "blocked_page": true,
+      "ms": 2965.307
+    },
+    {
+      "name": "film2serial",
+      "url": "https://film2serial.ir",
+      "error_type": "ClientConnectorCertificateError",
+      "error": "Cannot connect to host film2serial.ir:443 ssl:True [SSLCertVerificationError: (1, '[SSL: CERTIFICATE_VERIFY_FAILED] certificate verify failed: certificate has expired (_ssl.c:1011)')]",
+      "ms": 1183.211
+    },
+    {
+      "name": "tvmaze",
+      "url": "https://api.tvmaze.com/search/shows?q=Sherlock",
+      "status": 200,
+      "final_url": "https://api.tvmaze.com/search/shows?q=Sherlock",
+      "content_type": "application/json; charset=UTF-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1217.643
+    },
+    {
+      "name": "imdb",
+      "url": "https://v3.sg.media-imdb.com/suggestion/i/Interstellar.json",
+      "status": 200,
+      "final_url": "https://v3.sg.media-imdb.com/suggestion/i/Interstellar.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "2329",
+      "blocked_page": false,
+      "ms": 1361.312
+    },
+    {
+      "name": "jikan",
+      "url": "https://api.jikan.moe/v4/anime?q=Naruto&limit=1",
+      "error_type": "ConnectionTimeoutError",
+      "error": "Connection timeout to host https://api.jikan.moe/v4/anime?q=Naruto&limit=1",
+      "ms": 6566.808
+    },
+    {
+      "name": "cinemeta",
+      "url": "https://v3-cinemeta.strem.io/catalog/movie/top.json",
+      "status": 200,
+      "final_url": "https://cinemeta-catalogs.strem.io/top/catalog/movie/top.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2892.76
+    },
+    {
+      "name": "wikipedia-fa",
+      "url": "https://fa.wikipedia.org/w/api.php?action=query&format=json&titles=Interstellar",
+      "status": 403,
+      "final_url": "https://fa.wikipedia.org/w/api.php?action=query&format=json&titles=Interstellar",
+      "content_type": "text/plain",
+      "content_length": "141",
+      "blocked_page": false,
+      "error_body": "Please respect our robot policy https://w.wiki/4wJS when crawling us. Contact bot-traffic@wikimedia.org if you need higher volumes. (30224bb)",
+      "ms": 2384.96
+    },
+    {
+      "name": "github",
+      "url": "https://api.github.com/repos/godotengine/godot/releases/tags/4.3-stable",
+      "status": 200,
+      "final_url": "https://api.github.com/repos/godotengine/godot/releases/tags/4.3-stable",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1306.18
+    },
+    {
+      "name": "gitlab",
+      "url": "https://gitlab.com/api/v4/projects/inkscape%2Finkscape/releases",
+      "status": 200,
+      "final_url": "https://gitlab.com/api/v4/projects/inkscape%2Finkscape/releases",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1466.056
+    },
+    {
+      "name": "fdroid-search-existing",
+      "url": "https://search.f-droid.org/api/search_apps?q=Termux",
+      "status": 200,
+      "final_url": "https://search.f-droid.org/api/search_apps?q=Termux",
+      "content_type": "application/json",
+      "content_length": "2493",
+      "blocked_page": false,
+      "ms": 1459.842
+    },
+    {
+      "name": "fdroid-package",
+      "url": "https://f-droid.org/api/v1/packages/com.termux",
+      "status": 200,
+      "final_url": "https://f-droid.org/api/v1/packages/com.termux",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "128",
+      "blocked_page": false,
+      "ms": 1575.371
+    },
+    {
+      "name": "homebrew-cask",
+      "url": "https://formulae.brew.sh/api/cask/vlc.json",
+      "status": 200,
+      "final_url": "https://formulae.brew.sh/api/cask/vlc.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "1169",
+      "blocked_page": false,
+      "ms": 1496.37
+    },
+    {
+      "name": "videolan",
+      "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/",
+      "status": 200,
+      "final_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/",
+      "content_type": "text/html",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 2455.89
+    },
+    {
+      "name": "sourceforge",
+      "url": "https://sourceforge.net/projects/sevenzip/best_release.json",
+      "status": 200,
+      "final_url": "https://sourceforge.net/projects/sevenzip/best_release.json",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1398.068
+    },
+    {
+      "name": "itunes",
+      "url": "https://itunes.apple.com/search?term=Imagine+John+Lennon&media=music&limit=1",
+      "status": 200,
+      "final_url": "https://itunes.apple.com/search?term=Imagine+John+Lennon&media=music&limit=1",
+      "content_type": "text/javascript; charset=utf-8",
+      "content_length": "630",
+      "blocked_page": false,
+      "ms": 2156.475
+    },
+    {
+      "name": "deezer",
+      "url": "https://api.deezer.com/search/track?q=Imagine&limit=1",
+      "status": 200,
+      "final_url": "https://api.deezer.com/search/track?q=Imagine&limit=1",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "716",
+      "blocked_page": false,
+      "ms": 1972.619
+    },
+    {
+      "name": "telegram-api",
+      "url": "https://api.telegram.org/",
+      "status": 200,
+      "final_url": "https://core.telegram.org/bots",
+      "content_type": "text/html; charset=utf-8",
+      "content_length": "7473",
+      "blocked_page": false,
+      "ms": 2910.562
+    },
+    {
+      "name": "youtube-oembed",
+      "url": "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=jNQXAC9IVRw&format=json",
+      "status": 200,
+      "final_url": "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=jNQXAC9IVRw&format=json",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1562.948
+    },
+    {
+      "name": "tracker-rss",
+      "url": "https://blog.python.org/feeds/posts/default?alt=rss",
+      "status": 200,
+      "final_url": "https://blog.python.org/feeds/posts/default?alt=rss",
+      "content_type": "application/octet-stream",
+      "content_length": "4547",
+      "blocked_page": false,
+      "ms": 2115.966
+    },
+    {
+      "name": "kitsu",
+      "url": "https://kitsu.io/api/edge/trending/anime?limit=10",
+      "status": 200,
+      "final_url": "https://kitsu.io/api/edge/trending/anime?limit=10",
+      "content_type": "application/vnd.api+json; charset=utf-8",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1126.036
+    },
+    {
+      "name": "tracker-telegram",
+      "url": "https://t.me/s/telegram",
+      "status": 200,
+      "final_url": "https://t.me/s/telegram",
+      "content_type": "text/html; charset=utf-8",
+      "content_length": "20327",
+      "blocked_page": false,
+      "ms": 1315.648
+    },
+    {
+      "name": "nobitex",
+      "url": "https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls",
+      "status": 200,
+      "final_url": "https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1778.545
+    },
+    {
+      "name": "binance",
+      "url": "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
+      "status": 451,
+      "final_url": "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT",
+      "content_type": "application/json",
+      "content_length": "224",
+      "blocked_page": false,
+      "error_body": "{\n  \"code\": 0,\n  \"msg\": \"Service unavailable from a restricted location according to 'b. Eligibility' in https://www.binance.com/en/terms. Please contact customer service if you believe you received this message in error.\"\n}",
+      "ms": 1685.655
+    },
+    {
+      "name": "okx",
+      "url": "https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT",
+      "status": 200,
+      "final_url": "https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1870.753
+    },
+    {
+      "name": "kucoin",
+      "url": "https://api.kucoin.com/api/v1/market/stats?symbol=BTC-USDT",
+      "status": 200,
+      "final_url": "https://api.kucoin.com/api/v1/market/stats?symbol=BTC-USDT",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1583.896
+    },
+    {
+      "name": "kraken",
+      "url": "https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
+      "status": 200,
+      "final_url": "https://api.kraken.com/0/public/Ticker?pair=XBTUSD",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1164.656
+    },
+    {
+      "name": "coingecko",
+      "url": "https://api.coingecko.com/api/v3/ping",
+      "status": 200,
+      "final_url": "https://api.coingecko.com/api/v3/ping",
+      "content_type": "application/json; charset=utf-8",
+      "content_length": "60",
+      "blocked_page": false,
+      "ms": 1109.786
+    },
+    {
+      "name": "tgju",
+      "url": "https://call5.tgju.org/ajax.json",
+      "status": 200,
+      "final_url": "https://call5.tgju.org/ajax.json",
+      "content_type": "application/json",
+      "content_length": null,
+      "blocked_page": false,
+      "ms": 1869.696
+    }
+  ],
+  "optional_models": {
+    "GFPGANv1.4.onnx": false,
+    "realesr-general-x4v3.onnx": true
+  },
+  "default_movie_portals": [
+    "https://zarfilm.com",
+    "https://digimoviez.com",
+    "https://aniplus.my",
+    "https://www.zarinfilm.com",
+    "https://www.uptvs.com",
+    "https://www.film2movie.asia",
+    "https://www.doostihaa.com"
+  ],
+  "disabled_default_movie_portals": {
+    "film2serial.ir": "TLS certificate expired (container probe 2026-12-11)",
+    "hexdownload.co": "Redirects to hexdl.com bot-verification HTML (container probe 2026-12-11)",
+    "hexdl.com": "Bot-verification HTML (container probe 2026-12-11)"
+  }
+}

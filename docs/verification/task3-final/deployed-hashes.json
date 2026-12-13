@@ -1,0 +1,28 @@
+{
+  "matched": true,
+  "files": {
+    "modules/crypto/chart_renderer.py": "49463bd49aaaf26717ea6880a93cabe9022293d6b2767df9a52c701ce3796100",
+    "modules/crypto/handler.py": "e9be210abc083b4287f055a2b84527764425fadbca314d0c078169fabf77600c",
+    "modules/crypto/market.py": "9f6e18d647face6a6d03838dae3419ea682aa24c34c0dff39b0a961c940515ad",
+    "modules/crypto/service.py": "dc24f826168d527ba78eaccd2ca79e5984ad1b056ff13b792ebe6e96eb52f140",
+    "modules/crypto/trader.py": "0068ea3f0f7405fa5631d5f612bf884f1a4b8f3c13899ec6b508a9a5aaae7489",
+    "modules/crypto/__init__.py": "848407469c01ce3f2ea0bd8c0960683c8a774c26a9050f123931223bc7f2db49",
+    "miniapp/launch.py": "5a8cd10b0109222ad50a281b51385ef62f0fd03a324b23a45e947d5a9c21bfee",
+    "miniapp/routes.py": "1d9ab83c4e6fb6fd5f3b2eec964fd6b87208eeaeeab4c11c4433f2a361082715",
+    "miniapp/__init__.py": "3325bb3a6d789275c9635dd0a6893a3920c171225c3b18232cb26ad56b553c6f",
+    "miniapp/static/api.js": "7709cfc41cf3b6e8e02d0925b7014f8e7ec3c9da84933a67e3777aa68f5f6b06",
+    "miniapp/static/app.js": "5ffe3bba04f44d0798f04b31dc7ddd088f496ffec5735667ea508ef2105b46e3",
+    "miniapp/static/index.html": "b1dcf6e613f83b507021144f603a13861ed12967ec318a44b9484001c09a7202",
+    "miniapp/static/styles.css": "f035d3127359c060e089223b075464bd9ca28508347c35328d1778f1f4bca319",
+    "miniapp/static/ui.js": "c79ca794001cdf510bc1be9e350917fda7545beb65d094fb58819d6c178d8bf7",
+    "miniapp/static/fonts/OFL.txt": "17e355067c8284f47743a1ee3b1ef7ff684ff0601eda357f9353b10b3016ab31",
+    "miniapp/static/fonts/Vazirmatn.woff2": "4e3fa217d38fdafc1fea4414ceb58ca5e662cf0ab5fa735a8c8c20e8b42cad92",
+    "miniapp/static/market/chart.js": "d5401f06c6c9ebe2467cdadfb6b373acef394419196e14d6f881fe7fadf85e66",
+    "miniapp/static/market/converter.js": "63ae46f77f4e305f1c86b7af0a488017e2fb2c2b89c8f98e15d1e10a7cf27554",
+    "miniapp/static/market/index.js": "0c6587246832644006d290b2bf8caba12910a905c37a3d2c004ea70605587cf0",
+    "miniapp/static/market/market.css": "fff7cf9e42737d7328cff284ee12802a13474e104fce71ad6035b46ea085bc84",
+    "miniapp/static/vendor/Chart.js.LICENSE.md": "41a84aa2caba645f966a18d9c2056b73e6d3a81d80bc0046bc0011a2634d4cce",
+    "miniapp/static/vendor/chart.umd.js": "de315773454b6076b63990bfa05ce5155a37f71992c87d7bb5f9a2ea698697ef",
+    "miniapp/static/vendor/README.md": "6b49d495b25fa15e9b08f6b0d1026813ed1527d60e1d00f36ed898160d61fb20"
+  }
+}

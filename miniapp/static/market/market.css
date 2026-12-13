@@ -1,0 +1,78 @@
+.market-intro{margin-block:12px 24px}
+.market-intro>p:last-child{color:var(--muted);margin-block-start:12px;max-width:560px;font-size:13px}
+.market-toolbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-block-end:20px}
+.feed-status{font-size:11px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.status-dot{height:7px;width:7px;background:var(--green);border-radius:50%;display:inline-block;margin-inline-end:4px;box-shadow:0 0 10px #38d99650}
+.feed-status[data-state=loading] .status-dot,.feed-status[data-state=partial] .status-dot{background:var(--yellow);box-shadow:none}.feed-status[data-state=unavailable] .status-dot{background:var(--red);box-shadow:none}
+.market-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:#09170f;border:1px solid var(--line);padding:5px;border-radius:15px;margin-block-end:26px}
+.market-tabs button{border-color:transparent;color:var(--muted);font-size:14px;font-weight:600;min-height:45px}
+.market-tabs button[aria-selected=true]{background:linear-gradient(135deg,#285f43,#1b3b33);color:var(--lemon);border-color:#b8eea34a;box-shadow:inset 0 1px #f1f79b20}
+.prices-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-block-end:24px}
+.price-card{position:relative;padding:20px 16px;min-width:0}
+.asset-icon{width:34px;height:34px;border-radius:11px;display:grid;place-items:center;color:var(--yellow);background:#f5cc4512;border:1px solid var(--line);font-size:19px;font-family:Vazirmatn,Arial,sans-serif;margin-block-end:14px}
+.price-card:nth-child(1) .asset-icon{color:var(--sky);background:#71cfff12}.price-card:nth-child(2) .asset-icon{color:var(--green);background:#38d99612}.price-card:nth-child(3) .asset-icon{color:var(--yellow);background:#f5cc4512}.price-card:nth-child(4) .asset-icon{color:var(--lemon);background:#f1f79b12}
+.price-card h3{color:var(--muted);font-size:12px}
+.price-card .price-value{display:block;font-size:clamp(19px,2.3vw,25px);font-weight:700;font-variant-numeric:tabular-nums;margin-block:12px 0;line-height:1.3;white-space:nowrap}
+.price-unit{color:var(--muted);font-size:10px;display:block;margin-block:4px 12px}
+.price-card .change{margin-block-end:12px}
+.source-label{display:flex;align-items:center;gap:4px;color:var(--muted);font-size:10px;margin-block-start:10px}
+.market-caption{font-size:11px;color:var(--muted);margin-block:-12px 26px}
+.calculator{margin-block-start:4px}
+.calculator-icon{color:var(--gold);font-size:24px;line-height:1}
+.converter-fields{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr) 44px minmax(0,1fr);gap:10px;align-items:end}
+.field{display:flex;flex-direction:column;gap:7px;font-size:12px;color:var(--muted);min-width:0}
+.field input{width:100%;text-align:start}
+.swap{padding:0;font-size:21px;min-height:48px}
+.conversion-result{margin-block-start:20px;padding:18px;border-radius:14px;border:1px solid #f1f79b38;background:linear-gradient(110deg,#f1f79b0b,#71cfff05)}
+.result-label{font-size:11px;color:var(--muted)}
+.result-value{font-size:26px;color:var(--lemon);font-weight:700;overflow-wrap:anywhere;display:block;margin-block:6px}
+.result-note{font-size:11px;color:var(--muted)}
+.conversion-times{margin-block-start:10px;display:flex;flex-wrap:wrap;gap:7px 14px;font-size:10px;color:var(--muted)}
+.conversion-times .timestamp{font-size:10px}
+.market-summary{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-block-end:20px}
+.summary-card h3{font-size:11px;color:var(--muted);margin-block-end:10px}
+.summary-value{font-size:23px;font-weight:700;line-height:1.5}
+.summary-card p{font-size:11px;color:var(--muted);margin-block-start:4px}
+.sentiment-track{height:5px;border-radius:3px;background:linear-gradient(to right,var(--red),var(--yellow),var(--lemon),var(--light-green),var(--green));margin-block:13px 9px;position:relative;direction:ltr}
+.sentiment-marker{position:absolute;inset-block-start:-3px;height:10px;width:4px;border-radius:2px;background:var(--ink);box-shadow:0 0 0 2px var(--bg)}
+.chart-panel{margin-block-end:24px}
+.chart-heading{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+.chart-heading select{width:auto;max-width:100%;min-width:160px;font-size:12px;min-height:44px}
+.chart-heading label{font-size:12px;display:flex;align-items:center;gap:10px}
+.chart-periods{display:flex;gap:5px;margin-block:20px 10px}
+.chart-periods button{font-size:11px;min-height:36px;padding:5px 12px}
+.chart-periods button[aria-pressed=true]{color:var(--sky);background:#71cfff12;border-color:#71cfff70}
+.chart-readout{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;min-height:42px}
+.chart-price{font:700 23px/1.5 Vazirmatn,Arial,sans-serif;direction:ltr;unicode-bidi:isolate}
+.chart-readout time{color:var(--muted)}
+.chart-container{position:relative;height:230px;margin-block:8px;direction:ltr}
+.chart-container canvas{display:block;width:100%;height:100%;border-radius:8px;touch-action:pan-y}
+.chart-message{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);font-size:12px;background:#13291f}
+.chart-meta{font-size:10px;display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;color:var(--muted)}
+.chart-help{font-size:10px;color:var(--muted);margin-block-start:10px}
+.coin-list-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-block-end:14px}
+.price-toggle{display:flex;gap:4px}
+.price-toggle button{font-size:11px;min-height:36px;padding:5px 11px}
+.price-toggle button[aria-pressed=true]{color:var(--yellow);background:#f5cc4512;border-color:#f5cc4570}
+.coin-columns{display:grid;grid-template-columns:minmax(100px,1fr) minmax(100px,1fr) 70px 80px;gap:10px;padding:0 16px 8px;font-size:10px;color:var(--muted)}
+.coin-columns>:last-child{text-align:end}
+.coin-list{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:rgba(22,56,43,.3)}
+.coin-row{display:grid;grid-template-columns:minmax(100px,1fr) minmax(100px,1fr) 70px 80px;gap:10px;align-items:center;width:100%;text-align:start;border:0;border-block-end:1px solid #c4d3cb12;border-radius:0;padding:16px;background:transparent;min-height:83px}
+.coin-row:last-child{border-block-end:0}
+.trader-source{color:var(--sky);font-size:12px;margin-block:0 16px}.calculator{scroll-margin-block-start:20px}.quick-calc{color:var(--lemon);border-color:#f1f79b45}.chart-jump{font-size:12px;min-height:44px}
+.coin-row[aria-pressed=true]{background:#b8eea309;box-shadow:inset -2px 0 var(--light-green)}
+.coin-identity{display:flex;gap:10px;align-items:center;min-width:0}
+.coin-symbol{color:var(--sky);width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:#71cfff0a;border:1px solid var(--line);font:600 9px Arial,sans-serif;flex-shrink:0}
+.coin-name strong{display:block;font-size:12px;font-weight:600}
+.coin-name small{font-size:10px;color:var(--muted)}
+.coin-price{font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;min-width:0;overflow-wrap:anywhere}
+.coin-price small{display:block;color:var(--muted);font-size:10px;font-weight:400;margin-block-start:2px}
+.coin-row>.change{justify-self:start}
+.sparkline{width:80px;height:30px;display:block;direction:ltr}
+.no-spark{font-size:10px;color:var(--muted);text-align:center}
+.coin-details{font-size:11px;margin-block:14px;color:var(--muted)}
+.coin-details summary{cursor:pointer;min-height:35px;padding-block:5px}
+.coin-details .rate-time{margin-block:8px;font-size:11px}
+.coin-details p{margin-block:8px}
+@media(max-width:740px){.prices-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.converter-fields{grid-template-columns:1fr 44px 1fr}.amount-field{grid-column:1/-1}.coin-columns,.coin-row{grid-template-columns:minmax(95px,1fr) minmax(90px,1fr) 64px 64px;gap:7px}.sparkline{width:64px}.coin-row{padding:14px 12px}.coin-columns{padding-inline:12px}.coin-symbol{display:none}}
+@media(max-width:380px){.app-shell{padding-inline:12px}.price-card{padding:16px 12px}.price-card .price-value{font-size:19px}.coin-columns,.coin-row{grid-template-columns:minmax(85px,1fr) minmax(86px,1fr) 62px}.coin-columns>:last-child,.coin-row>.sparkline,.coin-row>.no-spark{display:none}.summary-value{font-size:20px}.panel{padding:16px}.chart-heading select{min-width:135px}.chart-periods button{padding-inline:10px}}

@@ -1,0 +1,97 @@
+{
+  "measurements": [
+    {
+      "operation": "trending",
+      "kind": "فیلم",
+      "phase": "cold",
+      "ms": 3203.607,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "trending",
+      "kind": "فیلم",
+      "phase": "warm",
+      "ms": 0.068,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "trending",
+      "kind": "سریال",
+      "phase": "cold",
+      "ms": 8198.39,
+      "count": 6,
+      "total": 6
+    },
+    {
+      "operation": "trending",
+      "kind": "سریال",
+      "phase": "warm",
+      "ms": 0.077,
+      "count": 6,
+      "total": 6
+    },
+    {
+      "operation": "trending",
+      "kind": "انیمه",
+      "phase": "cold",
+      "ms": 8172.054,
+      "count": 8,
+      "total": 13
+    },
+    {
+      "operation": "trending",
+      "kind": "انیمه",
+      "phase": "warm",
+      "ms": 0.198,
+      "count": 8,
+      "total": 13
+    },
+    {
+      "operation": "search",
+      "query": "Interstellar",
+      "ms": 1554.728,
+      "count": 6,
+      "titles": [
+        "Interstellar",
+        "Interstellar: Nolan's Odyssey",
+        "Interstellar Ella",
+        "Interstellar Civil War: Shadows of the Empire",
+        "Lolita from Interstellar Space",
+        "The Science of Interstellar"
+      ]
+    },
+    {
+      "operation": "search",
+      "query": "میان‌ستاره‌ای",
+      "ms": 2375.726,
+      "count": 1,
+      "titles": [
+        "میان‌ستاره‌ای"
+      ]
+    },
+    {
+      "operation": "search",
+      "query": "interstelar",
+      "ms": 1380.158,
+      "count": 6,
+      "titles": [
+        "Interstellar",
+        "Interstellar: Nolan's Odyssey",
+        "Interstellar Ella",
+        "Interstellar Civil War: Shadows of the Empire",
+        "Lolita from Interstellar Space",
+        "The Science of Interstellar"
+      ]
+    },
+    {
+      "operation": "search",
+      "query": "فیلم اکشن 2025 بدون سانسور",
+      "ms": 1102.275,
+      "count": 0,
+      "titles": []
+    }
+  ],
+  "scope": "live providers; service calls, excluding Telegram transport"
+}

@@ -1,0 +1,190 @@
+bringing up nodes...
+bringing up nodes...
+
+........................F..F............................................ [ 18%]
+..........................F............................................. [ 37%]
+........................................................................ [ 56%]
+..............F..............................................FFFF....... [ 75%]
+........................................................................ [ 93%]
+...
+=================================== FAILURES ===================================
+_____________________ test_apply_environment_sets_tessdata _____________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x76230af78f20>
+
+    def test_apply_environment_sets_tessdata(monkeypatch):
+        monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+        config.apply_environment()
+>       assert Path(os.environ["TESSDATA_PREFIX"]) == ROOT / "tessdata"
+E       AssertionError: assert PosixPath('/usr/share/tesseract-ocr/5/tessdata') == (PosixPath('/app') / 'tessdata')
+E        +  where PosixPath('/usr/share/tesseract-ocr/5/tessdata') = Path('/usr/share/tesseract-ocr/5/tessdata')
+
+tests/test_batch1_modules.py:44: AssertionError
+________________________ test_start_bat_and_env_example ________________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_start_bat_and_env_example():
+        bat = (ROOT / "Start_Chanteh.bat").read_text()
+        assert r"venv\Scripts\python.exe main.py" in bat and "pause" in bat
+>       assert "PROXY_URL" in (ROOT / ".env.example").read_text()
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_batch1_modules.py:58: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/pathlib.py:1027: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = PosixPath('/app/.env.example'), mode = 'r', buffering = -1
+encoding = 'utf-8', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/app/.env.example'
+
+/usr/local/lib/python3.12/pathlib.py:1013: FileNotFoundError
+________________ test_github_skills_installed_and_temp_cleaned _________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_github_skills_installed_and_temp_cleaned():
+        assert not (ROOT / "temp_skills_repo").exists()
+        skills_dir = ROOT / ".agent" / "skills"
+        for expected in (
+            "async-python-patterns", "python-testing-patterns", "telegram-bot-builder",
+            "systematic-debugging", "docx", "video-downloader",
+            "brainstorming", "marketing-mindset", "startup-analyst", "decision-navigator", "growth-loops",
+        ):
+>           assert (skills_dir / expected / "SKILL.md").exists(), expected
+E           AssertionError: async-python-patterns
+E           assert False
+E            +  where False = exists()
+E            +    where exists = ((PosixPath('/app/.agent/skills') / 'async-python-patterns') / 'SKILL.md').exists
+
+tests/test_batch2_modules.py:77: AssertionError
+______________________ test_new_hardening_skills_present _______________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_new_hardening_skills_present():
+        for rel in (
+            ".agent/skills/chanteh-media-hardening/SKILL.md",
+            ".agent/skills/chanteh-reliability-ops/SKILL.md",
+            ".claude/skills/chanteh-hardening/SKILL.md",
+        ):
+            p = ROOT / rel
+>           assert p.exists() and len(p.read_text(encoding="utf-8")) > 200, rel
+E           AssertionError: .agent/skills/chanteh-media-hardening/SKILL.md
+E           assert (False)
+E            +  where False = exists()
+E            +    where exists = PosixPath('/app/.agent/skills/chanteh-media-hardening/SKILL.md').exists
+
+tests/test_hardening_upgrades.py:85: AssertionError
+_________ test_phase1_skills_and_mcp_configs_contained_inside_chanteh __________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_phase1_skills_and_mcp_configs_contained_inside_chanteh():
+        for skill_name in ("telegram-bot-skill", "agent-vision-eyes", "youtube-browser-research"):
+            ag_skill = ROOT / ".agent" / "skills" / skill_name / "SKILL.md"
+            cl_skill = ROOT / ".claude" / "skills" / skill_name / "SKILL.md"
+>           assert ag_skill.is_file(), f"Missing {ag_skill}"
+E           AssertionError: Missing /app/.agent/skills/telegram-bot-skill/SKILL.md
+E           assert False
+E            +  where False = is_file()
+E            +    where is_file = PosixPath('/app/.agent/skills/telegram-bot-skill/SKILL.md').is_file
+
+tests/test_phase1_skills_and_mcp.py:24: AssertionError
+________________ test_vision_probe_image_video_and_containment _________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python
+
+tmp_path = PosixPath('/tmp/pytest-of-root/pytest-0/popen-gw1/test_vision_probe_image_video_0')
+
+    def test_vision_probe_image_video_and_containment(tmp_path: Path):
+        sys.path.insert(0, str(ROOT / ".agent" / "skills" / "agent-vision-eyes" / "scripts"))
+>       import vision_probe
+E       ModuleNotFoundError: No module named 'vision_probe'
+
+tests/test_phase1_skills_and_mcp.py:51: ModuleNotFoundError
+__________________________ test_youtube_id_extractor ___________________________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_youtube_id_extractor():
+        sys.path.insert(0, str(ROOT / ".agent" / "skills" / "youtube-browser-research" / "scripts"))
+>       import yt_inspect
+E       ModuleNotFoundError: No module named 'yt_inspect'
+
+tests/test_phase1_skills_and_mcp.py:82: ModuleNotFoundError
+_______________ test_local_mcp_servers_stdio_handshake_and_tools _______________
+[gw1] linux -- Python 3.12.16 /usr/local/bin/python
+
+    async def test_local_mcp_servers_stdio_handshake_and_tools():
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+    
+        py = str(ROOT / "venv" / "Scripts" / "python.exe")
+    
+        # 1. Verify chanteh-workspace MCP server over real stdio JSON-RPC
+        ws_params = StdioServerParameters(
+            command=py,
+            args=["-B", str(ROOT / "mcp_servers" / "chanteh_workspace_mcp.py")],
+        )
+>       async with stdio_client(ws_params) as (read, write):
+                   ^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_phase1_skills_and_mcp.py:101: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/contextlib.py:210: in __aenter__
+    return await anext(self.gen)
+           ^^^^^^^^^^^^^^^^^^^^^
+/usr/local/lib/python3.12/site-packages/mcp/client/stdio.py:126: in stdio_client
+    process = await _create_platform_compatible_process(
+/usr/local/lib/python3.12/site-packages/mcp/client/stdio.py:343: in _create_platform_compatible_process
+    return await anyio.open_process(
+/usr/local/lib/python3.12/site-packages/anyio/_core/_subprocesses.py:184: in open_process
+    return await get_async_backend().open_process(
+/usr/local/lib/python3.12/site-packages/anyio/_backends/_asyncio.py:2901: in open_process
+    transport, protocol = await loop.subprocess_exec(
+uvloop/loop.pyx:2849: in subprocess_exec
+    return await self.__subprocess_run(protocol_factory, args, shell=False,
+uvloop/loop.pyx:2807: in __subprocess_run
+    proc = UVProcessTransport.new(self, protocol,
+uvloop/handles/process.pyx:609: in uvloop.loop.UVProcessTransport.new
+    handle._init(loop, args, env, cwd, start_new_session,
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+>   raise convert_error(err)
+E   FileNotFoundError: [Errno 2] No such file or directory
+
+uvloop/handles/process.pyx:109: FileNotFoundError
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/uvloop/__init__.py:151
+../usr/local/lib/python3.12/site-packages/uvloop/__init__.py:151
+  /usr/local/lib/python3.12/site-packages/uvloop/__init__.py:151: DeprecationWarning: uvloop.install() is deprecated in favor of uvloop.run() starting with Python 3.12.
+    _warnings.warn(
+
+tests/test_batch1_modules.py::test_office_roundtrip_via_libreoffice_and_pdf2docx
+  /usr/local/lib/python3.12/site-packages/fitz/__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_batch1_modules.py::test_apply_environment_sets_tessdata - A...
+FAILED tests/test_batch1_modules.py::test_start_bat_and_env_example - FileNot...
+FAILED tests/test_batch2_modules.py::test_github_skills_installed_and_temp_cleaned
+FAILED tests/test_hardening_upgrades.py::test_new_hardening_skills_present - ...
+FAILED tests/test_phase1_skills_and_mcp.py::test_phase1_skills_and_mcp_configs_contained_inside_chanteh
+FAILED tests/test_phase1_skills_and_mcp.py::test_vision_probe_image_video_and_containment
+FAILED tests/test_phase1_skills_and_mcp.py::test_youtube_id_extractor - Modul...
+FAILED tests/test_phase1_skills_and_mcp.py::test_local_mcp_servers_stdio_handshake_and_tools
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+/usr/local/lib/python3.12/threading.py:359: KeyboardInterrupt
+(to show a full traceback on KeyboardInterrupt use --full-trace)
+8 failed, 355 passed, 3 warnings in 309.44s (0:05:09)

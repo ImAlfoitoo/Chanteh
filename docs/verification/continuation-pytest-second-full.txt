@@ -1,0 +1,45 @@
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [ 21%]
+............................F........................................... [ 42%]
+........................................................................ [ 64%]
+........................................................................ [ 85%]
+................................................                         [100%]
+================================== FAILURES ===================================
+_______________ test_mirror_relevance_and_real_genre_inference ________________
+[gw1] win32 -- Python 3.12.10 C:\Projects\Chanteh\venv\Scripts\python.exe
+
+    def test_mirror_relevance_and_real_genre_inference():
+        matching = {
+            "title": "قاتل (فیلم اکشن ۲۰۲۴)",
+            "year": "2024",
+            "mirror": "www.zarinfilm.com",
+            "audio_tag": "دوبله فارسی",
+            "url": "https://www.zarinfilm.com/film/ghatel",
+        }
+        unrelated = {
+            "title": "One Piece",
+            "year": "",
+            "mirror": "aniplus.my",
+            "audio_tag": "زیرنویس فارسی",
+            "url": "https://aniplus.my/anime/21",
+        }
+        assert mv_s._mirror_hit_matches_query(matching, "فیلم اکشن 2024") is True
+        assert mv_s._mirror_hit_matches_query(unrelated, "فیلم اکشن 2024") is False
+        # Anime mode may surface aniplus hits even when titles are English.
+>       assert mv_s._mirror_hit_matches_query(unrelated, "انیمه 2024", prefer_anime=True) is True
+E       AssertionError: assert False is True
+E        +  where False = <function _mirror_hit_matches_query at 0x0000028C109FC860>({'title': 'One Piece', 'year': '', 'mirror': 'aniplus.my', 'audio_tag': 'زیرنویس فارسی', ...}, 'انیمه 2024', prefer_anime=True)
+E        +    where <function _mirror_hit_matches_query at 0x0000028C109FC860> = mv_s._mirror_hit_matches_query
+
+tests\test_movies_ui.py:1660: AssertionError
+============================== warnings summary ===============================
+tests/test_batch1_modules.py::test_office_roundtrip_via_libreoffice_and_pdf2docx
+  C:\Projects\Chanteh\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_movies_ui.py::test_mirror_relevance_and_real_genre_inference
+1 failed, 335 passed, 1 warning in 110.77s (0:01:50)

@@ -33,14 +33,15 @@ def test_main_menu():
     kb = keyboards.main_menu()
     assert [b.text for b in kb.keyboard[0]] == [keyboards.BTN_TOOLS, keyboards.BTN_CRYPTO]
     assert [b.text for b in kb.keyboard[1]] == [keyboards.BTN_SUPPORT, keyboards.BTN_MOVIES]
-    assert [b.text for b in kb.keyboard[2]] == [keyboards.BTN_GIFT, keyboards.BTN_CHANNEL]
+    assert [b.text for b in kb.keyboard[2]] == [keyboards.BTN_TRACKER]
 
 
 def test_tools_menu_two_columns_all_tools():
     rows = keyboards.tools_menu().keyboard
     assert all(len(r) == 2 for r in rows[:-1])
     texts = [b.text for r in rows for b in r]
-    assert len(keyboards.TOOL_LABELS) == 10
+    assert len(keyboards.TOOL_LABELS) == 12
+    assert {"sticker_maker", "website_host"} <= set(keyboards.TOOL_LABELS)
     assert keyboards.BTN_CRYPTO not in texts
     for label in keyboards.TOOL_LABELS.values():
         assert label in texts
@@ -128,8 +129,9 @@ async def test_admin_and_start_handlers(tmpdb, monkeypatch):
     st = State()
     await handlers.cmd_start(Msg(5), st)
     assert st.cleared and await db.count_users() == 1
+    count_before_admin = len(sent)
     await handlers.admin(Msg(7))
-    assert sent[-1].startswith("به") or len(sent) == 1  # non-admin gets nothing
+    assert len(sent) == count_before_admin  # non-admin gets nothing
     n = len(sent)
     await handlers.admin(Msg(42))
     assert len(sent) == n + 1 and "1" in sent[-1]

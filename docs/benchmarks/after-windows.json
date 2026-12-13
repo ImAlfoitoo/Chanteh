@@ -1,0 +1,95 @@
+{
+  "measurements": [
+    {
+      "operation": "trending",
+      "kind": "فیلم",
+      "phase": "cold",
+      "ms": 1278.226,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "trending",
+      "kind": "فیلم",
+      "phase": "warm",
+      "ms": 2.716,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "trending",
+      "kind": "سریال",
+      "phase": "cold",
+      "ms": 1289.015,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "trending",
+      "kind": "سریال",
+      "phase": "warm",
+      "ms": 1.828,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "trending",
+      "kind": "انیمه",
+      "phase": "cold",
+      "ms": 1263.811,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "trending",
+      "kind": "انیمه",
+      "phase": "warm",
+      "ms": 1.152,
+      "count": 0,
+      "total": 0
+    },
+    {
+      "operation": "search",
+      "query": "Interstellar",
+      "ms": 1264.671,
+      "count": 6,
+      "titles": [
+        "Interstellar",
+        "Interstellar: Nolan's Odyssey",
+        "Interstellar Ella",
+        "Interstellar Civil War: Shadows of the Empire",
+        "Lolita from Interstellar Space",
+        "The Science of Interstellar"
+      ]
+    },
+    {
+      "operation": "search",
+      "query": "میان‌ستاره‌ای",
+      "ms": 1609.158,
+      "count": 0,
+      "titles": []
+    },
+    {
+      "operation": "search",
+      "query": "interstelar",
+      "ms": 0.717,
+      "count": 6,
+      "titles": [
+        "Interstellar",
+        "Interstellar: Nolan's Odyssey",
+        "Interstellar Ella",
+        "Interstellar Civil War: Shadows of the Empire",
+        "Lolita from Interstellar Space",
+        "The Science of Interstellar"
+      ]
+    },
+    {
+      "operation": "search",
+      "query": "فیلم اکشن 2025 بدون سانسور",
+      "ms": 531.831,
+      "count": 0,
+      "titles": []
+    }
+  ],
+  "scope": "live providers; service calls, excluding Telegram transport"
+}

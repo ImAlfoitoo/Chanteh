@@ -1,1 +1,1 @@
-"""Frontend-only interactive UI prototype for «🔔 رصدگر هوشمند» (pure in-memory, zero DB mutations)."""
+"""Live «🔔 رصدگر هوشمند» Full-Media Channel Browser, Daily Feed & Manager backed by SQLite WAL + FTS5."""

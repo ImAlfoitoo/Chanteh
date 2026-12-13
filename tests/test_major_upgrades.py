@@ -82,7 +82,7 @@ def _ffmpeg(*args: str) -> None:
 
 def test_converter_flat_31_formats_order_and_pagination():
     keys = list(conv_s.TARGETS.keys())
-    assert len(keys) == 32
+    assert len(keys) == 33 and "video_sticker" in keys
     assert "pdf_compress" not in keys  # Compression moved exclusively to Archiver -> Smart Compression
     # Top page must expose the highest-demand individual formats directly (including GIF in top 4 + PDF merge!)
     page0 = keys[: conv_h.PER_PAGE]
@@ -308,7 +308,7 @@ async def test_video_quality_rtx_style_enhance(tmp_path: Path):
     )
     out, summary = await vq_s.change_quality(src, tmp_path / "vq_out", "enhance_720")
     assert out.exists() and out.stat().st_size > 0
-    assert out.name.endswith("_ai_720p.mp4")
+    assert out.name.endswith("_enhanced_720p.mp4")
     assert summary.height == 720 and summary.width == 1280 and summary.enhanced is True
 
 
@@ -327,7 +327,7 @@ async def test_every_tool_shows_clear_guide_capabilities_and_limits(mod_h):
     await mod_h.open_tool(msg, st)
     combined = "\n".join(r["text"] for r in msg.replies)
     assert "کاربرد" in combined
-    assert "امکانات" in combined
+    assert "الان چه بفرستید" in combined and "خروجی" in combined
     assert "محدودیت" in combined
 
 

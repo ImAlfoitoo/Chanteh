@@ -13,8 +13,8 @@ NAME = "video_quality"
 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".3gp", ".wmv", ".m4v", ".ts", ".mpeg", ".mpg"}
 
-Q_ENHANCE_1080 = "✨ ارتقای هوشمند / AI Enhance 1080p"
-Q_ENHANCE_720 = "🌟 ارتقای هوشمند / AI Enhance 720p"
+Q_ENHANCE_1080 = "✨ بهبود تصویر 1080p"
+Q_ENHANCE_720 = "🌟 بهبود تصویر 720p"
 Q_1080 = "🎬 1080p / Full HD"
 Q_720 = "📺 720p / HD"
 Q_480 = "📱 480p / متوسط"
@@ -118,7 +118,7 @@ async def change_quality(src: Path, outdir: Path, code: str) -> tuple[Path, Vide
         raise ValueError(f"video_too_long:{int(summary.duration)}")
 
     outdir.mkdir(parents=True, exist_ok=True)
-    suffix = f"ai_{target_short}p" if is_enhance else f"{code}p"
+    suffix = f"enhanced_{target_short}p" if is_enhance else f"{code}p"
     out = outdir / f"{src.stem}_{suffix}.mp4"
     vf = build_enhance_filter(summary.width, summary.height, target_short) if is_enhance else build_scale_filter(summary.width, summary.height, target_short)
     preset = "fast" if is_enhance else "veryfast"

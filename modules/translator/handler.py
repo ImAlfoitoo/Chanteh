@@ -1,20 +1,22 @@
 """Smart Translator handler: instant auto-detect, clean Inline language switcher, .txt/.docx/.pdf/.srt translation & limit_bypass routing."""
 from __future__ import annotations
 
+import asyncio
 import html
 import logging
 
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from core.emoji_helper import emoji
-from core.handlers import clear_state, register_back
+from core.handlers import clear_state
 from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
 from database import db
 from modules.translator import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
     friendly_error as _ui_friendly_error,
     glass_box,
@@ -100,8 +102,8 @@ async def _show_target_picker(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("translate"),
-            "ترجمه هوشمند / Smart Translator",
-            "ترجمه دقیق و روان متن و اسناد با تشخیص خودکار زبان و ۴ موتور پشتیبان رایگان.",
+            "ترجمه متن و فایل",
+            "متن، سند یا زیرنویس را به فارسی یا زبان دلخواه ترجمه کنید؛ زبان متن خودکار تشخیص داده می‌شود.",
             [
                 "<b>تشخیص خودکار زبان + ۸ زبان زنده:</b> فارسی، انگلیسی، عربی، ترکی، آلمانی، فرانسوی، روسی و اسپانیایی با تغییر زبان آنی شیشه‌ای",
                 "<b>ترجمه مستقیم اسناد:</b> پشتیبانی از فایل‌های <code>.txt</code>، <code>.docx</code> (با راست‌چین فارسی)، <code>.pdf</code> (متنی و اسکن‌شده) و زیرنویس <code>.srt / .vtt</code>",
@@ -109,8 +111,12 @@ async def _show_target_picker(message: Message, state: FSMContext) -> None:
             ],
             "سقف فایل ورودی ۲۰MB؛ بدون نیاز به تنظیمات اضافه، همین الان متن یا فایل را بفرستید.",
             "متن یا سند خود را ارسال کنید یا زبان مقصد را از پنل زیر تغییر دهید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › 🌐 ترجمه هوشمند",
+            send_now="مستقیماً متن یا فایل سند خود را بفرستید (در صورت نیاز زبان مقصد را از پنل شیشه‌ای زیر تغییر دهید)",
+            example="<code>Hello world</code> یا فایل <code>.pdf / .docx</code>",
+            output="ترجمه روان در چت همراه با دکمه کپی، ترجمه مجدد و لینک اشتراکی (یا فایل ترجمه‌شده برای اسناد و متن‌های طولانی)",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="متن یا فایل (TXT / DOCX / PDF / SRT) را بفرستید…"),
         parse_mode="HTML",
     )
     await message.answer(
@@ -118,9 +124,6 @@ async def _show_target_picker(message: Message, state: FSMContext) -> None:
         reply_markup=target_inline_kb(service.AUTO_TARGET),
         parse_mode="HTML",
     )
-
-
-register_back(TransSG.target, _show_target_picker)
 
 
 @router.message(F.text == LABEL)
@@ -153,12 +156,15 @@ async def pick_language(call: CallbackQuery, state: FSMContext) -> None:
             pass
         await call.message.answer(
             step_card(
-                "✅",
-                f"زبان مقصد: {html.escape(lbl)}",
-                ["◈ متن یا فایل <code>.txt</code> / <code>.docx</code> / <code>.pdf</code> / <code>.srt</code> خود را بفرستید."],
+                "🌐",
+                "زبان مقصد تنظیم شد",
+                [
+                    f"◈ <b>حالت فعال:</b> <code>{html.escape(lbl)}</code>",
+                    "◉ متن یا فایل <code>.txt</code> / <code>.docx</code> / <code>.pdf</code> / <code>.srt / .vtt</code> خود را بفرستید.",
+                ],
                 "محتوای مورد نظر را ارسال کنید:",
             ),
-            reply_markup=grid([]),
+            reply_markup=grid([], placeholder="متن یا فایل (TXT / DOCX / PDF / SRT) را بفرستید…"),
             parse_mode="HTML",
         )
 
@@ -178,31 +184,50 @@ async def _deliver_text_translation(
     workdir = new_workdir(uid)
     try:
         eff_target = service.resolve_target_language(source_text, target_setting)
-        translated = await run_limited(service.translate_text, source_text, eff_target, user_id=uid)
+        translated = await run_limited(
+            service.translate_text,
+            source_text,
+            eff_target,
+            use_cache=True,
+            user_id=uid,
+            status_msg=status,
+        )
         if not translated:
-            await message.answer(f"{emoji('error')} ترجمه‌ای دریافت نشد. لطفاً دوباره تلاش کنید.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "ترجمه‌ای دریافت نشد", ["◈ لطفاً متن را بررسی کرده و دوباره تلاش کنید."]),
+                parse_mode="HTML",
+            )
             return
 
         await state.update_data(last_source_text=source_text, last_eff_target=eff_target)
         lang_fa = service.LANGUAGES.get(eff_target, eff_target)
-        header = f"🌐 <b>ترجمه به {lang_fa}</b>"
-        body = f"{header}\n\n" + glass_box([html.escape(translated)])
+        body = step_card("🌐", f"ترجمه به {html.escape(lang_fa)}", [html.escape(translated)])
         signed = with_signature(body)
 
         if len(translated) > MAX_CHAT_CHARS or len(signed) > 4096:
             from utils import limit_bypass
 
             out = workdir / f"translation_{eff_target}.txt"
-            out.write_text(translated, encoding="utf-8-sig")
-            fid, ftype = await send_path(message, out, display_name=out.name, caption=f"🌐 ترجمه کامل به {lang_fa}")
-            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+            await asyncio.to_thread(out.write_text, translated, encoding="utf-8-sig")
+            fid, ftype = await send_path(
+                message,
+                out,
+                display_name=out.name,
+                caption=bidi_safe(f"🌐 ترجمه کامل به {lang_fa}"),
+            )
             lb_tok = limit_bypass.register_long_text(uid, translated, title=f"ترجمه به {lang_fa}")
+            next_btns: list[tuple[str, str]] = [("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}")]
+            if fid:
+                ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+                next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
             await message.answer(
-                "✨ <b>متن ترجمه طولانی است و فایل متنی ارسال شد:</b>",
-                reply_markup=related_actions_kb([
-                    ("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}"),
-                    ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                ]),
+                step_card(
+                    "✨",
+                    "متن ترجمه طولانی است",
+                    ["◈ نسخه کامل به‌صورت فایل <code>.txt</code> ارسال شد."],
+                    "برای مطالعه مرحله‌ای در چت یا ساخت لینک اشتراکی انتخاب کنید:",
+                ),
+                reply_markup=related_actions_kb(next_btns),
                 parse_mode="HTML",
             )
         else:
@@ -266,22 +291,39 @@ async def translate_user_doc(message: Message, state: FSMContext) -> None:
     workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
-        out = await run_limited(service.translate_file, src, workdir / "out", target, user_id=uid)
-        lbl = service.AUTO_LABEL if target == service.AUTO_TARGET else service.LANGUAGES.get(target, target)
-        fid, ftype = await send_path(message, out, display_name=out.name, caption=f"🌐 سند ترجمه‌شده ({lbl})")
-        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-        await message.answer(
-            "✨ اقدام پیشنهادی:",
-            reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]),
+        out = await run_limited(service.translate_file, src, workdir / "out", target, user_id=uid, status_msg=status)
+        lbl = "تشخیص خودکار" if target == service.AUTO_TARGET else service.LANGUAGES.get(target, target)
+        fid, ftype = await send_path(
+            message,
+            out,
+            display_name=out.name,
+            caption=bidi_safe(f"🌐 سند ترجمه‌شده ({lbl})"),
         )
+        if fid:
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+            await message.answer(
+                "✨ <b>اقدام پیشنهادی:</b>",
+                reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]),
+                parse_mode="HTML",
+            )
     except FileTooBig:
-        await message.answer(f"{emoji('error')} حداکثر حجم فایل ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حجم فایل از سقف مجاز بیشتر است (ورودی تا ۲۰MB)."]),
+            parse_mode="HTML",
+        )
     except ValueError as exc:
         if "empty_file" in str(exc):
-            await message.answer(f"{emoji('error')} متن قابل استخراجی در فایل ارسال‌شده پیدا نشد.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "متن قابل استخراجی پیدا نشد", ["◈ محتوای متنی معتبری در فایل ارسال‌شده وجود نداشت."]),
+                parse_mode="HTML",
+            )
         else:
             await message.answer(
-                f"{emoji('error')} فقط فایل‌های <code>.txt</code>، <code>.docx</code>، <code>.pdf</code> و <code>.srt</code> پشتیبانی می‌شوند.",
+                step_card(
+                    emoji("error"),
+                    "فرمت سند پشتیبانی نمی‌شود",
+                    ["◈ فقط فایل‌های <code>.txt</code>، <code>.docx</code>، <code>.pdf</code> و <code>.srt / .vtt</code> پشتیبانی می‌شوند."],
+                ),
                 parse_mode="HTML",
             )
     except Exception as exc:

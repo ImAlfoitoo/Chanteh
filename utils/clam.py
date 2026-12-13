@@ -69,12 +69,16 @@ async def scan_file(path: Path, db_dir: Path = CLAMDB_DIR) -> tuple[str, str]:
     if not await ensure_db(db_dir):
         return "unavailable", "virus database missing"
     try:
-        code, out, _ = await run_cmd([exe, f"--database={db_dir}", "--no-summary", str(path)],
+        code, out, _ = await run_cmd([exe, f"--database={db_dir}", "--no-summary",
+                                      "--max-filesize=500M", "--max-scansize=1000M",
+                                      "--alert-exceeds-max=yes", str(path)],
                                      timeout=600, ok_codes=(0, 1))
     except CommandError as exc:
         return "error", str(exc)
     for line in out.strip().splitlines():
         if "FOUND" in line:
+            if "Heuristics.Limits.Exceeded" in line:
+                return "error", line.split(":", 1)[-1].strip()
             return "infected", line.split(":", 1)[-1].strip()
     if code == 1:
         return "infected", "threat detected"

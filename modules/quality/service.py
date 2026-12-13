@@ -3,10 +3,10 @@ from __future__ import annotations
 
 NAME = "quality"
 
-BTN_PHOTO = "🖼 افزایش کیفیت عکس / Photo"
-BTN_VIDEO = "🎞 افزایش کیفیت ویدیو / Video"
-BTN_AUDIO = "🔊 افزایش کیفیت صوت / Audio"
-BTN_NOISE = "🔇 نویز کنسلینگ / Noise Cancelling"
+BTN_PHOTO = "🖼 واضح‌تر کردن عکس"
+BTN_VIDEO = "🎞 بهبود تصویر ویدیو"
+BTN_AUDIO = "🔊 واضح‌تر کردن صدا"
+BTN_NOISE = "🔇 حذف صدای مزاحم"
 
 SUBTOOLS: dict[str, str] = {
     BTN_PHOTO: "image_quality",

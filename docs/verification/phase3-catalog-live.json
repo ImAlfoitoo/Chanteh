@@ -1,0 +1,231 @@
+[
+  {
+    "query": {
+      "name": "Godot",
+      "version": "4.3",
+      "platform": "windows",
+      "architecture": "x64"
+    },
+    "items": [
+      {
+        "title": "godot",
+        "version": "4.3-stable",
+        "platform": "windows",
+        "architecture": "x64",
+        "name": "Godot_v4.3-stable_mono_win64.zip",
+        "url": "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_mono_win64.zip",
+        "size": 78546284,
+        "source": "GitHub · godotengine/godot",
+        "page_url": "https://github.com/godotengine/godot/releases/tag/4.3-stable",
+        "sha256": "",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982858.6471746
+      },
+      {
+        "title": "godot",
+        "version": "4.3-stable",
+        "platform": "windows",
+        "architecture": "x64",
+        "name": "Godot_v4.3-stable_win64.exe.zip",
+        "url": "https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_win64.exe.zip",
+        "size": 57381972,
+        "source": "GitHub · godotengine/godot",
+        "page_url": "https://github.com/godotengine/godot/releases/tag/4.3-stable",
+        "sha256": "",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982858.646858
+      }
+    ],
+    "issues": [],
+    "ms": 5523
+  },
+  {
+    "query": {
+      "name": "VLC",
+      "version": "3.0.21",
+      "platform": "windows",
+      "architecture": "x64"
+    },
+    "items": [
+      {
+        "title": "VLC media player",
+        "version": "3.0.21",
+        "platform": "windows",
+        "architecture": "x64",
+        "name": "vlc-3.0.21-win64.exe",
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.exe",
+        "size": 44943296,
+        "source": "VideoLAN official archive",
+        "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/",
+        "sha256": "9742689a50e96ddc04d80ceff046b28da2beefd617be18166f8c5e715ec60c59",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982864.5243697
+      }
+    ],
+    "issues": [],
+    "ms": 5877
+  },
+  {
+    "query": {
+      "name": "Termux",
+      "version": "0.118.0",
+      "platform": "android",
+      "architecture": ""
+    },
+    "items": [
+      {
+        "title": "termux-app",
+        "version": "v0.118.0",
+        "platform": "android",
+        "architecture": "universal",
+        "name": "termux-app_v0.118.0+github-debug_universal.apk",
+        "url": "https://github.com/termux/termux-app/releases/download/v0.118.0/termux-app_v0.118.0%2Bgithub-debug_universal.apk",
+        "size": 105613905,
+        "source": "GitHub · termux/termux-app",
+        "page_url": "https://github.com/termux/termux-app/releases/tag/v0.118.0",
+        "sha256": "",
+        "content_type": "application/vnd.android.package-archive",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982866.8954308
+      },
+      {
+        "title": "termux-app",
+        "version": "v0.118.0",
+        "platform": "android",
+        "architecture": "x64",
+        "name": "termux-app_v0.118.0+github-debug_x86_64.apk",
+        "url": "https://github.com/termux/termux-app/releases/download/v0.118.0/termux-app_v0.118.0%2Bgithub-debug_x86_64.apk",
+        "size": 32551171,
+        "source": "GitHub · termux/termux-app",
+        "page_url": "https://github.com/termux/termux-app/releases/tag/v0.118.0",
+        "sha256": "",
+        "content_type": "application/vnd.android.package-archive",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982866.895471
+      },
+      {
+        "title": "termux-app",
+        "version": "v0.118.0",
+        "platform": "android",
+        "architecture": "arm64",
+        "name": "termux-app_v0.118.0+github-debug_arm64-v8a.apk",
+        "url": "https://github.com/termux/termux-app/releases/download/v0.118.0/termux-app_v0.118.0%2Bgithub-debug_arm64-v8a.apk",
+        "size": 31384945,
+        "source": "GitHub · termux/termux-app",
+        "page_url": "https://github.com/termux/termux-app/releases/tag/v0.118.0",
+        "sha256": "",
+        "content_type": "application/vnd.android.package-archive",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982867.1941986
+      },
+      {
+        "title": "termux-app",
+        "version": "v0.118.0",
+        "platform": "android",
+        "architecture": "armv7",
+        "name": "termux-app_v0.118.0+github-debug_armeabi-v7a.apk",
+        "url": "https://github.com/termux/termux-app/releases/download/v0.118.0/termux-app_v0.118.0%2Bgithub-debug_armeabi-v7a.apk",
+        "size": 29882069,
+        "source": "GitHub · termux/termux-app",
+        "page_url": "https://github.com/termux/termux-app/releases/tag/v0.118.0",
+        "sha256": "",
+        "content_type": "application/vnd.android.package-archive",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982867.609577
+      },
+      {
+        "title": "termux-app",
+        "version": "v0.118.0",
+        "platform": "android",
+        "architecture": "x86",
+        "name": "termux-app_v0.118.0+github-debug_x86.apk",
+        "url": "https://github.com/termux/termux-app/releases/download/v0.118.0/termux-app_v0.118.0%2Bgithub-debug_x86.apk",
+        "size": 30850605,
+        "source": "GitHub · termux/termux-app",
+        "page_url": "https://github.com/termux/termux-app/releases/tag/v0.118.0",
+        "sha256": "",
+        "content_type": "application/vnd.android.package-archive",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982867.6352954
+      }
+    ],
+    "issues": [],
+    "ms": 3111
+  },
+  {
+    "query": {
+      "name": "VLC",
+      "version": "3.0.21",
+      "platform": "macos",
+      "architecture": "arm64"
+    },
+    "items": [
+      {
+        "title": "VLC media player",
+        "version": "3.0.21",
+        "platform": "macos",
+        "architecture": "arm64",
+        "name": "vlc-3.0.21-arm64.dmg",
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-arm64.dmg",
+        "size": 49101801,
+        "source": "VideoLAN official archive",
+        "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/",
+        "sha256": "15dd65bf6489da9ec6a67f5585c74c40a58993acff41a82958a916dd74178044",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982870.1394358
+      },
+      {
+        "title": "VLC media player",
+        "version": "3.0.21",
+        "platform": "macos",
+        "architecture": "universal",
+        "name": "vlc-3.0.21-universal.dmg",
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-universal.dmg",
+        "size": 85154196,
+        "source": "VideoLAN official archive",
+        "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/",
+        "sha256": "50380e56f81d630e3531426a265abf8b3dee6c0822bb7c9e30b532c7d69a65c0",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982869.051091
+      }
+    ],
+    "issues": [
+      {
+        "source": "Homebrew",
+        "reason": "Only current version 3.0.24 is available; requested 3.0.21"
+      }
+    ],
+    "ms": 2504
+  },
+  {
+    "query": {
+      "name": "Godot",
+      "version": "0.0.0",
+      "platform": "windows",
+      "architecture": ""
+    },
+    "items": [],
+    "issues": [
+      {
+        "source": "GitHub · godotengine/godot",
+        "reason": "Requested exact version was not found in release tags or recent 30 releases"
+      }
+    ],
+    "ms": 3369
+  }
+]

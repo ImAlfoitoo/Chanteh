@@ -134,7 +134,7 @@ async def test_stt_persian_english_prompts_and_ui_preview_mode_guard(tmp_path: P
     vt_s._call_transcribe(StubWhisper(), dummy_wav, "fa", vad_filter=True)
     assert captured["beam_size"] == 3
     assert captured["vad_filter"] is True
-    assert "فارسی" in (captured["initial_prompt"] or "")
+    assert captured["initial_prompt"] is None  # avoid seeding invented speech on silence
 
     # Verify UI_PREVIEW_MODE blocks heavy background jobs cleanly while keeping menus responsive
     preview_settings = config.Settings(

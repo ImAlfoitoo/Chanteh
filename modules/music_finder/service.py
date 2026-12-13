@@ -120,25 +120,29 @@ async def _find_peak_offset(src: Path, workdir: Path, window_sec: int = 12) -> i
         )
         if not probe_wav.exists() or probe_wav.stat().st_size <= 44:
             return 0
-        with _wave.open(str(probe_wav), "rb") as w:
-            sr = w.getframerate()
-            raw = w.readframes(w.getnframes())
-        arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
-        total_sec = int(len(arr) / max(1, sr))
-        if total_sec <= window_sec + 4:
-            return 0
-        step = 4
-        best_sec = 0
-        best_rms = -1.0
-        for s in range(0, max(1, total_sec - window_sec + 1), step):
-            seg = arr[s * sr : (s + window_sec) * sr]
-            if seg.size == 0:
-                continue
-            rms = float(np.sqrt(np.mean(seg ** 2)))
-            if rms > best_rms:
-                best_rms = rms
-                best_sec = s
-        return best_sec
+
+        def _scan_rms() -> int:
+            with _wave.open(str(probe_wav), "rb") as w:
+                sr = w.getframerate()
+                raw = w.readframes(w.getnframes())
+            arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
+            total_sec = int(len(arr) / max(1, sr))
+            if total_sec <= window_sec + 4:
+                return 0
+            step = 4
+            best_sec = 0
+            best_rms = -1.0
+            for s in range(0, max(1, total_sec - window_sec + 1), step):
+                seg = arr[s * sr : (s + window_sec) * sr]
+                if seg.size == 0:
+                    continue
+                rms = float(np.sqrt(np.mean(seg ** 2)))
+                if rms > best_rms:
+                    best_rms = rms
+                    best_sec = s
+            return best_sec
+
+        return await asyncio.to_thread(_scan_rms)
     except Exception:
         return 0
     finally:
@@ -493,7 +497,7 @@ async def ensure_mp3_with_cover(
                 try:
                     import shutil
 
-                    shutil.copy2(target_mp3, named)
+                    await asyncio.to_thread(shutil.copy2, target_mp3, named)
                     target_mp3 = named
                 except Exception:
                     pass
@@ -521,7 +525,9 @@ async def ensure_mp3_with_cover(
 
 
 async def fetch_cover(url: str, workdir: Path) -> Path | None:
-    """Download cover art locally (Telegram prefers uploaded file over external URLs)."""
+    """Download cover art locally with size guard (Telegram prefers uploaded file <= 10 MB)."""
+    from utils.file_utils import PHOTO_LIMIT
+
     if not url:
         return None
     dest = workdir / "cover.jpg"
@@ -530,10 +536,13 @@ async def fetch_cover(url: str, workdir: Path) -> Path | None:
         async with http_session(url, settings.proxy_url, timeout=timeout) as (s, req_proxy):
             async with s.get(url, proxy=req_proxy) as r:
                 ctype = (r.headers.get("Content-Type") or "").lower()
+                clen = int(r.headers.get("Content-Length") or 0)
+                if clen > PHOTO_LIMIT:
+                    return None
                 if r.status == 200 and (not ctype or "image/" in ctype):
-                    data = await r.read()
-                    if data:
-                        dest.write_bytes(data)
+                    data = await r.content.read(PHOTO_LIMIT + 1)
+                    if data and len(data) <= PHOTO_LIMIT:
+                        await asyncio.to_thread(dest.write_bytes, data)
                         return dest
     except Exception:
         return None
@@ -856,19 +865,19 @@ REMIX_PRESETS: dict[str, tuple[str, str]] = {
 
 AI_AUDIO_PRESETS: dict[str, tuple[str, str]] = {
     "karaoke": (
-        "نسخه بی‌کلام / حذف خواننده (AI Vocal Cut)",
+        "کاهش صدای خوانندهٔ وسط ضبط (ممکن است کامل حذف نشود)",
         "stereotools=mlev=0.05:slev=1.18,highpass=f=45,dynaudnorm=f=150:g=11:p=0.92",
     ),
     "voice_shift": (
-        "تغییر تُن صدا (AI Voice Shift)",
+        "تغییر زیر و بمی صدا",
         "asetrate=44100*1.12,aresample=44100,atempo=0.892,equalizer=f=3200:width_type=q:width=1.4:g=3,dynaudnorm=f=150:g=11:p=0.92",
     ),
     "spatial_8d": (
-        "صدای فضایی 8D (AI 8D Spatial)",
+        "چرخش صدا بین دو گوش (با هدفون)",
         "apulsator=hz=0.14:amount=0.85,aecho=0.8:0.82:35:0.25,dynaudnorm=f=150:g=11:p=0.92",
     ),
     "lofi": (
-        "نسخه Lo-Fi گرم (AI Lo-Fi)",
+        "صدای گرم و آرام Lo-Fi",
         "lowpass=f=3600,highpass=f=120,aecho=0.7:0.75:45:0.2,dynaudnorm=f=150:g=11:p=0.92",
     ),
 }
@@ -945,13 +954,14 @@ async def search_variant(query: str, mode: str = "remix") -> dict | None:
 
 
 async def transform_audio_local(src: Path, outdir: Path, preset_key: str, *, mode: str = "remix") -> tuple[Path, str]:
-    """Apply a genuine local FFmpeg Remix or AI Audio DSP transformation and return (mp3_path, label)."""
+    """Apply real local audio filters (no neural model) and return (mp3_path, label)."""
     table = REMIX_PRESETS if mode == "remix" else AI_AUDIO_PRESETS
     if preset_key not in table:
-        preset_key = next(iter(table))
+        raise ValueError(f"unsupported_audio_effect:{preset_key}")
     label, af_chain = table[preset_key]
     outdir.mkdir(parents=True, exist_ok=True)
-    out = outdir / f"{src.stem}_{mode}_{preset_key}.mp3"
+    output_kind = "remix" if mode == "remix" else "effects"
+    out = outdir / f"{src.stem}_{output_kind}_{preset_key}.mp3"
     args = [
         tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error",
         "-threads", str(settings.ffmpeg_threads),
@@ -967,29 +977,8 @@ async def transform_audio_local(src: Path, outdir: Path, preset_key: str, *, mod
     return out, label
 
 
-def format_info(info: dict, *, badge: str = "") -> str:
-    """Format recognized/found track metadata into clean HTML (pure service, zero UI library imports)."""
-    mode = info.get("mode") or ""
-    header_badge = badge or (
-        "🎛 ریمیکس پیدا‌شده" if mode == "remix"
-        else ("🤖 نسخه هوش مصنوعی" if mode == "ai" else "🎵 آهنگ شناسایی‌شده")
-    )
-    title_str = html.escape(info["title"])
-    artist_str = html.escape(info.get("artist") or "نامشخص")
-
-    meta_lines = [
-        f"◈ <b>عنوان:</b> {title_str}",
-        f"◉ <b>خواننده / سازنده:</b> {artist_str}",
-    ]
-    if info.get("album"):
-        meta_lines.append(f"○ <b>آلبوم:</b> {html.escape(info['album'])}")
-    if info.get("year"):
-        meta_lines.append(f"○ <b>سال انتشار:</b> {html.escape(info['year'])}")
-    if info.get("genre"):
-        meta_lines.append(f"○ <b>سبک:</b> {html.escape(info['genre'])}")
-    if info.get("match_note"):
-        meta_lines.append(f"○ <b>روش تشخیص:</b> {html.escape(info['match_note'])}")
-
+def ordered_track_links(info: dict) -> tuple[dict[str, str], str]:
+    """Return `(ordered_platform_links, fallback_source_url)` purely as structured data (UI-agnostic)."""
     links: dict[str, str] = {}
     for k, u in (info.get("links") or {}).items():
         if u and k in PLATFORM_META:
@@ -999,22 +988,41 @@ def format_info(info: dict, *, badge: str = "") -> str:
         k = classify_music_url(sh_url)
         if k and k not in links:
             links[k] = sh_url
+    return _order_links(links), sh_url
 
-    ordered = _order_links(links)
+
+def format_info(info: dict, *, badge: str = "") -> str:
+    """Format recognized/found track metadata into clean plain text (100% UI-agnostic, zero HTML)."""
+    mode = info.get("mode") or ""
+    header_badge = badge or (
+        "🎛 ریمیکس پیدا‌شده" if mode == "remix"
+        else ("🤖 نسخه هوش مصنوعی" if mode == "ai" else "🎵 آهنگ شناسایی‌شده")
+    )
+    title_str = str(info.get("title") or "")
+    artist_str = str(info.get("artist") or "نامشخص")
+
+    meta_lines = [
+        f"◈ عنوان: {title_str}",
+        f"◉ خواننده / سازنده: {artist_str}",
+    ]
+    if info.get("album"):
+        meta_lines.append(f"○ آلبوم: {info['album']}")
+    if info.get("year"):
+        meta_lines.append(f"○ سال انتشار: {info['year']}")
+    if info.get("genre"):
+        meta_lines.append(f"○ سبک: {info['genre']}")
+    if info.get("match_note"):
+        meta_lines.append(f"○ روش تشخیص: {info['match_note']}")
+
+    ordered, sh_url = ordered_track_links(info)
     source_lines: list[str] = []
     if ordered:
-        link_chips: list[str] = []
-        for key, raw_url in ordered.items():
-            icon, title = PLATFORM_META[key]
-            esc_url = html.escape(raw_url, quote=True)
-            link_chips.append(f'{icon} <a href="{esc_url}">{title}</a>')
-        source_lines.append("🔗 <b>منبع و لینک‌ها:</b> " + "  |  ".join(link_chips))
+        link_chips = [f"{PLATFORM_META[key][0]} {PLATFORM_META[key][1]} ({raw_url})" for key, raw_url in ordered.items()]
+        source_lines.append("🔗 منبع و لینک‌ها: " + " | ".join(link_chips))
     elif sh_url:
-        esc_url = html.escape(sh_url, quote=True)
-        plat_name = html.escape(info.get("source_platform") or ("Shazam" if "shazam.com" in sh_url.lower() else "لینک منبع"))
-        source_lines.append(f'🔗 <b>منبع:</b> <a href="{esc_url}">{plat_name}</a>')
+        plat_name = info.get("source_platform") or ("Shazam" if "shazam.com" in sh_url.lower() else "لینک منبع")
+        source_lines.append(f"🔗 منبع: {plat_name} ({sh_url})")
     else:
-        source_lines.append("🔗 <b>منبع:</b> جست‌وجوی آزاد وب.")
+        source_lines.append("🔗 منبع: جست‌وجوی آزاد وب")
 
-    body = "\n".join(meta_lines + [""] + source_lines)
-    return f"{header_badge}\n\n<blockquote>{body}</blockquote>"
+    return f"{header_badge}\n\n" + "\n".join(meta_lines + [""] + source_lines)

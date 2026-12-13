@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>مقالات و راهنمای تخصصی ربات چنته | هوش مصنوعی و ابزار تلگرام</title>
+  <meta name="description" content="مجموعه راهنماهای کاربردی ربات تلگرام چنته؛ آموزش حذف نویز با هوش مصنوعی، تبدیل ویس فارسی به متن با Whisper، عبور از محدودیت ۵۰ مگابایت، رصد کانال و اسکن فایل.">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="theme-color" content="#091712">
+  <link rel="canonical" href="https://chanteh.ir/articles/">
+  <link rel="alternate" hreflang="fa-IR" href="https://chanteh.ir/articles/">
+  <link rel="icon" href="../assets/chanteh-logo.jpg" type="image/jpeg">
+
+  <!-- OpenGraph -->
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="fa_IR">
+  <meta property="og:site_name" content="چنته — Chanteh">
+  <meta property="og:title" content="مقالات و راهنمای تخصصی ربات چنته | هوش مصنوعی و ابزار تلگرام">
+  <meta property="og:description" content="۵ راهنمای کاربردی و فنی برای استفاده حداکثری از ۱۹ قابلیت رایگان ربات تلگرام @ChantehTools_bot.">
+  <meta property="og:url" content="https://chanteh.ir/articles/">
+  <meta property="og:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="مقالات و راهنمای تخصصی ربات چنته">
+  <meta name="twitter:description" content="آموزش حذف نویز عصبی، صوت به متن Whisper فارسی، عبور از سقف ۵۰MB تلگرام، رصدگر FTS5 و آنتی‌ویروس ClamAV.">
+  <meta name="twitter:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "CollectionPage",
+        "@id": "https://chanteh.ir/articles/#collection",
+        "name": "مقالات و راهنمای تخصصی ربات چنته",
+        "description": "مجموعه مقالات آموزشی و فنی درباره قابلیت‌های هوش مصنوعی آفلاین، دانلود حجیم، رصد کانال و تبدیل فایل در ربات تلگرام چنته.",
+        "url": "https://chanteh.ir/articles/",
+        "inLanguage": "fa-IR",
+        "mainEntity": {
+          "@type": "ItemList",
+          "itemListElement": [
+            {
+              "@type": "ListItem",
+              "position": 1,
+              "url": "https://chanteh.ir/articles/ai-noise-cancellation-telegram.html",
+              "name": "حذف نویز صدا و ویدیو با هوش مصنوعی آفلاین در تلگرام (DPDFNet2 و GTCRN)"
+            },
+            {
+              "@type": "ListItem",
+              "position": 2,
+              "url": "https://chanteh.ir/articles/persian-voice-to-text-whisper.html",
+              "name": "تبدیل ویس و صوت فارسی به متن دقیق با Whisper آفلاین و خروجی Word/PDF/SRT"
+            },
+            {
+              "@type": "ListItem",
+              "position": 3,
+              "url": "https://chanteh.ir/articles/telegram-500mb-limit-bypass.html",
+              "name": "عبور هوشمند از محدودیت ۵۰ مگابایتی تلگرام تا ۵۰۰ مگابایت بدون افت کیفیت"
+            },
+            {
+              "@type": "ListItem",
+              "position": 4,
+              "url": "https://chanteh.ir/articles/smart-telegram-channel-tracker.html",
+              "name": "رصد هوشمند کانال‌های تلگرام و جستجوی دقیق فارسی (FTS5) با دریافت کامل رسانه"
+            },
+            {
+              "@type": "ListItem",
+              "position": 5,
+              "url": "https://chanteh.ir/articles/free-file-conversion-and-security-scan.html",
+              "name": "تبدیل ۳۲ فرمت فایل، OCR فارسی و اسکن آنتی‌ویروس ClamAV رایگان در تلگرام"
+            }
+          ]
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "صفحه اصلی چنته",
+            "item": "https://chanteh.ir/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "مقالات و راهنماها",
+            "item": "https://chanteh.ir/articles/"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">پرش به محتوای اصلی</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="../index.html" aria-label="بازگشت به صفحه اصلی چنته">
+        <span class="brand-avatar">
+          <img src="../assets/chanteh-logo.jpg" alt="لوگوی ربات تلگرام چنته" width="44" height="44">
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">چنته</span>
+          <span class="brand-sub ltr-inline" dir="ltr">@ChantehTools_bot</span>
+        </span>
+      </a>
+
+      <nav aria-label="ناوبری اصلی">
+        <ul class="nav-links">
+          <li><a href="../index.html#capabilities">امکانات (۱۹)</a></li>
+          <li><a href="../index.html#architecture">معماری و امنیت</a></li>
+          <li><a href="index.html" aria-current="page">مقالات</a></li>
+          <li><a href="../index.html#faq">سوالات متداول</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-primary btn-sm nav-cta-desktop" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
+          شروع رایگان در تلگرام
+        </a>
+        <button class="menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="باز کردن منوی موبایل">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-drawer" class="mobile-drawer" aria-label="منوی موبایل">
+    <ul>
+      <li><a href="../index.html">صفحه اصلی چنته</a></li>
+      <li><a href="../index.html#capabilities">۱۹ قابلیت فعال</a></li>
+      <li><a href="index.html">آرشیو مقالات</a></li>
+      <li><a href="../index.html#faq">سوالات متداول</a></li>
+    </ul>
+    <a class="btn btn-primary" style="width: 100%;" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
+      شروع رایگان در تلگرام
+    </a>
+  </nav>
+
+  <main id="main-content" class="section">
+    <div class="container">
+      <nav class="breadcrumb" aria-label="مسیر صفحه">
+        <a href="../index.html">صفحه اصلی</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">مقالات و راهنماهای تخصصی</span>
+      </nav>
+
+      <div class="section-header" style="margin-block-end: 42px;">
+        <span class="eyebrow">
+          <span class="eyebrow-dot" aria-hidden="true"></span>
+          دانشنامه کاربردی و فنی چنته
+        </span>
+        <h1>مقالات و راهنمای استفاده حرفه‌ای از <span class="text-gold">چنته</span></h1>
+        <p class="lead">
+          در این ۵ راهنمای تخصصی، با سازوکار فنی و روش گام‌به‌گام کار با مهم‌ترین قابلیت‌های ربات رایگان <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> آشنا می‌شوید.
+        </p>
+      </div>
+
+      <div class="articles-grid">
+        <article class="glass-card article-card">
+          <div class="article-meta">
+            <span class="article-cat">هوش مصنوعی صدا</span>
+            <span>زمان مطالعه: ۵ دقیقه</span>
+            <span>آذر ۱۴۰۵</span>
+          </div>
+          <h2>
+            <a href="ai-noise-cancellation-telegram.html">
+              حذف نویز صدا و ویدیو با هوش مصنوعی آفلاین در تلگرام (DPDFNet2 و GTCRN)
+            </a>
+          </h2>
+          <p>
+            بررسی فنی مدل‌های عصبی sherpa-onnx شامل DPDFNet2 48kHz، DPDFNet8 و GTCRN و آموزش گام‌به‌گام پاکسازی نویز خیابان، باد و میکروفون از ویس و ویدیو در تلگرام.
+          </p>
+          <div class="tool-tags">
+            <span class="tool-tag">DPDFNet2 48kHz</span>
+            <span class="tool-tag">GTCRN</span>
+            <span class="tool-tag">sherpa-onnx</span>
+          </div>
+          <a class="article-read-more" href="ai-noise-cancellation-telegram.html">مطالعه کامل راهنما ←</a>
+        </article>
+
+        <article class="glass-card article-card">
+          <div class="article-meta">
+            <span class="article-cat">تایپ صوتی فارسی</span>
+            <span>زمان مطالعه: ۶ دقیقه</span>
+            <span>آذر ۱۴۰۵</span>
+          </div>
+          <h2>
+            <a href="persian-voice-to-text-whisper.html">
+              تبدیل ویس و صوت فارسی به متن دقیق با Whisper آفلاین و خروجی Word/PDF/SRT
+            </a>
+          </h2>
+          <p>
+            چگونه ویس‌های کاری، جلسات دانشگاهی و فایل‌های صوتی فارسی را با موتور آفلاین faster-whisper به متن پیاده‌سازی‌شده و زیرنویس SRT تبدیل کنید؟
+          </p>
+          <div class="tool-tags">
+            <span class="tool-tag">faster-whisper</span>
+            <span class="tool-tag">Word / PDF / SRT</span>
+            <span class="tool-tag">آفلاین</span>
+          </div>
+          <a class="article-read-more" href="persian-voice-to-text-whisper.html">مطالعه کامل راهنما ←</a>
+        </article>
+
+        <article class="glass-card article-card">
+          <div class="article-meta">
+            <span class="article-cat">معماری و دانلود</span>
+            <span>زمان مطالعه: ۵ دقیقه</span>
+            <span>آذر ۱۴۰۵</span>
+          </div>
+          <h2>
+            <a href="telegram-500mb-limit-bypass.html">
+              عبور هوشمند از محدودیت ۵۰ مگابایتی تلگرام تا ۵۰۰ مگابایت بدون افت کیفیت
+            </a>
+          </h2>
+          <p>
+            آشنایی با موتور Limit-Bypass در چنته: تقسیم جریانی فایل‌های تا ۵۰۰ مگابایت به قطعات ۴۵ مگابایتی، حفظ کیفیت اصلی و پاکسازی خودکار حافظه موقت سرور.
+          </p>
+          <div class="tool-tags">
+            <span class="tool-tag">سقف ۵۰۰MB</span>
+            <span class="tool-tag">قطعات ۴۵MB</span>
+            <span class="tool-tag">پاکسازی خودکار</span>
+          </div>
+          <a class="article-read-more" href="telegram-500mb-limit-bypass.html">مطالعه کامل راهنما ←</a>
+        </article>
+
+        <article class="glass-card article-card">
+          <div class="article-meta">
+            <span class="article-cat">رصد و جستجو</span>
+            <span>زمان مطالعه: ۶ دقیقه</span>
+            <span>آذر ۱۴۰۵</span>
+          </div>
+          <h2>
+            <a href="smart-telegram-channel-tracker.html">
+              رصد هوشمند کانال‌های تلگرام و جستجوی دقیق فارسی (FTS5) با دریافت کامل رسانه
+            </a>
+          </h2>
+          <p>
+            چطور بدون اتصال اکانت شخصی، تا ۳۰ منبع خبری (کانال تلگرام، فید RSS و وب‌سایت) را پایش کنید و با جستجوی دقیق فارسی FTS5 پست‌ها را همراه عکس و ویدیو دریافت نمایید؟
+          </p>
+          <div class="tool-tags">
+            <span class="tool-tag">SQLite FTS5</span>
+            <span class="tool-tag">رسانه کامل</span>
+            <span class="tool-tag">RSS + تلگرام</span>
+          </div>
+          <a class="article-read-more" href="smart-telegram-channel-tracker.html">مطالعه کامل راهنما ←</a>
+        </article>
+
+        <article class="glass-card article-card">
+          <div class="article-meta">
+            <span class="article-cat">اسناد و امنیت</span>
+            <span>زمان مطالعه: ۵ دقیقه</span>
+            <span>آذر ۱۴۰۵</span>
+          </div>
+          <h2>
+            <a href="free-file-conversion-and-security-scan.html">
+              تبدیل ۳۲ فرمت فایل، OCR فارسی و اسکن آنتی‌ویروس ClamAV رایگان در تلگرام
+            </a>
+          </h2>
+          <p>
+            راهنمای تبدیل سریع اسناد، ویدیوها و تصاویر میان ۳۲ فرمت خالص، استخراج متن فارسی از عکس با Tesseract OCR و بررسی بدافزار فایل‌ها با ۳.۶۴ میلیون امضای ClamAV.
+          </p>
+          <div class="tool-tags">
+            <span class="tool-tag">۳۲ فرمت</span>
+            <span class="tool-tag">Tesseract OCR</span>
+            <span class="tool-tag">ClamAV 3.64M</span>
+          </div>
+          <a class="article-read-more" href="free-file-conversion-and-security-scan.html">مطالعه کامل راهنما ←</a>
+        </article>
+      </div>
+
+      <div class="glass-panel cta-banner" style="margin-block-start: 48px;">
+        <h2>آماده تجربه عملی همه این ابزارها هستید؟</h2>
+        <p class="lead" style="max-width: 600px; margin-inline: auto; margin-block-end: 22px;">
+          تمام قابلیت‌های معرفی‌شده در این مقالات به‌صورت کاملاً رایگان در ربات <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> فعال هستند.
+        </p>
+        <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: 12px;">
+          <a class="btn btn-primary" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
+            شروع رایگان در تلگرام
+          </a>
+          <a class="btn btn-secondary" href="../index.html">
+            بازگشت به صفحه اصلی
+          </a>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="border-block-start: 0; padding-block-start: 0;">
+        <span>© ۱۴۰۵ چنته (<span class="ltr-inline" dir="ltr">@ChantehTools_bot</span>) — پروژه آزاد، رایگان و متن‌باز فارسی</span>
+        <span>
+          <a href="../index.html">صفحه اصلی</a>
+          &nbsp;•&nbsp;
+          <a href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">ورود به ربات تلگرام</a>
+        </span>
+      </div>
+    </div>
+  </footer>
+
+  <div id="chanteh-toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="../assets/app.js" defer></script>
+</body>
+</html>

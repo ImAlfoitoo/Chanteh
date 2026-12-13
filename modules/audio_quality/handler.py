@@ -16,10 +16,12 @@ from core.config import ToolMissing
 from core.emoji_helper import emoji
 from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
-from database import db
 from modules.audio_quality import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
+    glass_box,
+    ltr,
     pop_pending_job,
     pre_action_kb,
     register_ctx_payload,
@@ -35,7 +37,7 @@ from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_wo
 
 log = logging.getLogger("chanteh.audio_quality")
 router = Router(name="audio_quality")
-LABEL = "🔊 افزایش کیفیت صوت / Audio"
+LABEL = "🔊 واضح‌تر کردن صدا"
 HEAVY_AUDIO_BYTES = 4 * 1024 * 1024
 
 
@@ -51,16 +53,20 @@ async def _ask_audio(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("audio_quality"),
-            "افزایش کیفیت صوت / Audio Quality",
+            "شفاف‌تر و بلندتر کردن صدا",
             "پاک‌سازی نویز، رفع بم و خفگی صدا، افزایش بلندی صداهای ضعیف و شفاف‌سازی حرفه‌ای ویس و فایل صوتی.",
             [
                 "۴ پروفایل آماده (<code>Studio Voice</code>، <code>Deep Denoise</code>، <code>Loud &amp; Clear</code> و <code>Music Clarity</code>)",
-                "پردازش محلی دوگذره با <code>FFmpeg</code> (حذف فرکانس بم مزاحم، نویزگیری طیفی، اکولایزر وضوح و تراز استاندارد EBU R128)",
+                "پردازش دو مرحله‌ای دقیق (حذف صدای بم مزاحم، نویزگیری، شفاف‌سازی و یکسان‌سازی بلندی صدا)",
             ],
-            "سقف فایل ورودی ۲۰MB، خروجی ۵۰MB و مدت حداکثر <b>۱۵ دقیقه</b>؛ پشتیبانی از ویس، MP3/OGG/WAV/M4A/FLAC و صدای ویدیو.",
+            "فایل تا ۲۰ مگابایت و حداکثر ۱۵ دقیقه.",
             "ویس، فایل صوتی یا ویدیوی خود را ارسال کنید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت › 🎵 بهبود صدا",
+            send_now="یک ویس یا فایل صوتی بفرستید؛ سپس نوع بهبود را انتخاب کنید",
+            example="ویس جلسه که صدای گوینده در آن ضعیف است",
+            output="نسخه واضح‌تر صدا به‌صورت فایل آهنگ در همین چت",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="ویس، فایل صوتی یا ویدیو ارسال کنید…"),
         parse_mode="HTML",
     )
 
@@ -87,7 +93,11 @@ def _is_valid_incoming_audio(message: Message) -> bool:
 async def receive_audio(message: Message, state: FSMContext) -> None:
     if not _is_valid_incoming_audio(message):
         await message.answer(
-            f"{emoji('error')} لطفاً یک ویس، فایل صوتی (MP3/OGG/WAV/M4A/FLAC) یا ویدیو ارسال کنید.",
+            step_card(
+                emoji("error"),
+                "فرمت ورودی پشتیبانی نمی‌شود",
+                ["◈ لطفاً یک ویس، فایل صوتی (MP3 / OGG / WAV / M4A / FLAC) یا ویدیو ارسال کنید."],
+            ),
             parse_mode="HTML",
         )
         return
@@ -101,17 +111,26 @@ async def receive_audio(message: Message, state: FSMContext) -> None:
         summary = await asyncio.to_thread(service.inspect_audio, src)
     except FileTooBig:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} حداکثر حجم فایل ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم فایل ورودی 20 MB است."]),
+            parse_mode="HTML",
+        )
         return
     except ValueError:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} فایل ارسال‌شده دارای جریان صوتی معتبر نیست.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "فایل صوتی معتبر نیست", ["◈ فایل ارسال‌شده دارای جریان صوتی معتبر نیست."]),
+            parse_mode="HTML",
+        )
         return
     except Exception as exc:
         cleanup(workdir)
         log.warning("audio_quality inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی فایل صوتی ناموفق بود", exc), parse_mode="HTML")
         return
+    except BaseException:
+        cleanup(workdir)
+        raise
 
     dur_note = f" | {int(summary.duration)}s" if summary.duration > 0 else ""
     await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=summary.size_bytes, orig_dur=summary.duration)
@@ -121,10 +140,8 @@ async def receive_audio(message: Message, state: FSMContext) -> None:
             emoji("ok"),
             f"فایل صوتی دریافت شد ({human_size(summary.size_bytes)}{dur_note})",
             [
-                "◈ <b>Studio Voice:</b> بهترین گزینه برای ویس و پادکست (رفع بم + نویزگیری + شفافیت).",
-                "◈ <b>Deep Denoise:</b> حذف قوی نویز محیط شلوغ یا صدای فن و باد.",
-                "◈ <b>Loud &amp; Clear:</b> تقویت صداهای خیلی ضعیف بدون اعوجاج.",
-                "◈ <b>Music Clarity:</b> شفاف‌سازی و تراز موسیقی با حفظ استریو.",
+                "◈ برای ویس و پادکست «گفتار واضح» پیشنهاد می‌شود.",
+                "◉ برای صدای محیط شلوغ «حذف نویز قوی» و برای صدای آهسته «بلندتر کردن صدا» را بزنید.",
             ],
             "حالت بهبود کیفیت صدا را از دکمه‌های شیشه‌ای انتخاب کنید:",
         ),
@@ -148,36 +165,56 @@ async def _execute_audio_enhance(
     orig_sz: int,
     uid: int,
 ) -> None:
-    status = await message.answer(f"{emoji('wait')} در حال بهبود کیفیت صدا ({html.escape(label_text)})…", parse_mode="HTML")
+    status = await message.answer(
+        bidi_safe(f"{emoji('wait')} در حال بهبود کیفیت صدا ({html.escape(label_text)})…"),
+        parse_mode="HTML",
+    )
     out_dir = workdir / f"out_{preset}"
     t0 = time.perf_counter()
     try:
-        out, out_sum = await run_limited(service.enhance_audio, src, out_dir, preset, user_id=uid)
+        out, out_sum = await run_limited(service.enhance_audio, src, out_dir, preset, user_id=uid, status_msg=status)
         elapsed = time.perf_counter() - t0
-        desc = service.PRESET_SPECS[preset][3]
-        cap = (
-            f"🎧 <b>{html.escape(label_text)}</b>\n"
-            f"✨ {desc}\n"
-            f"📦 {human_size(orig_sz)} ← {human_size(out_sum.size_bytes)} | ⏱ {elapsed:.1f}s"
+        desc = html.escape(str(service.PRESET_SPECS[preset][-1]))
+        cap = step_card(
+            "🎧",
+            html.escape(label_text),
+            [
+                f"◈ {desc}",
+                f"◉ {ltr(human_size(orig_sz))} ← {ltr(human_size(out_sum.size_bytes))}  |  ⏱ {ltr(f'{elapsed:.1f}s')}",
+            ],
         )
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="audio")
-        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+        next_btns: list[tuple[str, str]] = []
+        if fid:
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
+        next_btns.append(("🎙 تبدیل به متن", "ctx:goto:voice_to_text"))
         await message.answer(
-            "✨ اقدام پیشنهادی:",
-            reply_markup=related_actions_kb([
-                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                ("🎙 تبدیل به متن", "ctx:goto:voice_to_text"),
-            ]),
+            "✨ <b>اقدام پیشنهادی:</b>",
+            reply_markup=related_actions_kb(next_btns),
+            parse_mode="HTML",
         )
     except FileTooBig:
-        await message.answer(f"{emoji('error')} حجم خروجی از سقف مجاز تلگرام (۵۰MB) بیشتر شد.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم خروجی بیش از سقف مجاز است", ["◈ حجم خروجی از سقف مجاز ارسال (۵۰۰MB) بیشتر شد."]),
+            parse_mode="HTML",
+        )
     except ValueError as exc:
         if "audio_too_long" in str(exc):
-            await message.answer(f"{emoji('error')} مدت فایل صوتی بیش از سقف مجاز (۱۵ دقیقه) است.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "مدت فایل صوتی طولانی است", ["◈ مدت فایل صوتی بیش از سقف مجاز (۱۵ دقیقه) است."]),
+                parse_mode="HTML",
+            )
         else:
-            await message.answer(f"{emoji('error')} فایل ارسال‌شده جریان صوتی معتبری ندارد.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "فایل صوتی معتبر نیست", ["◈ فایل ارسال‌شده جریان صوتی معتبری ندارد."]),
+                parse_mode="HTML",
+            )
     except ToolMissing as exc:
-        await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "پردازش صدا فعلاً آماده نیست", ["کمی بعد فایل را دوباره بفرستید؛ اگر مشکل ادامه داشت از بخش پشتیبانی پیام بدهید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("audio_quality process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "افزایش کیفیت صوت ناموفق بود", exc), parse_mode="HTML")
@@ -226,6 +263,12 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
         return
+    src_str = (await state.get_data()).get("src_path")
+    if not src_str or not Path(src_str).exists():
+        await call.answer("این فایل منقضی شده است؛ لطفاً دوباره فایل صوتی بفرستید.", show_alert=True)
+        if call.message:
+            await _ask_audio(call.message, state)
+        return
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")
     if call.message:
@@ -244,18 +287,30 @@ async def handle_audio_pending(call: CallbackQuery) -> None:
     _, choice, tok = call.data.split(":", 2)
     uid = call.from_user.id if call.from_user else 0
     job = pop_pending_job(tok, uid)
-    await safe_clear_markup(call)
     if not job:
         await call.answer("این عملیات قبلاً اجرا یا لغو شده است.")
+        await safe_clear_markup(call)
         return
     if choice == "no":
         await call.answer("لغو شد ❌")
-        await call.message.answer("❌ افزایش کیفیت صوت لغو شد.")
+        await safe_clear_markup(call)
+        if call.message:
+            await call.message.answer(
+                step_card("❌", "افزایش کیفیت صوت لغو شد", ["◈ می‌توانید پروفایل دیگری انتخاب کنید یا فایل جدیدی بفرستید."]),
+                reply_markup=_presets_inline_kb(),
+                parse_mode="HTML",
+            )
         return
     await call.answer("شروع پردازش…")
+    await safe_clear_markup(call)
+    if not call.message:
+        return
     src = Path(job["src"])
     if not src.exists():
-        await call.message.answer(f"{emoji('error')} فایل موقت منقضی شده؛ دوباره فایل را بفرستید.", parse_mode="HTML")
+        await call.message.answer(
+            step_card(emoji("error"), "فایل موقت منقضی شد", ["◈ لطفاً فایل صوتی را دوباره ارسال کنید."]),
+            parse_mode="HTML",
+        )
         return
     await _execute_audio_enhance(call.message, src, Path(job["workdir"]), job["preset"], job["label"], int(job["orig_sz"]), uid)
 

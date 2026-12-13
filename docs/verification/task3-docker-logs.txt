@@ -1,0 +1,11 @@
+2026-12-11 14:14:10,714 INFO chanteh: tool ffmpeg    /usr/bin/ffmpeg
+2026-12-11 14:14:10,715 INFO chanteh: tool 7z        /usr/bin/7z
+2026-12-11 14:14:10,715 INFO chanteh: tool soffice   /usr/bin/soffice
+2026-12-11 14:14:10,716 INFO chanteh: tool tesseract /usr/bin/tesseract
+2026-12-11 14:14:10,717 INFO chanteh: tool clamscan  /usr/bin/clamscan
+2026-12-11 14:14:10,717 INFO chanteh: tool freshclam /usr/bin/freshclam
+2026-12-11 14:14:10,760 INFO chanteh: Database backend: sqlite
+2026-12-11 14:14:10,771 INFO chanteh: HTTP server listening on 0.0.0.0:7860 (/health, /miniapp, /api/market)
+2026-12-11 14:14:11,010 INFO chanteh: Chanteh starting (proxy=none, ui_preview_mode=False)
+2026-12-11 14:14:11,012 INFO aiogram.dispatcher: Start polling
+2026-12-11 14:14:12,148 INFO aiogram.dispatcher: Run polling for bot @ChantehTools_bot id=9221289296 - 'Chanteh | چنته'

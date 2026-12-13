@@ -1,0 +1,15 @@
+{
+  "all_match": true,
+  "local_sha256": {
+    "modules/crypto/service.py": "9f41d912496482284cfb3391cec8deaa6e1fd5abacec570b99990fd245e5958c",
+    "modules/movies/service.py": "5565762d7b9d340a4a4852dc76ade9c7c473ed740c6d7ba753c4f63fec5dfb6e",
+    "modules/movies/handler.py": "aefa0eafcc7da5d1819666749ac9e9a2b7ef4a36b73d4772cb3559f87a7b68cb",
+    "scripts/live_audit.py": "3234956542a44e2eeef6484075d1e5bee2c30a3c6d6b68f56a0848525836ceaa"
+  },
+  "container_sha256": {
+    "modules/crypto/service.py": "9f41d912496482284cfb3391cec8deaa6e1fd5abacec570b99990fd245e5958c",
+    "modules/movies/service.py": "5565762d7b9d340a4a4852dc76ade9c7c473ed740c6d7ba753c4f63fec5dfb6e",
+    "modules/movies/handler.py": "aefa0eafcc7da5d1819666749ac9e9a2b7ef4a36b73d4772cb3559f87a7b68cb",
+    "scripts/live_audit.py": "3234956542a44e2eeef6484075d1e5bee2c30a3c6d6b68f56a0848525836ceaa"
+  }
+}

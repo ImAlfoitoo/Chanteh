@@ -1,14 +1,20 @@
-"""Interactive UI Prototype for «🎬 فیلم و سریال» (pure in-memory state, zero DB writes, zero scraping).
+"""Beginner Persian discovery and Telegram delivery for «🎬 فیلم و سریال».
 
 Strict invariants:
-  - Entry ReplyKeyboard has ONLY the 4 requested buttons + nav_row (Back=primary, Home=danger).
+  - ReplyKeyboard only holds Back/Home; actions and explicit version choice are inline.
   - Every inline button has style=None and callback_data <= 64 UTF-8 bytes.
   - Non-nested <blockquote> glass cards with bidi_safe() isolation.
+  - All CopyTextButton usages go strictly through utils.bot_ui.safe_copy_btn().
+  - All user state (catalog cache, community votes, watched checkmarks, follows, requests) persisted in SQLite WAL.
 """
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import html
+import logging
 import math
+from dataclasses import replace
 
 from aiogram import F, Router
 from aiogram.filters import StateFilter
@@ -18,16 +24,30 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
-    KeyboardButton,
     Message,
     ReplyKeyboardMarkup,
 )
 
+from core.config import settings
 from core.handlers import back as core_back, clear_state, register_back
-from core.keyboards import BTN_MOVIES, MENU_TEXTS, nav_row
-from modules.movies import service
-from utils.bot_ui import bidi_safe, safe_edit_text, step_card, tool_card
-from utils.tg_files import with_signature
+from core.keyboards import BTN_MOVIES, MENU_TEXTS, grid
+from database import db
+from modules.movies import service, trailers
+from utils import limit_bypass
+from utils.bot_ui import (
+    format_error_reply,
+    bidi_safe,
+    job_workdir,
+    safe_copy_btn,
+    safe_edit_text,
+    step_card,
+    tool_card,
+    ui_preview_notice_html,
+)
+from utils.queue_manager import PreviewModeIdle, run_limited
+from utils.tg_files import human_size, send_path, with_signature
+
+log = logging.getLogger("chanteh.movies")
 
 router = Router(name="movies")
 LABEL = BTN_MOVIES
@@ -36,10 +56,10 @@ BTN_SEARCH = "🔍 جستجو"
 BTN_REQUEST = "➕ درخواست افزودن به آرشیو"
 BTN_FOLLOW = "🔔 دنبال کردن"
 BTN_WATCHED = "👁️ فیلم و سریال‌هایی که دیدم"
-_MOVIE_MENU_BTNS = frozenset({BTN_SEARCH, BTN_REQUEST, BTN_FOLLOW, BTN_WATCHED})
+BTN_WATCHING = "📺 در حال تماشا"
+_MOVIE_MENU_BTNS = frozenset({BTN_SEARCH, BTN_REQUEST, BTN_FOLLOW, BTN_WATCHED, BTN_WATCHING})
 
 _EPISODES_PER_PAGE = 12
-_QUALITIES = ("480p", "720p", "1080p")
 
 
 class MoviesSG(StatesGroup):
@@ -49,17 +69,34 @@ class MoviesSG(StatesGroup):
 
 
 def movies_menu_kb() -> ReplyKeyboardMarkup:
-    """Entry ReplyKeyboard: ONLY the 4 movie/series actions + colored Back/Home."""
-    return ReplyKeyboardMarkup(
-        keyboard=[
-            [KeyboardButton(text=BTN_SEARCH), KeyboardButton(text=BTN_REQUEST)],
-            [KeyboardButton(text=BTN_FOLLOW), KeyboardButton(text=BTN_WATCHED)],
-            nav_row(include_prev=True),
-        ],
-        resize_keyboard=True,
-        is_persistent=True,
-        input_field_placeholder="یکی از ۴ بخش فیلم و سریال را انتخاب کنید…",
-    )
+    """Contextual actions are inline; the persistent keyboard only navigates."""
+    return grid([], placeholder="نام فیلم را بنویسید یا دکمه‌ای را بزنید…")
+
+
+async def _version_mode(uid: int) -> str:
+    value = await db.pref_get(uid, "movie_version")
+    return value if value in (service.CENSORSHIP_UNCENSORED, service.CENSORSHIP_CENSORED) else ""
+
+
+def _version_line(mode: str) -> str:
+    badge = service.censorship_badge_label(mode)
+    return f"<b>نسخه درخواستی:</b> {badge}" if badge else "<b>اول نوع نسخه را انتخاب کنید:</b> بدون سانسور یا با سانسور."
+
+
+def _version_row(mode: str = "", *, prefix: str = "mv:ver") -> list[InlineKeyboardButton]:
+    return [InlineKeyboardButton(
+        text=("✓ " if mode == value else "") + label, callback_data=f"{prefix}:{code}",
+    ) for code, value, label in (
+        ("u", service.CENSORSHIP_UNCENSORED, "🔓 بدون سانسور"),
+        ("c", service.CENSORSHIP_CENSORED, "🛡️ با سانسور"),
+    )]
+
+
+async def _browse_filters(uid: int, state: FSMContext | None = None) -> dict:
+    data = await state.get_data() if state is not None else {}
+    filters = dict(data.get("movie_filters") or {})
+    filters["censorship"] = await _version_mode(uid) or None
+    return filters
 
 
 def _uid_from(obj: Message | CallbackQuery) -> int:
@@ -67,67 +104,342 @@ def _uid_from(obj: Message | CallbackQuery) -> int:
     return int(user.id) if user else 0
 
 
-# ---------- Inline Keyboard Builders (Strictly Neutral style=None) ----------
+def _display_title(title_fa: str, title_en: str) -> str:
+    fa = (title_fa or "").strip()
+    en = (title_en or "").strip()
+    if not en or en.lower() == fa.lower():
+        return fa or en or "بدون عنوان"
+    if not fa:
+        return en
+    return f"{fa} ({en})"
 
 
-def _search_results_kb(items: list[service.TitleItem]) -> InlineKeyboardMarkup:
-    rows = [
-        [
-            InlineKeyboardButton(
-                text=f"🎬 {it.title_fa} ({it.title_en}) · {it.kind}",
-                callback_data=f"mv:t:{it.slug}",
-            )
+def _short_plot(plot: str, max_len: int) -> str:
+    clean = " ".join((plot or "").split())
+    if len(clean) <= max_len:
+        return clean
+    cut = clean[: max_len - 1].rsplit(" ", 1)[0].rstrip("،.؛: ")
+    return (cut or clean[: max_len - 1]) + "…"
+
+
+async def _load_title(slug: str) -> service.TitleItem | None:
+    cached = await db.movie_cache_get(slug)
+    if not cached:
+        pool = [*service._SEARCH_MEMORY.values(), *service._TRENDING_SWR_POOL.get("items", [])]
+        item = next((item for item in pool if item.slug == slug), None)
+        if item:
+            await db.movie_cache_upsert(item.to_cache_dict())
+        return item
+    return service.TitleItem.from_cache_dict(cached)
+
+
+async def _edit_card_or_send(
+    msg: Message | None,
+    text: str,
+    *,
+    reply_markup: InlineKeyboardMarkup | None = None,
+    prefer_caption: bool = False,
+) -> None:
+    """Safely update either a text card or a poster photo message without Telegram API edit errors."""
+    if msg is None:
+        return
+    is_photo = bool(getattr(msg, "photo", None))
+    if is_photo:
+        if prefer_caption and len(text) <= 1024 and hasattr(msg, "edit_caption"):
+            try:
+                await msg.edit_caption(caption=text, reply_markup=reply_markup, parse_mode="HTML")
+                return
+            except Exception:
+                pass
+        await msg.answer(text, reply_markup=reply_markup, parse_mode="HTML")
+        return
+    await safe_edit_text(msg, text, reply_markup=reply_markup, parse_mode="HTML")
+
+
+async def _notify_admin_request(message: Message | None, uid: int, query: str, req_id: int) -> None:
+    if not settings.admin_id or message is None:
+        return
+    bot = getattr(message, "bot", None)
+    send_fn = getattr(bot, "send_message", None)
+    if not send_fn:
+        return
+    try:
+        user = getattr(message, "from_user", None)
+        uname = f"@{user.username}" if user and getattr(user, "username", None) else f"ID:{uid}"
+        await send_fn(
+            settings.admin_id,
+            step_card(
+                "🎬",
+                f"درخواست جدید آرشیو (#{req_id})",
+                [
+                    f"👤 <b>کاربر:</b> {html.escape(uname)} (<code>{uid}</code>)",
+                    f"🎞️ <b>عنوان درخواستی:</b> {html.escape(query)}",
+                ],
+            ),
+            parse_mode="HTML",
+        )
+    except Exception:
+        pass
+
+
+# ---------- Inline Keyboard Builders (Strictly Neutral style=None, callback_data <= 64 bytes) ----------
+
+_GENRE_BTN_LABELS: dict[str, str] = {
+    "action": "💥 اکشن",
+    "drama": "🎭 درام",
+    "scifi": "🚀 علمی‌تخیلی",
+    "comedy": "😂 کمدی",
+    "crime": "🕵️ جنایی",
+    "thriller": "⚡ هیجان‌انگیز",
+    "horror": "👻 ترسناک",
+    "fantasy": "🐉 فانتزی",
+    "romance": "❤️ عاشقانه",
+    "animation": "🎨 انیمیشن",
+}
+
+_KIND_CODE_MAP: dict[str, tuple[str | None, str]] = {
+    "all": (None, "همه"),
+    "m": ("فیلم", "فیلم"),
+    "s": ("سریال", "سریال"),
+    "a": ("انیمه", "انیمه"),
+}
+
+_CENSORSHIP_CODE_MAP: dict[str, tuple[str, str]] = {
+    "a": ("all", "همه"),
+    "u": (service.CENSORSHIP_UNCENSORED, "🔓 بدون سانسور"),
+    "c": (service.CENSORSHIP_CENSORED, "🛡️ با سانسور"),
+}
+
+
+def _kind_icon(kind: str) -> str:
+    if kind == "سریال":
+        return "📺"
+    if kind == "انیمه":
+        return "🎌"
+    return "🎬"
+
+
+def _format_result_button_label(item: service.TitleItem, *, completed: bool = False) -> str:
+    """Build a crisp, scannable button label: `{icon} {title} ({year}) ⭐{imdb} ✅` without clipping badges."""
+    icon = _kind_icon(item.kind)
+    yr_raw = (item.year or "").strip()
+    yr_short = yr_raw[:4] if yr_raw and yr_raw[:4].isdigit() else yr_raw
+    yr_part = f" ({yr_short})" if yr_short else ""
+    rat_part = f" ⭐{item.imdb_rating.split('/')[0]}" if item.imdb_rating else ""
+    done_part = " ✅" if completed else ""
+    suffix = f"{yr_part}{rat_part}{done_part}"
+
+    fa = (item.title_fa or "").strip()
+    en = (item.title_en or "").strip()
+    if fa and en and fa.lower() != en.lower():
+        combined = f"{fa} · {en}"
+        base_title = combined if len(f"{icon} {combined}{suffix}") <= 58 else fa
+    else:
+        base_title = fa or en or "بدون عنوان"
+
+    max_title = max(12, 62 - len(icon) - 1 - len(suffix))
+    if len(base_title) > max_title:
+        base_title = base_title[: max_title - 1].rstrip(" ·-") + "…"
+    return f"{icon} {base_title}{suffix}"
+
+
+def _search_discover_kb(mode: str = "") -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            _version_row(mode),
+            [
+                InlineKeyboardButton(text="🔍 جستجوی نام", callback_data="mv:search"),
+                InlineKeyboardButton(text="🔥 محبوب و ترندها", callback_data="mv:trend"),
+            ],
+            [
+                InlineKeyboardButton(text="🎬 فیلم‌های ترند", callback_data="mv:flt:k:m"),
+                InlineKeyboardButton(text="📺 سریال‌های ترند", callback_data="mv:flt:k:s"),
+            ],
+            [
+                InlineKeyboardButton(text="🎌 انیمه‌های ترند", callback_data="mv:flt:k:a"),
+                InlineKeyboardButton(text="🎛 جستجوی پیشرفته و فیلترها", callback_data="mv:flt:menu"),
+            ],
+            [
+                InlineKeyboardButton(text="🔔 دنبال‌شده‌ها", callback_data="mv:fl"),
+                InlineKeyboardButton(text="👁️ دیده‌شده‌ها", callback_data="mv:wh"),
+            ],
+            [InlineKeyboardButton(text="➕ درخواست یک عنوان", callback_data="mv:req:again")],
+            [InlineKeyboardButton(text=BTN_WATCHING, callback_data="mv:watching"),
+             InlineKeyboardButton(text="🕘 آخرین جستجوها", callback_data="mv:recent")],
         ]
-        for it in items
+    )
+
+
+def _filter_menu_kb(filters: dict | None = None, *, panel: str = "main") -> InlineKeyboardMarkup:
+    filters = filters or {}
+    rows: list[list[InlineKeyboardButton]] = [
+        [
+            InlineKeyboardButton(text="🌐 همه", callback_data="mv:flt:k:all"),
+            InlineKeyboardButton(text="🎬 فیلم", callback_data="mv:flt:k:m"),
+            InlineKeyboardButton(text="📺 سریال", callback_data="mv:flt:k:s"),
+            InlineKeyboardButton(text="🎌 انیمه", callback_data="mv:flt:k:a"),
+        ],
+        _version_row(filters.get("censorship") or "", prefix="mv:flt:c"),
     ]
-    rows.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")])
+    genre_btns = [
+        InlineKeyboardButton(text=_GENRE_BTN_LABELS.get(code, fa), callback_data=f"mv:flt:g:{code}")
+        for code, fa in service.GENRE_FILTER_CODES
+    ]
+    if panel == "genres":
+        rows = [[InlineKeyboardButton(text="همه ژانرها", callback_data="mv:flt:g:all")]]
+        for i in range(0, len(genre_btns), 2):
+            rows.append(genre_btns[i:i + 2])
+    elif panel == "years":
+        years = [InlineKeyboardButton(text=label, callback_data=f"mv:flt:y:{code}")
+                 for code, label in service.YEAR_FILTER_SPECS]
+        rows = [[InlineKeyboardButton(text="همه سال‌ها", callback_data="mv:flt:y:all")]]
+        rows.extend(years[i:i + 3] for i in range(0, len(years), 3))
+    else:
+        rows.append([
+            InlineKeyboardButton(text="🎭 انتخاب ژانر", callback_data="mv:flt:genres"),
+            InlineKeyboardButton(text="📅 انتخاب سال یا دهه", callback_data="mv:flt:years"),
+        ])
+    rows.append(
+        [
+            InlineKeyboardButton(text="✅ نمایش نتایج", callback_data="mv:flt:apply"),
+            InlineKeyboardButton(text="🧹 پاک‌کردن فیلترها", callback_data="mv:flt:clear"),
+        ]
+    )
+    rows.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:flt:menu" if panel != "main" else "mv:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _title_detail_kb(item: service.TitleItem, *, following: bool) -> InlineKeyboardMarkup:
+def _trending_results_kb(
+    items: list[tuple[service.TitleItem, bool]],
+    *,
+    extra_rows: list[list[InlineKeyboardButton]] | None = None,
+) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    if item.is_movie:
-        rows.append([InlineKeyboardButton(text="🎬 نسخه کامل فیلم", callback_data=f"mv:e:{item.slug}:0:0")])
-    else:
-        season_btns = [
-            InlineKeyboardButton(text=f"📁 فصل {idx}", callback_data=f"mv:s:{item.slug}:{idx}:1")
-            for idx in range(1, len(item.seasons) + 1)
+    for it, completed in items:
+        lbl = _format_result_button_label(it, completed=completed)
+        rows.append([InlineKeyboardButton(text=lbl, callback_data=f"mv:t:{it.slug}")])
+    if extra_rows:
+        rows.extend(extra_rows)
+    rows.append(
+        [
+            InlineKeyboardButton(text="🎭 فیلتر ژانر / سال", callback_data="mv:flt:menu"),
+            InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home"),
         ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _search_results_kb(items: list[tuple[service.TitleItem, bool]]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for it, completed in items:
+        lbl = _format_result_button_label(it, completed=completed)
+        rows.append([InlineKeyboardButton(text=lbl, callback_data=f"mv:t:{it.slug}")])
+    rows.append(
+        [
+            InlineKeyboardButton(text="🔥 محبوب‌ها و ترندها", callback_data="mv:trend"),
+            InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home"),
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _title_detail_kb(
+    item: service.TitleItem,
+    *,
+    following: bool,
+    watched_set: set[tuple[int, int]],
+    likes: int,
+    dislikes: int,
+    user_vote: int,
+    censorship_mode: str = "",
+    currently_watching: bool = False,
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    rows.append(_version_row(censorship_mode, prefix=f"mv:tv:{item.slug}"))
+    rows.append([InlineKeyboardButton(text="🎬 تریلر", callback_data=f"mv:tr:{item.slug}:0")])
+    rows.append([InlineKeyboardButton(
+        text="✅ در حال تماشا (حذف)" if currently_watching else "📺 افزودن به در حال تماشا",
+        callback_data=f"mv:now:{item.slug}")])
+
+    if item.is_movie:
+        movie_done = service.is_episode_watched(watched_set, 0, 0)
+        watch_lbl = "🎬 تماشا / دانلود فیلم ✅" if movie_done else "🎬 تماشا / دانلود فیلم"
+        toggle_lbl = "↩️ حذف تیک دیده‌شده" if movie_done else "✅ دیدم"
+        rows.append(
+            [
+                InlineKeyboardButton(text=watch_lbl, callback_data=f"mv:e:{item.slug}:0:0"),
+                InlineKeyboardButton(text=toggle_lbl, callback_data=f"mv:wt:{item.slug}:0:0"),
+            ]
+        )
+    else:
+        # 1-tap Continue Watching (next unwatched episode) when the user has already started watching
+        if watched_set:
+            nxt = service.next_unwatched_episode(watched_set, item.seasons)
+            if nxt is not None:
+                ns, ne = nxt
+                rows.append(
+                    [
+                        InlineKeyboardButton(
+                            text=f"▶️ ادامه تماشا (فصل {ns} قسمت {ne})",
+                            callback_data=f"mv:e:{item.slug}:{ns}:{ne}",
+                        )
+                    ]
+                )
+
+        season_btns: list[InlineKeyboardButton] = []
+        for idx in range(1, len(item.seasons) + 1):
+            if item.seasons[idx - 1] <= 0:
+                continue
+            w_cnt, total_cnt = service.season_progress(watched_set, item.seasons, idx)
+            if service.is_season_complete(watched_set, item.seasons, idx):
+                s_lbl = f"📁 فصل {idx} ✅"
+            elif w_cnt > 0:
+                s_lbl = f"📁 فصل {idx} ({w_cnt}/{total_cnt})"
+            else:
+                s_lbl = f"📁 فصل {idx}"
+            season_btns.append(InlineKeyboardButton(text=s_lbl, callback_data=f"mv:s:{item.slug}:{idx}:1"))
         for i in range(0, len(season_btns), 2):
             rows.append(season_btns[i : i + 2])
 
-    follow_lbl = "🔕 لغو دنبال کردن" if following else "🔔 دنبال کردن این اثر"
+    like_lbl = f"👍 پسندیدم ✓ ({likes})" if user_vote == 1 else f"👍 پسندیدم ({likes})"
+    dislike_lbl = f"👎 نپسندیدم ✓ ({dislikes})" if user_vote == -1 else f"👎 نپسندیدم ({dislikes})"
     rows.append(
         [
-            InlineKeyboardButton(text="🎬 تریلر", callback_data=f"mv:tr:{item.slug}:0"),
-            InlineKeyboardButton(text=follow_lbl, callback_data=f"mv:f:{item.slug}"),
+            InlineKeyboardButton(text=like_lbl, callback_data=f"mv:lk:{item.slug}"),
+            InlineKeyboardButton(text=dislike_lbl, callback_data=f"mv:dk:{item.slug}"),
         ]
     )
-    rows.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")])
+
+    follow_lbl = "🔕 لغو دنبال کردن" if following else "🔔 دنبال کردن"
+    rows.append([InlineKeyboardButton(text="🔄 بروزرسانی اطلاعات و نسخه‌ها", callback_data=f"mv:reload:{item.slug}")])
+    rows.append(
+        [
+            InlineKeyboardButton(text=follow_lbl, callback_data=f"mv:f:{item.slug}"),
+            InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home"),
+        ]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _trailer_kb(slug: str, season: int) -> InlineKeyboardMarkup:
-    back_cb = f"mv:s:{slug}:{season}:1" if season > 0 else f"mv:t:{slug}"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[[InlineKeyboardButton(text="🔙 بازگشت", callback_data=back_cb)]]
-    )
-
-
-def _season_episodes_kb(item: service.TitleItem, season: int, page: int) -> InlineKeyboardMarkup:
+def _season_episodes_kb(
+    item: service.TitleItem,
+    season: int,
+    page: int,
+    watched_set: set[tuple[int, int]],
+) -> InlineKeyboardMarkup:
     total_eps = item.seasons[season - 1]
     total_pages = max(1, math.ceil(total_eps / _EPISODES_PER_PAGE))
     page = max(1, min(page, total_pages))
     start_ep = (page - 1) * _EPISODES_PER_PAGE + 1
     end_ep = min(total_eps, start_ep + _EPISODES_PER_PAGE - 1)
 
-    rows: list[list[InlineKeyboardButton]] = [
-        [InlineKeyboardButton(text="🎬 تریلر این فصل", callback_data=f"mv:tr:{item.slug}:{season}")]
-    ]
-    ep_btns = [
-        InlineKeyboardButton(text=f"قسمت {ep}", callback_data=f"mv:e:{item.slug}:{season}:{ep}")
-        for ep in range(start_ep, end_ep + 1)
-    ]
+    rows: list[list[InlineKeyboardButton]] = []
+    ep_btns: list[InlineKeyboardButton] = []
+    for ep in range(start_ep, end_ep + 1):
+        done = service.is_episode_watched(watched_set, season, ep)
+        ep_num_fa = service.to_fa_digits(ep)
+        lbl = f"قسمت {ep_num_fa} ✅" if done else f"قسمت {ep_num_fa}"
+        ep_btns.append(InlineKeyboardButton(text=lbl, callback_data=f"mv:e:{item.slug}:{season}:{ep}"))
     for i in range(0, len(ep_btns), 3):
         rows.append(ep_btns[i : i + 3])
 
@@ -140,37 +452,123 @@ def _season_episodes_kb(item: service.TitleItem, season: int, page: int) -> Inli
         if pag_row:
             rows.append(pag_row)
 
-    rows.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data=f"mv:t:{item.slug}")])
+    season_done = service.is_season_complete(watched_set, item.seasons, season)
+    mark_all_lbl = "↩️ حذف تیک کل فصل" if season_done else "✅ علامت‌گذاری کل فصل"
+    rows.append([InlineKeyboardButton(text=mark_all_lbl, callback_data=f"mv:ms:{item.slug}:{season}")])
+    rows.append([InlineKeyboardButton(text="🎬 تریلر فصل", callback_data=f"mv:tr:{item.slug}:{season}")])
+    rows.append([InlineKeyboardButton(text="🔙 بازگشت به اثر", callback_data=f"mv:t:{item.slug}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _quality_kb(slug: str, season: int, ep: int) -> InlineKeyboardMarkup:
-    back_cb = f"mv:s:{slug}:{season}:1" if season > 0 else f"mv:t:{slug}"
-    rows = [
-        [InlineKeyboardButton(text=f"📺 کیفیت {q}", callback_data=f"mv:q:{slug}:{season}:{ep}:{q}")]
-        for q in _QUALITIES
-    ]
+def _episode_delivery_kb(
+    item: service.TitleItem,
+    season: int,
+    ep: int,
+    *,
+    sources: list[service.MediaSource],
+    selected_idx: int,
+    watched: bool,
+    global_selected_idx: int | None = None,
+    censorship_mode: str = "all",
+    has_both_censorship: bool = False,
+    total_portals: int = 1,
+    source_offset: int = 0,
+) -> InlineKeyboardMarkup:
+    ep_page = ((max(1, ep) - 1) // _EPISODES_PER_PAGE) + 1 if season > 0 else 1
+    back_cb = f"mv:s:{item.slug}:{season}:{ep_page}" if season > 0 else f"mv:t:{item.slug}"
+    rows: list[list[InlineKeyboardButton]] = []
+    c_code = "u" if censorship_mode == service.CENSORSHIP_UNCENSORED else ("c" if censorship_mode == service.CENSORSHIP_CENSORED else "a")
+
+    rows.append(_version_row(censorship_mode, prefix=f"mv:cf:{item.slug}:{season}:{ep}"))
+
+    if sources:
+        # Quality selector rows showing quality, dub/sub icon, and approximate file size
+        selected_src = sources[selected_idx]
+        sel_q = selected_src.quality or "720p"
+        by_q: list[tuple[str, service.MediaSource]] = []
+        seen_q: set[str] = set()
+        for s in sources:
+            q = s.quality or "720p"
+            if q not in seen_q:
+                seen_q.add(q)
+                by_q.append((q, s))
+
+        q_btns: list[InlineKeyboardButton] = []
+        for q, rep_src in by_q[:4]:
+            a_ic = "🎙️" if rep_src.audio_tag == service.AUDIO_DUB else ("📝" if rep_src.audio_tag == service.AUDIO_SUB else "🔊")
+            sz = service.format_approx_size(rep_src.size_bytes, rep_src.size_label)
+            prefix = "▸" if q == sel_q else "📺"
+            q_lbl = f"{prefix} {q} · {a_ic} · {sz}" if sz else f"{prefix} {q} · {a_ic}"
+            q_cb = f"mv:q:{item.slug}:{season}:{ep}:{q}:{c_code}:{source_offset}"
+            q_btns.append(InlineKeyboardButton(text=q_lbl[:32], callback_data=q_cb))
+        cols = 2 if any(len(b.text) > 16 for b in q_btns) else 4
+        for i in range(0, len(q_btns), cols):
+            rows.append(q_btns[i : i + cols])
+
+        # Optional alternative source — shown ONLY as a simple request button, never a mirror dump.
+        if total_portals > 1:
+            next_off = (source_offset + 1) % max(1, total_portals)
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="🔄 تغییر منبع",
+                        callback_data=f"mv:src:{item.slug}:{season}:{ep}:{next_off}:{c_code}",
+                    )
+                ]
+            )
+
+        deliver_idx = _source_token(selected_src)
+        sel_sz = service.format_approx_size(selected_src.size_bytes, selected_src.size_label)
+        sz_suffix = f" ({sel_sz})" if sel_sz else ""
+        # Strictly inside Telegram: ONLY the 2 clean delivery buttons
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text="🎬 پخش ویدیو",
+                    callback_data=f"mv:pv:{item.slug}:{season}:{ep}:{deliver_idx}",
+                ),
+                InlineKeyboardButton(
+                    text="📁 فایل دانلود",
+                    callback_data=f"mv:pf:{item.slug}:{season}:{ep}:{deliver_idx}",
+                ),
+            ]
+        )
+    else:
+        rows.append([InlineKeyboardButton(text="➕ درخواست افزودن به آرشیو", callback_data=f"mv:rq:{item.slug}")])
+
+    watch_toggle_lbl = "↩️ حذف تیک دیده‌شده" if watched else "✅ علامت‌گذاری به عنوان دیده‌شده"
+    rows.append([InlineKeyboardButton(text=watch_toggle_lbl, callback_data=f"mv:wt:{item.slug}:{season}:{ep}")])
     rows.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data=back_cb)])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _delivery_preview_kb(slug: str, season: int, ep: int) -> InlineKeyboardMarkup:
-    back_cb = f"mv:e:{slug}:{season}:{ep}"
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(text="👁️ فیلم و سریال‌هایی که دیدم", callback_data="mv:wh"),
-                InlineKeyboardButton(text="🔙 بازگشت", callback_data=back_cb),
-            ]
+def _delivery_retry_kb(
+    slug: str,
+    season: int,
+    ep: int,
+) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = [
+        [InlineKeyboardButton(text="📺 انتخاب کیفیت یا منبع دیگر", callback_data=f"mv:e:{slug}:{season}:{ep}")],
+    ]
+    rows.append(
+        [
+            InlineKeyboardButton(text="👁️ دیده‌شده‌ها", callback_data="mv:wh"),
+            InlineKeyboardButton(text="🔙 بازگشت", callback_data=f"mv:e:{slug}:{season}:{ep}"),
         ]
     )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _follow_list_kb(items: list[service.TitleItem]) -> InlineKeyboardMarkup:
-    rows = [
-        [InlineKeyboardButton(text=f"🔔 {it.title_fa} ({it.title_en})", callback_data=f"mv:fi:{it.slug}")]
-        for it in items
-    ]
+def _source_token(source: service.MediaSource) -> str:
+    return hashlib.sha256(f"{source.url}|{source.quality}|{source.effective_censorship}".encode()).hexdigest()[:10]
+
+
+def _follow_list_kb(items: list[tuple[dict, bool]]) -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    for row, completed in items:
+        mark = " ✅" if completed else ""
+        lbl = f"🔔 {_display_title(row['title_fa'], row['title_en'])}{mark}"
+        rows.append([InlineKeyboardButton(text=lbl[:64], callback_data=f"mv:fi:{row['slug']}")])
     rows.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -185,83 +583,188 @@ def _follow_item_kb(slug: str) -> InlineKeyboardMarkup:
     )
 
 
-def _watch_list_kb(entries: list[service.WatchEntry]) -> InlineKeyboardMarkup:
+def _watch_list_kb(entries: list[tuple[dict, bool]]) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    for entry in entries:
-        loc = f"فصل {entry.season} قسمت {entry.episode}" if entry.season > 0 else "نسخه کامل"
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=f"👁️ {entry.title_fa} · {loc} [{entry.quality}]",
-                    callback_data=f"mv:wi:{entry.slug}",
-                )
-            ]
-        )
+    for entry, completed in entries:
+        mark = " ✅" if completed else ""
+        loc = f"فصل {entry['season']} قسمت {entry['episode']}" if entry["season"] > 0 else "نسخه کامل"
+        q_part = f" [{entry['quality']}]" if entry.get("quality") else ""
+        lbl = f"👁️ {entry['title_fa']} · {loc}{q_part}{mark}"
+        rows.append([InlineKeyboardButton(text=lbl[:64], callback_data=f"mv:wi:{entry['slug']}")])
     rows.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _watch_item_kb(entry: service.WatchEntry) -> InlineKeyboardMarkup:
-    jump_cb = f"mv:s:{entry.slug}:{entry.season}:1" if entry.season > 0 else f"mv:e:{entry.slug}:0:0"
-    jump_lbl = f"▶️ ادامه از فصل {entry.season}" if entry.season > 0 else "▶️ انتخاب کیفیت فیلم"
+def _watch_item_kb(entry: dict, *, next_ep: tuple[int, int] | None = None) -> InlineKeyboardMarkup:
+    slug = entry["slug"]
+    season = int(entry.get("season") or 0)
+    if next_ep is not None:
+        ns, ne = next_ep
+        jump_cb = f"mv:e:{slug}:{ns}:{ne}"
+        jump_lbl = f"▶️ ادامه (فصل {ns} قسمت {ne})"
+    else:
+        jump_cb = f"mv:s:{slug}:{season}:1" if season > 0 else f"mv:e:{slug}:0:0"
+        jump_lbl = f"▶️ ادامه از فصل {season}" if season > 0 else "▶️ تماشا / دانلود فیلم"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="📂 صفحه اصلی اثر", callback_data=f"mv:t:{entry.slug}"),
-                InlineKeyboardButton(text=jump_lbl, callback_data=jump_cb),
+                InlineKeyboardButton(text="📂 صفحه اصلی اثر", callback_data=f"mv:t:{slug}"),
+                InlineKeyboardButton(text=jump_lbl[:32], callback_data=jump_cb),
             ],
             [InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:wh")],
         ]
     )
 
 
-# ---------- Card Renderers ----------
+def _now_watching_loc(row: dict) -> str:
+    if row.get("media_type") == "فیلم" or not row.get("season"):
+        return "نسخه کامل فیلم"
+    return f"فصل {row['season']} قسمت {row['episode']}"
 
 
-def _entry_card_html() -> str:
+def _now_watching_list_html(rows: list[dict]) -> str:
+    if not rows:
+        return with_signature(
+            step_card(
+                "📺",
+                "در حال تماشای من",
+                [
+                    "◈ آثاری که از صفحه آن‌ها «📺 افزودن به در حال تماشا» را بزنید، اینجا ذخیره می‌شوند.",
+                    "",
+                    "○ هنوز اثری در این لیست نیست؛ از بخش «🔍 جستجو» یک اثر را انتخاب کنید.",
+                ],
+            )
+        )
+    return with_signature(
+        step_card(
+            "📺",
+            "در حال تماشای من",
+            [
+                "◈ آثار ذخیره‌شده شما برای ادامه تماشا در یک جا.",
+                f"◉ تعداد آثار در لیست شما: <code>{len(rows)}</code>",
+            ],
+            "برای ادامه تماشا یا مدیریت هر اثر روی آن کلیک کنید:",
+        )
+    )
+
+
+def _now_watching_list_kb(rows: list[dict]) -> InlineKeyboardMarkup:
+    buttons: list[list[InlineKeyboardButton]] = []
+    for row in rows:
+        lbl = f"📺 {row['title']} · {_now_watching_loc(row)}"
+        buttons.append([InlineKeyboardButton(text=lbl[:64], callback_data=f"mv:nwi:{row['id']}")])
+    buttons.append([InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")])
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
+
+
+def _now_watching_item_kb(row: dict) -> InlineKeyboardMarkup:
+    slug = row["item_key"]
+    season = int(row.get("season") or 0)
+    episode = int(row.get("episode") or 0)
+    jump_cb = f"mv:e:{slug}:{season}:{episode}" if season > 0 else f"mv:e:{slug}:0:0"
+    return InlineKeyboardMarkup(
+        inline_keyboard=[
+            [
+                InlineKeyboardButton(text="📂 صفحه اصلی اثر", callback_data=f"mv:t:{slug}"),
+                InlineKeyboardButton(text="▶️ ادامه تماشا", callback_data=jump_cb),
+            ],
+            [InlineKeyboardButton(text="🗑️ حذف از در حال تماشا", callback_data=f"mv:nwrm:{row['id']}")],
+            [InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:watching")],
+        ]
+    )
+
+
+# ---------- Glass Card Renderers ----------
+
+
+def _entry_card_html(mode: str = "") -> str:
     return with_signature(
         tool_card(
             "🎬",
             "جستجو در فیلم، سریال و انیمه",
-            "بخش تعاملی پیش‌نمایش برای جستجوی آثار، مرور فصل‌ها و قسمت‌ها، مشاهده تریلر، پیگیری انتشار و تاریخچه تماشا.",
+            "فیلم، سریال یا انیمه پیدا کنید و نسخه موجود را به‌صورت ویدیو یا فایل در همین تلگرام بگیرید.",
             [
-                "<b>جستجو:</b> دسترسی سریع به فیلم‌ها، سریال‌ها و انیمه‌ها با انتخاب فصل، قسمت و کیفیت",
-                "<b>درخواست افزودن به آرشیو:</b> ثبت فوری عنوان دلخواه شما",
-                "<b>دنبال کردن و آرشیو دیده‌شده‌ها:</b> مدیریت اعلان قسمت‌های جدید و بازگشت سریع به آثار قبلی",
+                "<b>جستجوی هوشمند:</b> کافی است نام اثر را فارسی یا انگلیسی بنویسید؛ ما بهترین نتیجه را با پوستر، امتیاز و فصل‌بندی نشان می‌دهیم",
+                "<b>پخش ویدیو یا فایل دانلود:</b> دریافت در تلگرام تا ۵۰۰ مگابایت",
+                "<b>ثبت خودکار دیده‌شده (✅) و امتیازدهی:</b> تیک سلسله‌مراتبی قسمت ← فصل ← کل اثر و لایک/دیسلایک کاربران",
             ],
-            "این بخش فعلاً در حالت پیش‌نمایش رابط کاربری قرار دارد (بدون دانلود واقعی یا تغییر پایگاه داده).",
-            "یکی از ۴ گزینه زیر را از منو انتخاب کنید:",
+            "دریافت فقط در تلگرام و تا ۵۰۰ مگابایت؛ موجودبودن نسخه به منبع بستگی دارد.",
+            "اول «🔓 بدون سانسور» یا «🛡️ با سانسور» را بزنید:" if not mode else "نام اثر را بنویسید یا یکی از دکمه‌های زیر را بزنید:",
+            breadcrumb="🏠 منو › 🎬 فیلم و سریال",
+            send_now=_version_line(mode) + " سپس نام اثر را فارسی، انگلیسی یا فینگلیش بنویسید",
+            example="<code>Interstellar</code> یا <code>بریکینگ بد</code>",
+            output="اطلاعات اثر و یک منبع متناسب با نسخه انتخابی؛ سپس «🎬 پخش ویدیو» یا «📁 فایل دانلود»",
         )
     )
 
 
-def _title_card_html(item: service.TitleItem, *, following: bool) -> str:
-    seasons_info = "نسخه سینمایی کامل" if item.is_movie else f"{len(item.seasons)} فصل ({sum(item.seasons)} قسمت)"
-    follow_state = "🔔 در لیست دنبال کردن شماست" if following else "○ دنبال نشده"
-    return with_signature(
-        step_card(
-            "🎬",
-            f"{html.escape(item.title_fa)} ({html.escape(item.title_en)})",
-            [
-                f"◈ <b>نوع اثر:</b> {html.escape(item.kind)}  |  <b>سال:</b> <code>{html.escape(item.year)}</code>  |  <b>امتیاز:</b> <code>{html.escape(item.rating)}</code>",
-                f"◉ <b>ژانر:</b> {html.escape(item.genres)}",
-                f"📁 <b>وضعیت آرشیو:</b> {seasons_info}  |  {follow_state}",
-                "",
-                f"📝 {html.escape(item.synopsis)}",
-            ],
-            "فصل، تریلر یا وضعیت دنبال کردن را انتخاب کنید:",
-        )
-    )
+def _title_card_html(
+    item: service.TitleItem,
+    *,
+    following: bool,
+    watched_set: set[tuple[int, int]],
+    likes: int,
+    dislikes: int,
+    compact_for_photo: bool = False,
+    censorship_mode: str = "",
+) -> str:
+    completed = service.is_title_complete(watched_set, item.seasons)
+    done_suffix = " ✅" if completed else ""
+    heading = f"{html.escape(_display_title(item.title_fa, item.title_en))}{done_suffix}"
+
+    meta_parts = [f"<b>نوع:</b> {html.escape(item.kind)}"]
+    if item.year:
+        meta_parts.append(f"<b>سال:</b> <code>{html.escape(item.year)}</code>")
+    if item.imdb_rating:
+        meta_parts.append(f"⭐ <b>امتیاز:</b> <code>{html.escape(item.imdb_rating)}</code>")
+
+    lines: list[str] = [_version_line(censorship_mode), "◈ " + "  |  ".join(meta_parts)]
+    if item.genres:
+        lines.append(f"◉ <b>ژانر:</b> {html.escape(item.genres)}")
+
+    audio_badge = service.best_audio_badge(item)
+    if item.is_movie:
+        archive_info = "نسخه سینمایی"
+    else:
+        total_eps = sum(item.seasons)
+        watched_eps = sum(service.season_progress(watched_set, item.seasons, s)[0] for s in range(1, len(item.seasons) + 1))
+        archive_info = f"{len(item.seasons)} فصل ({total_eps} قسمت)"
+        if watched_eps > 0:
+            archive_info += f" · دیده‌شده: {watched_eps}/{total_eps}"
+        if not item.seasons:
+            archive_info = "فصل‌ها در حال دریافت‌اند؛ چند لحظه بعد «بروزرسانی اطلاعات و نسخه‌ها» را بزنید"
+
+    status_bits = [f"📁 {archive_info}"]
+    if audio_badge:
+        status_bits.append(audio_badge)
+    # Beginner-first: show ONLY the single best matching portal (never a cluttered mirror dump).
+    portal_name, _portal_badge, _total_portals = service.best_single_portal_summary(item, censorship_mode or "all")
+    if portal_name:
+        status_bits.append(f"🌐 {portal_name}")
+    if following:
+        status_bits.append("🔔 دنبال‌شده")
+    lines.append("  |  ".join(status_bits))
+
+    plot_text = _short_plot(item.plot_fa, 240 if compact_for_photo else 480)
+    if plot_text:
+        lines.append("")
+        lines.append(f"📝 <b>خلاصه داستان:</b> {html.escape(plot_text)}")
+
+    lines.append("")
+    lines.append(f"💬 <b>امتیاز کاربران:</b> 👍 <code>{likes}</code>  |  👎 <code>{dislikes}</code>")
+
+    prompt = "فصل، تماشا یا امتیاز خود را انتخاب کنید:" if not item.is_movie else "گزینه تماشا/دانلود یا امتیاز خود را انتخاب کنید:"
+    return step_card("🎬", heading, lines, prompt)
 
 
-def _follow_list_html(items: list[service.TitleItem]) -> str:
+def _follow_list_html(items: list[tuple[dict, bool]]) -> str:
     if not items:
         return with_signature(
             step_card(
                 "🔔",
-                "دنبال کردن آثار (Follow Tracker)",
+                "آثار دنبال‌شده شما",
                 [
-                    "◈ با دنبال کردن هر انیمه، سریال یا فیلم در حال انتشار، به محض افزوده شدن قسمت یا نسخه جدید به شما اطلاع‌رسانی می‌شود.",
+                    "◈ هر فیلم، سریال یا انیمه‌ای را که دنبال کنید به‌صورت دائمی در حساب شما ذخیره می‌شود.",
                     "",
                     "○ در حال حاضر لیستی فعال ندارید؛ از بخش «🔍 جستجو» یک اثر را دنبال کنید.",
                 ],
@@ -270,9 +773,9 @@ def _follow_list_html(items: list[service.TitleItem]) -> str:
     return with_signature(
         step_card(
             "🔔",
-            "دنبال کردن آثار (Follow Tracker)",
+            "آثار دنبال‌شده شما",
             [
-                "◈ آثار دنبال‌شده هنگام انتشار قسمت یا نسخه جدید به‌صورت خودکار اطلاع‌رسانی می‌شوند.",
+                "◈ آثار دنبال‌شده شما (آثار تکمیل‌شده با نشان ✅ مشخص شده‌اند).",
                 f"◉ تعداد آثار فعال در لیست شما: <code>{len(items)}</code>",
             ],
             "برای مشاهده وضعیت یا مدیریت اعلان روی هر اثر کلیک کنید:",
@@ -280,16 +783,16 @@ def _follow_list_html(items: list[service.TitleItem]) -> str:
     )
 
 
-def _watch_list_html(entries: list[service.WatchEntry]) -> str:
+def _watch_list_html(entries: list[tuple[dict, bool]]) -> str:
     if not entries:
         return with_signature(
             step_card(
                 "👁️",
                 "فیلم و سریال‌هایی که دیدم",
                 [
-                    "◈ آثاری که نسخه یا کیفیت آن‌ها را از ربات دریافت کنید به‌صورت خودکار اینجا ثبت می‌شوند.",
+                    "◈ هر فیلم یا قسمتی که دریافت کنید یا تیک دیده‌شده بزنید، اینجا به‌صورت دائمی ثبت می‌شود.",
                     "",
-                    "○ هنوز موردی ثبت نشده است؛ از بخش «🔍 جستجو» یک قسمت یا فیلم را باز کنید.",
+                    "○ هنوز موردی ثبت نشده است؛ از بخش «🔍 جستجو» یک اثر را انتخاب کنید.",
                 ],
             )
         )
@@ -298,12 +801,45 @@ def _watch_list_html(entries: list[service.WatchEntry]) -> str:
             "👁️",
             "فیلم و سریال‌هایی که دیدم",
             [
-                "◈ مرور سریع فیلم‌ها، سریال‌ها و انیمه‌هایی که قبلاً انتخاب یا دریافت کرده‌اید.",
-                f"◉ تعداد موارد ثبت‌شده: <code>{len(entries)}</code>",
+                "◈ تاریخچه تماشا و پیشرفت شما (آثار کاملاً دیده‌شده با ✅ مشخص شده‌اند).",
+                f"◉ تعداد آثار ثبت‌شده: <code>{len(entries)}</code>",
             ],
-            "برای بازگشت سریع به فصل‌ها یا قسمت‌ها روی هر مورد کلیک کنید:",
+            "برای ادامه یا بازگشت به صفحه اثر روی هر مورد کلیک کنید:",
         )
     )
+
+
+def _dedupe_watch_history(rows: list[dict]) -> list[dict]:
+    """Keep the most recent watch entry per unique `slug` while preserving newest-first order."""
+    seen: set[str] = set()
+    out: list[dict] = []
+    for r in rows:
+        s = r.get("slug") or ""
+        if s and s not in seen:
+            seen.add(s)
+            out.append(r)
+    return out
+
+
+async def _load_follow_view(uid: int) -> list[tuple[dict, bool]]:
+    follows = await db.movie_list_follows(uid)
+    out: list[tuple[dict, bool]] = []
+    for row in follows:
+        wset = await db.movie_watched_set(uid, row["slug"])
+        done = service.is_title_complete(wset, row.get("seasons") or ())
+        out.append((row, done))
+    return out
+
+
+async def _load_watch_view(uid: int) -> list[tuple[dict, bool]]:
+    raw = await db.movie_watch_history(uid, limit=60)
+    unique = _dedupe_watch_history(raw)[:20]
+    out: list[tuple[dict, bool]] = []
+    for row in unique:
+        wset = await db.movie_watched_set(uid, row["slug"])
+        done = service.is_title_complete(wset, row.get("seasons") or ())
+        out.append((row, done))
+    return out
 
 
 # ---------- Entry & Reply Handlers ----------
@@ -312,7 +848,9 @@ def _watch_list_html(entries: list[service.WatchEntry]) -> str:
 async def _show_menu(message: Message, state: FSMContext) -> None:
     await clear_state(state)
     await state.set_state(MoviesSG.menu)
-    await message.answer(_entry_card_html(), reply_markup=movies_menu_kb(), parse_mode="HTML")
+    mode = await _version_mode(_uid_from(message))
+    await message.answer("🎬 فیلم و سریال — راهنما و انتخاب نسخه در کارت زیر است.", reply_markup=movies_menu_kb())
+    await message.answer(_entry_card_html(mode), reply_markup=_search_discover_kb(mode), parse_mode="HTML")
 
 
 register_back(MoviesSG.menu, core_back)
@@ -326,39 +864,98 @@ async def open_tool(message: Message, state: FSMContext) -> None:
 
 
 @router.message(StateFilter(MoviesSG.menu, MoviesSG.search, MoviesSG.request), F.text == BTN_SEARCH)
+async def _search_menu_kb(uid: int, mode: str) -> InlineKeyboardMarkup:
+    recent = await db.movie_search_list(uid)
+    rows = [[InlineKeyboardButton(text="🕘 " + row["query"][:55], callback_data=f"mv:rh:{row['id']}")]
+            for row in recent]
+    if recent:
+        rows.append([InlineKeyboardButton(text="🗑 پاک کردن تاریخچه", callback_data="mv:rh:clear")])
+    rows.extend(_search_discover_kb(mode).inline_keyboard)
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+def _search_intro(mode: str, has_history: bool) -> str:
+    return with_signature(step_card("🔍", "جستجوی فیلم، سریال و انیمه", [
+        _version_line(mode),
+        "نام اثر را فارسی، انگلیسی یا فینگلیش بفرستید؛ نتیجه‌ها و اطلاعات آن را می‌بینید.",
+        "مثال: <code>Interstellar</code> یا <code>بریکینگ بد</code>",
+        "🕘 آخرین جستجوها: برای تکرار، نام ذخیره‌شده را بزنید." if has_history else "هنوز جستجویی ذخیره نشده است.",
+        "در «جستجوی پیشرفته و فیلترها» می‌توانید نوع، ژانر و سال را انتخاب کنید.",
+    ], "نام اثر را بفرستید یا یکی از دکمه‌های زیر را بزنید:"))
+
+
 async def pick_search(message: Message, state: FSMContext) -> None:
     await state.set_state(MoviesSG.search)
+    mode = await _version_mode(_uid_from(message))
+    kb = await _search_menu_kb(_uid_from(message), mode)
     await message.answer(
-        with_signature(
-            step_card(
-                "🔍",
-                "جستجوی فیلم، سریال و انیمه",
-                [
-                    "◈ نام فیلم، سریال یا انیمه مورد نظر خود را به فارسی یا انگلیسی بنویسید.",
-                    "◉ مثال: <code>اتک آن تایتان</code>، <code>Attack on Titan</code> یا <code>Interstellar</code>",
-                ],
-                "عنوان مورد نظر را تایپ و ارسال کنید:",
-            )
-        ),
-        reply_markup=movies_menu_kb(),
+        _search_intro(mode, any((b.callback_data or "").startswith("mv:rh:") for row in kb.inline_keyboard for b in row)),
+        reply_markup=kb,
         parse_mode="HTML",
     )
+
+
+@router.callback_query(F.data.in_({"mv:search", "mv:recent"}))
+async def cb_search_start(call: CallbackQuery, state: FSMContext) -> None:
+    await call.answer()
+    await state.set_state(MoviesSG.search)
+    mode = await _version_mode(_uid_from(call))
+    kb = await _search_menu_kb(_uid_from(call), mode)
+    await _edit_card_or_send(call.message, _search_intro(mode, any(
+        (b.callback_data or "").startswith("mv:rh:") for row in kb.inline_keyboard for b in row)), reply_markup=kb)
+
+
+@router.callback_query(F.data == "mv:rh:clear")
+async def cb_clear_search_history(call: CallbackQuery, state: FSMContext) -> None:
+    await db.movie_search_clear(_uid_from(call))
+    await cb_search_start(call, state)
+
+
+@router.callback_query(F.data.startswith("mv:rh:"))
+async def cb_recent_search(call: CallbackQuery, state: FSMContext) -> None:
+    raw = (call.data or "").rsplit(":", 1)[-1]
+    query = await db.movie_search_get(_uid_from(call), int(raw)) if raw.isdigit() else None
+    if not query:
+        await call.answer("این جستجو دیگر در تاریخچهٔ شما نیست؛ نام اثر را بنویسید.", show_alert=True)
+        return
+    await call.answer("در حال جستجو…")
+    if call.message:
+        await _begin_search(call.message, _uid_from(call), query, state)
+
+
+@router.callback_query(F.data.startswith("mv:ver:"))
+async def cb_choose_version(call: CallbackQuery, state: FSMContext) -> None:
+    code = (call.data or "").rsplit(":", 1)[-1]
+    if code not in ("u", "c"):
+        await call.answer("یکی از دو نسخه را انتخاب کنید.")
+        return
+    mode, label = _CENSORSHIP_CODE_MAP[code]
+    uid = _uid_from(call)
+    await db.pref_set(uid, "movie_version", mode)
+    data = await state.get_data()
+    await state.update_data(movie_snapshot=None, pending_movie_query=None)
+    await state.set_state(MoviesSG.search)
+    await call.answer(label)
+    if data.get("pending_movie_query") and call.message:
+        await _perform_search(call.message, uid, data["pending_movie_query"], state=state)
+    else:
+        await _edit_card_or_send(call.message, _entry_card_html(mode), reply_markup=_search_discover_kb(mode))
 
 
 @router.message(StateFilter(MoviesSG.menu, MoviesSG.search, MoviesSG.request), F.text == BTN_REQUEST)
 async def pick_request_archive(message: Message, state: FSMContext) -> None:
     await state.set_state(MoviesSG.request)
+    reqs = await db.movie_list_requests(_uid_from(message), limit=5)
+    lines = [
+        "◈ اگر فیلم، سریال یا انیمه‌ای را پیدا نکردید یا نسخه دوبله/زیرنویس آن را می‌خواهید، نام آن را ارسال کنید.",
+    ]
+    if reqs:
+        lines.append("")
+        lines.append("📋 <b>آخرین درخواست‌های ثبت‌شده شما:</b>")
+        for r in reqs[:3]:
+            lines.append(f"  ▸ {html.escape(r['query'])}")
     await message.answer(
-        with_signature(
-            step_card(
-                "➕",
-                "درخواست افزودن به آرشیو",
-                [
-                    "◈ اگر فیلم، سریال یا انیمه خاصی در آرشیو نبود، نام آن را بنویسید تا در صف بررسی و افزودن ثبت شود.",
-                ],
-                "نام اثر درخواستی را ارسال کنید:",
-            )
-        ),
+        with_signature(step_card("➕", "درخواست افزودن به آرشیو", lines, "نام اثر درخواستی را ارسال کنید:")),
         reply_markup=movies_menu_kb(),
         parse_mode="HTML",
     )
@@ -367,59 +964,218 @@ async def pick_request_archive(message: Message, state: FSMContext) -> None:
 @router.message(StateFilter(MoviesSG.menu, MoviesSG.search, MoviesSG.request), F.text == BTN_FOLLOW)
 async def pick_follow_tracker(message: Message, state: FSMContext) -> None:
     await state.set_state(MoviesSG.menu)
-    items = service.get_followed(_uid_from(message))
+    items = await _load_follow_view(_uid_from(message))
     await message.answer(_follow_list_html(items), reply_markup=_follow_list_kb(items), parse_mode="HTML")
 
 
 @router.message(StateFilter(MoviesSG.menu, MoviesSG.search, MoviesSG.request), F.text == BTN_WATCHED)
 async def pick_watch_history(message: Message, state: FSMContext) -> None:
     await state.set_state(MoviesSG.menu)
-    entries = service.get_watch_history(_uid_from(message))
+    entries = await _load_watch_view(_uid_from(message))
     await message.answer(_watch_list_html(entries), reply_markup=_watch_list_kb(entries), parse_mode="HTML")
 
 
-@router.message(MoviesSG.search, F.text, ~F.text.in_(MENU_TEXTS | _MOVIE_MENU_BTNS))
-async def receive_search_query(message: Message) -> None:
-    query = (message.text or "").strip()
-    if not query:
-        await message.answer("⚠️ لطفاً نام یک فیلم، سریال یا انیمه را وارد کنید.", parse_mode="HTML")
+_SUGGESTION_CACHE: dict[str, str] = {}
+
+
+def _suggestion_token(target: str) -> str:
+    """Store a suggested search target behind a short callback token (<=64-byte callback_data)."""
+    token = hashlib.sha1(target.encode("utf-8")).hexdigest()[:10]
+    _SUGGESTION_CACHE[token] = target
+    if len(_SUGGESTION_CACHE) > 256:
+        for old_key in list(_SUGGESTION_CACHE)[:64]:
+            _SUGGESTION_CACHE.pop(old_key, None)
+    return token
+
+
+def _suggestion_kb(query: str, *, limit: int = 4) -> InlineKeyboardMarkup | None:
+    """Build friendly tap-to-search suggestions (Persian/English/Finglish aware, live-pool based)."""
+    try:
+        suggestions = service.suggest_search_queries(query, limit=limit + 2)
+    except Exception:  # noqa: BLE001 - suggestions are a nicety, never block search
+        return None
+    rows: list[list[InlineKeyboardButton]] = []
+    for label, target in suggestions:
+        if target.startswith("slug:"):
+            slug = target.split(":", 1)[1]
+            cb = f"mv:t:{slug}"
+        else:
+            cb = f"mv:sg:{_suggestion_token(target)}"
+        rows.append([InlineKeyboardButton(text=label[:64], callback_data=cb)])
+        if len(rows) >= limit:
+            break
+    return InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+
+
+async def _perform_search(status: Message, uid: int, query: str, *, state: FSMContext | None = None) -> None:
+    """Run a real live search and render a clean, beginner-friendly result list."""
+    try:
+        await db.movie_search_save(uid, query)
+        filters = await _browse_filters(uid, state)
+        mode = filters.pop("censorship", None)
+        hits = await asyncio.wait_for(service.search_titles(query, limit=6, censorship=mode or ""), timeout=6)
+        hits = service.filter_titles(hits, **filters)
+    except Exception as exc:
+        await _edit_card_or_send(
+            status,
+            format_error_reply("⚠️", "خطا در جستجو", exc),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+                InlineKeyboardButton(text="🔍 جستجوی دوباره", callback_data="mv:search")]]),
+        )
         return
-    hits = service.search_catalog(query)
-    await message.answer(
+
+    if not hits:
+        suggestion_kb = _suggestion_kb(query)
+        rows: list[list[InlineKeyboardButton]] = []
+        filter_plan = service.parse_pro_search_query(query)
+        if filter_plan.is_pure_filter:
+            hint_lines = [
+                "○ با این ترکیب فیلتر در منابع زنده فعلی چیزی پیدا نشد.",
+                "◉ یکی از فیلترها (سال، ژانر یا سانسور) را بردارید تا نتایج بیشتری ببینید:",
+            ]
+            rows.append(
+                [
+                    InlineKeyboardButton(text="🎛️ تغییر فیلترها", callback_data="mv:flt:menu"),
+                    InlineKeyboardButton(text="🔥 همه ترندها", callback_data="mv:trend"),
+                ]
+            )
+        else:
+            hint_lines = [
+                "◈ با املای انگلیسی دقیق‌تر امتحان کنید یا عنوان را به‌عنوان درخواست آرشیو ثبت نمایید.",
+                "◉ چند پیشنهاد برای شروع سریع در پایین آمده است:",
+            ]
+        if suggestion_kb:
+            rows.extend(suggestion_kb.inline_keyboard)
+        hint_lines.insert(0, _version_line(mode or ""))
+        rows.append(
+            [
+                InlineKeyboardButton(text="➕ ثبت درخواست آرشیو", callback_data="mv:req:again"),
+                InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home"),
+            ]
+        )
+        await _edit_card_or_send(
+            status,
+            with_signature(
+                step_card(
+                    "🔎",
+                    f"نتیجه‌ای برای «{html.escape(query[:50])}» پیدا نشد",
+                    hint_lines,
+                )
+            ),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
+        )
+        return
+
+    enriched_rows: list[tuple[service.TitleItem, bool]] = []
+    for it in hits:
+        await db.movie_cache_upsert(it.to_cache_dict())
+        cached_now = await db.movie_cache_get(it.slug)
+        eff_item = service.TitleItem.from_cache_dict(cached_now) if cached_now else it
+        wset = await db.movie_watched_set(uid, eff_item.slug)
+        done = service.is_title_complete(wset, eff_item.seasons)
+        enriched_rows.append((eff_item, done))
+
+    result_kb = _search_results_kb(enriched_rows)
+    suggestion_kb = _suggestion_kb(query)
+    if suggestion_kb:
+        result_kb.inline_keyboard = suggestion_kb.inline_keyboard + result_kb.inline_keyboard
+
+    await _edit_card_or_send(
+        status,
         with_signature(
             step_card(
                 "🔎",
                 f"نتایج جستجو برای «{html.escape(query[:50])}»",
                 [
-                    f"◈ <code>{len(hits)}</code> نتیجه تعاملی پیدا شد.",
-                    "◉ روی هر عنوان کلیک کنید تا فصل‌ها، تریلر و گزینه‌های کیفیت باز شوند.",
+                    _version_line(mode or ""),
+                    f"◈ <code>{len(enriched_rows)}</code> نتیجه پیدا شد — روی اثر دلخواه بزنید:",
                 ],
-                "یک عنوان را انتخاب کنید:",
             )
         ),
-        reply_markup=_search_results_kb(hits),
+        reply_markup=result_kb,
+    )
+
+
+@router.message(MoviesSG.search, F.text, ~F.text.in_(MENU_TEXTS | _MOVIE_MENU_BTNS))
+async def receive_search_query(message: Message, state: FSMContext | None = None) -> None:
+    query = (message.text or "").strip()
+    if not query:
+        await message.answer(
+            step_card("⚠️", "عنوانی وارد نشده است", ["◈ لطفاً نام یک فیلم، سریال یا انیمه را وارد کنید."]),
+            parse_mode="HTML",
+        )
+        return
+
+    uid = _uid_from(message)
+    await _begin_search(message, uid, query[:100], state, new_message=True)
+
+
+async def _begin_search(message: Message, uid: int, query: str, state: FSMContext | None = None,
+                        *, new_message: bool = False) -> None:
+    if state is not None:
+        await state.set_state(MoviesSG.search)
+    plan = service.parse_pro_search_query(query)
+    if plan.censorship:
+        await db.pref_set(uid, "movie_version", plan.censorship)
+    if not await _version_mode(uid):
+        if state is not None:
+            await state.update_data(pending_movie_query=query)
+        await db.movie_search_save(uid, query)
+        await message.answer(step_card("🎬", "نسخه دلخواهتان را انتخاب کنید", [
+            f"برای جستجوی «{html.escape(query[:60])}» ابتدا بگویید کدام نسخه را می‌خواهید.",
+            "نتیجه‌ها و فایل دریافت‌شده مطابق همین انتخاب خواهند بود.",
+        ], "«🔓 بدون سانسور» یا «🛡️ با سانسور» را بزنید:"),
+            reply_markup=InlineKeyboardMarkup(inline_keyboard=[_version_row()]), parse_mode="HTML")
+        return
+    status = message
+    if new_message:
+        status = await message.answer(step_card("🔎", "در حال جستجو…", [
+            f"◈ جستجوی «{html.escape(query[:60])}» در آرشیو فیلم و سریال…"]), parse_mode="HTML")
+    await _perform_search(status, uid, query, state=state)
+
+
+@router.callback_query(F.data.startswith("mv:sg:"))
+async def cb_search_suggestion(call: CallbackQuery, state: FSMContext | None = None) -> None:
+    token = (call.data or "").split(":", 2)[2] if (call.data or "").count(":") >= 2 else ""
+    query = _SUGGESTION_CACHE.get(token, "")
+    if not query:
+        await call.answer("این پیشنهاد منقضی شده است؛ لطفاً نام اثر را دوباره بنویسید.", show_alert=True)
+        return
+    await call.answer("در حال جستجو…")
+    if call.message is None:
+        return
+    await safe_edit_text(
+        call.message,
+        with_signature(step_card("🔎", "در حال جستجو…", [f"◈ جستجوی «{html.escape(query[:60])}»…"])),
         parse_mode="HTML",
     )
+    await _begin_search(call.message, _uid_from(call), query, state)
+
 
 
 @router.message(MoviesSG.request, F.text, ~F.text.in_(MENU_TEXTS | _MOVIE_MENU_BTNS))
 async def receive_archive_request(message: Message, state: FSMContext) -> None:
     query = (message.text or "").strip()
     if not query:
-        await message.answer("⚠️ لطفاً نام اثر درخواستی را بنویسید.", parse_mode="HTML")
+        await message.answer(
+            step_card("⚠️", "عنوانی وارد نشده است", ["◈ لطفاً نام اثر درخواستی را بنویسید."]),
+            parse_mode="HTML",
+        )
         return
-    req = service.add_archive_request(_uid_from(message), query)
+    uid = _uid_from(message)
+    req_id = await db.movie_add_request(uid, query)
+    await _notify_admin_request(message, uid, query, req_id)
     await state.set_state(MoviesSG.menu)
     await message.answer(
         with_signature(
             step_card(
                 "✅",
-                "ثبت درخواست آرشیو",
+                "درخواست آرشیو ثبت شد",
                 [
-                    f"🎬 <b>عنوان:</b> {html.escape(req.query)}",
-                    f"🕒 <b>زمان ثبت:</b> {html.escape(req.created_at)}",
+                    f"🎬 <b>عنوان:</b> {html.escape(query[:120])}",
+                    f"🔖 <b>شماره پیگیری:</b> <code>#{req_id}</code>",
                     "",
-                    "◉ ✅ درخواست شما ثبت شد و به محض افزوده شدن به آرشیو اطلاع‌رسانی می‌شود.",
+                    "◉ درخواست شما ثبت شد؛ مدیریت آن را بررسی می‌کند.",
                 ],
                 "می‌توانید درخواست دیگری ثبت کنید یا به منوی بخش برگردید:",
             )
@@ -437,9 +1193,208 @@ async def receive_archive_request(message: Message, state: FSMContext) -> None:
 
 
 @router.message(MoviesSG.menu, F.text, ~F.text.in_(MENU_TEXTS | _MOVIE_MENU_BTNS))
-async def quick_search_from_menu(message: Message) -> None:
-    """Allow typing a movie/anime name directly from the Movies menu as a seamless shortcut."""
-    await receive_search_query(message)
+async def quick_search_from_menu(message: Message, state: FSMContext | None = None) -> None:
+    """Allow typing a movie/series/anime name directly from the Movies menu as a seamless shortcut."""
+    await receive_search_query(message, state)
+
+
+# ---------- Helper to Render / Refresh Title Detail Card ----------
+
+
+async def _render_title_card(
+    msg: Message | None,
+    uid: int,
+    item: service.TitleItem,
+    *,
+    send_poster_if_new: bool = False,
+) -> None:
+    if msg is None:
+        return
+    censorship_mode = await _version_mode(uid)
+    following = await db.movie_is_following(uid, item.slug)
+    currently_watching = await db.movie_watching_get(uid, item_key=item.slug) is not None
+    watched_set = await db.movie_watched_set(uid, item.slug)
+    likes, dislikes, user_vote = await db.movie_vote_counts(item.slug, user_id=uid)
+    kb = _title_detail_kb(
+        item,
+        following=following,
+        watched_set=watched_set,
+        likes=likes,
+        dislikes=dislikes,
+        user_vote=user_vote,
+        censorship_mode=censorship_mode,
+        currently_watching=currently_watching,
+    )
+
+    is_photo_msg = bool(getattr(msg, "photo", None))
+    if send_poster_if_new and item.poster_url and not is_photo_msg and hasattr(msg, "answer_photo"):
+        photo_card = with_signature(
+            _title_card_html(
+                item,
+                following=following,
+                watched_set=watched_set,
+                likes=likes,
+                dislikes=dislikes,
+                compact_for_photo=True,
+                censorship_mode=censorship_mode,
+            ),
+            max_len=1024,
+        )
+        try:
+            await msg.answer_photo(
+                item.poster_url,
+                caption=photo_card,
+                reply_markup=kb,
+                parse_mode="HTML",
+            )
+            return
+        except Exception as exc:
+            log.debug("movies poster photo send fallback (%s): %s", item.slug, exc)
+
+    card_html = with_signature(
+        _title_card_html(
+            item,
+            following=following,
+            watched_set=watched_set,
+            likes=likes,
+            dislikes=dislikes,
+            compact_for_photo=is_photo_msg,
+            censorship_mode=censorship_mode,
+        ),
+        max_len=1024 if is_photo_msg else None,
+    )
+    await _edit_card_or_send(msg, card_html, reply_markup=kb, prefer_caption=is_photo_msg)
+
+
+async def _render_season_view(msg: Message | None, uid: int, item: service.TitleItem, season: int, page: int) -> None:
+    if msg is None:
+        return
+    total_eps = item.seasons[season - 1]
+    total_pages = max(1, math.ceil(total_eps / _EPISODES_PER_PAGE))
+    page = max(1, min(page, total_pages))
+    watched_set = await db.movie_watched_set(uid, item.slug)
+    w_cnt, _ = service.season_progress(watched_set, item.seasons, season)
+    done_badge = " ✅" if service.is_season_complete(watched_set, item.seasons, season) else ""
+    card = with_signature(
+        step_card(
+            "📁",
+            f"{html.escape(item.title_fa)} — فصل {season}{done_badge}",
+            [
+                f"◈ <b>تعداد قسمت‌ها:</b> <code>{total_eps}</code> قسمت  |  <b>دیده‌شده:</b> <code>{w_cnt}/{total_eps}</code>",
+                f"📄 <b>صفحه:</b> <code>{page}</code> از <code>{total_pages}</code>",
+            ],
+            "قسمت مورد نظر را انتخاب کنید:",
+        )
+    )
+    kb = _season_episodes_kb(item, season, page, watched_set)
+    await _edit_card_or_send(msg, card, reply_markup=kb, prefer_caption=False)
+
+
+async def _render_episode_delivery_view(
+    msg: Message | None,
+    uid: int,
+    item: service.TitleItem,
+    season: int,
+    ep: int,
+    *,
+    preferred_quality: str = "",
+    censorship_mode: str = "",
+    source_offset: int = 0,
+) -> None:
+    if msg is None:
+        return
+    censorship_mode = censorship_mode if censorship_mode in (service.CENSORSHIP_UNCENSORED, service.CENSORSHIP_CENSORED) else await _version_mode(uid)
+    if not censorship_mode:
+        await _edit_card_or_send(msg, step_card("🎬", "کدام نسخه را می‌خواهید؟", [
+            "برای دریافت فیلم یا قسمت، ابتدا نوع نسخه را مشخص کنید.",
+            "پس از انتخاب، فقط یک منبع مطابق همان نسخه نمایش داده می‌شود.",
+        ], "یکی از دو دکمه زیر را بزنید:"), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            _version_row(prefix=f"mv:cf:{item.slug}:{season}:{ep}"),
+        ]))
+        return
+    all_sources = service.select_episode_sources(item, season, ep)
+    avail_cens = service.available_censorship_modes(all_sources)
+    has_both_cens = (
+        service.CENSORSHIP_UNCENSORED in avail_cens
+        and service.CENSORSHIP_CENSORED in avail_cens
+    )
+    filtered_sources = service.filter_sources_by_censorship(all_sources, censorship_mode)
+    effective_mode = censorship_mode
+    base_sources = [source for source in filtered_sources if source.is_direct_media]
+    # Beginner-first: pick ONE best portal automatically; alternatives stay behind `🔄 تغییر منبع`.
+    portal_name, portal_sources, active_offset, total_portals, _matched = service.select_best_portal_group(
+        base_sources,
+        censorship_pref="all",
+        source_offset=source_offset,
+    )
+    sources = portal_sources or base_sources
+
+    selected_idx = 0
+    if sources and preferred_quality:
+        q_norm = service.normalize_quality(preferred_quality)
+        for idx, s in enumerate(sources):
+            if s.quality == q_norm:
+                selected_idx = idx
+                break
+
+    global_selected_idx = 0
+    if sources:
+        sel = sources[selected_idx]
+        for g_idx, g_src in enumerate(all_sources):
+            if g_src == sel:
+                global_selected_idx = g_idx
+                break
+
+    watched_set = await db.movie_watched_set(uid, item.slug)
+    watched = service.is_episode_watched(watched_set, season, ep)
+    ep_title = "نسخه کامل فیلم" if season == 0 else f"فصل {season}، قسمت {ep}"
+    watched_lbl = " ✅" if watched else ""
+
+    lines: list[str] = [
+        _version_line(censorship_mode),
+        f"◈ <b>عنوان:</b> {html.escape(_display_title(item.title_fa, item.title_en))}",
+        f"👁️ <b>وضعیت تماشا:</b> {'دیده‌شده ✅' if watched else 'دیده نشده'}",
+    ]
+
+    if sources:
+        sel = sources[selected_idx]
+        audio_badge = service.audio_badge_label(sel.audio_tag)
+        cens_badge = service.censorship_badge_label(sel.effective_censorship)
+        sz_lbl = service.format_approx_size(sel.size_bytes, sel.size_label)
+        badge_bits = [b for b in (cens_badge, audio_badge) if b]
+        meta_bits = [f"<b>کیفیت:</b> <code>{html.escape(sel.quality or '720p')}</code>"]
+        if sz_lbl:
+            meta_bits.append(f"<b>حجم تقریبی:</b> <code>{html.escape(sz_lbl)}</code>")
+        portal_display = portal_name or service.portal_display_name(sel.mirror or sel.page_url)
+        if portal_display:
+            meta_bits.append(f"<b>منبع:</b> {html.escape(portal_display)}")
+        if badge_bits:
+            lines.append("  |  ".join(badge_bits))
+        lines.append("◉ " + "  |  ".join(meta_bits))
+        lines.append("")
+        lines.append("◉ روش دریافت در تلگرام را انتخاب کنید (تا ۵۰۰ مگابایت ارسال مستقیم):")
+        prompt = "«🎬 پخش ویدیو» یا «📁 فایل دانلود» را انتخاب کنید:"
+    else:
+        lines.append("")
+        lines.append("○ فایل قابل دریافت برای نسخه انتخابی این قسمت پیدا نشد؛ نسخه دیگری خودکار جایگزین نمی‌شود.")
+        lines.append("◉ می‌توانید درخواست آرشیو ثبت نمایید یا تیک دیده‌شده را دستی بزنید.")
+        prompt = "گزینه دلخواه را انتخاب کنید:"
+
+    card = with_signature(step_card("🎞️", f"{html.escape(item.title_fa)} — {ep_title}{watched_lbl}", lines, prompt))
+    kb = _episode_delivery_kb(
+        item,
+        season,
+        ep,
+        sources=sources,
+        selected_idx=selected_idx,
+        watched=watched,
+        global_selected_idx=global_selected_idx,
+        censorship_mode=effective_mode,
+        has_both_censorship=has_both_cens,
+        total_portals=total_portals,
+        source_offset=active_offset,
+    )
+    await _edit_card_or_send(msg, card, reply_markup=kb, prefer_caption=False)
 
 
 # ---------- Inline Callbacks (100% Bound, Zero Hollow Callbacks) ----------
@@ -449,173 +1404,455 @@ async def quick_search_from_menu(message: Message) -> None:
 async def cb_movies_home(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer()
     await state.set_state(MoviesSG.menu)
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            _entry_card_html(),
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text="🔔 لیست دنبال کردن", callback_data="mv:fl"), InlineKeyboardButton(text="👁️ دیده‌شده‌ها", callback_data="mv:wh")]]
+    mode = await _version_mode(_uid_from(call))
+    await _edit_card_or_send(call.message, _entry_card_html(mode), reply_markup=_search_discover_kb(mode))
+
+
+_TRENDING_PER_PAGE = 8
+
+
+async def _render_trending_list(
+    msg: Message | None,
+    uid: int,
+    *,
+    kind: str | None = None,
+    genre: str | None = None,
+    min_year: int | None = None,
+    censorship: str | None = None,
+    heading_suffix: str = "",
+    page: int = 1,
+    year_spec: str | None = None,
+    state: FSMContext | None = None,
+) -> None:
+    if msg is None:
+        return
+    page = max(1, int(page))
+    try:
+        filters = {"kind": kind, "genre": genre, "min_year": min_year,
+                   "year_spec": year_spec, "censorship": censorship}
+        state_data = await state.get_data() if state is not None else {}
+        snapshot = state_data.get("movie_snapshot") or {}
+        if page > 1 and snapshot.get("filters") == filters:
+            pool = [service.TitleItem.from_cache_dict(item) for item in snapshot["items"]]
+        else:
+            pool, _total = await service.fetch_trending_page(**filters, page=1, per_page=240)
+            if state is not None:
+                await state.update_data(movie_snapshot={"filters": filters, "items": [item.to_cache_dict() for item in pool]})
+        start = (page - 1) * _TRENDING_PER_PAGE
+        fetched = pool[start:start + _TRENDING_PER_PAGE + 1]
+    except Exception as exc:
+        await _edit_card_or_send(msg, format_error_reply("⚠️", "خطا در دریافت محبوب‌ها", exc), prefer_caption=False)
+        return
+
+    has_next = len(fetched) > _TRENDING_PER_PAGE
+    items = fetched[:_TRENDING_PER_PAGE]
+
+    if not items:
+        await _edit_card_or_send(
+            msg,
+            with_signature(
+                step_card(
+                    "🔥",
+                    f"محبوب‌ها و ترندها{heading_suffix}",
+                    [
+                        _version_line(censorship or ""),
+                        "○ موردی با فیلتر انتخابی در لیست زنده فعلی پیدا نشد.",
+                        "◉ فیلتر دیگری انتخاب کنید یا همه ترندها را ببینید.",
+                    ],
+                )
             ),
-            parse_mode="HTML",
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[
+                    [
+                        InlineKeyboardButton(text="🎭 تغییر فیلتر", callback_data="mv:flt:menu"),
+                        InlineKeyboardButton(text="🔥 همه ترندها", callback_data="mv:trend"),
+                    ],
+                    [InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")],
+                ]
+            ),
+            prefer_caption=False,
         )
+        return
+
+    enriched_rows: list[tuple[service.TitleItem, bool]] = []
+    for it in items:
+        await db.movie_cache_upsert(it.to_cache_dict())
+        cached_now = await db.movie_cache_get(it.slug)
+        eff_item = service.TitleItem.from_cache_dict(cached_now) if cached_now else it
+        wset = await db.movie_watched_set(uid, eff_item.slug)
+        done = service.is_title_complete(wset, eff_item.seasons)
+        enriched_rows.append((eff_item, done))
+
+    filter_bits: list[str] = []
+    if kind:
+        filter_bits.append(f"نوع: <b>{html.escape(kind)}</b>")
+    if genre:
+        g_fa = dict(service.GENRE_FILTER_CODES).get(genre, genre)
+        filter_bits.append(f"ژانر: <b>{html.escape(g_fa)}</b>")
+    if year_spec:
+        filter_bits.append(f"سال: <b>{html.escape(service.year_spec_label(year_spec))}</b>")
+    elif min_year:
+        filter_bits.append(f"از سال: <code>{min_year}</code>")
+    if censorship:
+        c_lbl = service.censorship_badge_label(censorship)
+        if c_lbl:
+            filter_bits.append(c_lbl)
+
+    lines = [
+        _version_line(censorship or ""),
+        "اینجا عنوان‌های محبوب و تازه را می‌بینید؛ برای دیدن اطلاعات و دریافت، نام یک اثر را بزنید.",
+        "نسخه انتخابی پس از باز کردن عنوان بررسی می‌شود؛ فقط فایل مطابق همان نسخه قابل دریافت است.",
+        f"◈ <code>{len(pool)}</code> عنوان بدون تکرار در این فهرست:",
+    ]
+    if filter_bits:
+        lines.append("🎛️ <b>فیلتر فعال:</b> " + "  |  ".join(filter_bits))
+    lines.append(f"📄 <b>صفحه:</b> <code>{page}</code>")
+
+    pag_row: list[InlineKeyboardButton] = []
+    if page > 1:
+        pag_row.append(InlineKeyboardButton(text="◀️ صفحه قبل", callback_data=f"mv:tr:{page - 1}"))
+    if has_next:
+        pag_row.append(InlineKeyboardButton(text="▶️ صفحه بعد", callback_data=f"mv:tr:{page + 1}"))
+    # Quick split into Movies / Series / Anime (explicit and one tap away)
+    split_row = [
+        InlineKeyboardButton(text="🎬 فیلم‌های ترند", callback_data="mv:flt:k:m"),
+        InlineKeyboardButton(text="📺 سریال‌های ترند", callback_data="mv:flt:k:s"),
+        InlineKeyboardButton(text="🎌 انیمه‌های ترند", callback_data="mv:flt:k:a"),
+    ]
+
+    await _edit_card_or_send(
+        msg,
+        with_signature(
+            step_card(
+                "🔥",
+                f"محبوب‌ها و ترندها{heading_suffix}",
+                lines,
+                "روی اثر دلخواه بزنید، صفحه را عوض کنید یا فیلتر را تغییر دهید:",
+            )
+        ),
+        reply_markup=_trending_results_kb(enriched_rows, extra_rows=[_version_row(censorship or ""), split_row]
+                                         + ([pag_row] if pag_row else [])
+                                         + [[InlineKeyboardButton(text="🔄 دریافت فهرست تازه", callback_data="mv:refresh")]]),
+        prefer_caption=False,
+    )
+
+
+@router.callback_query(F.data == "mv:trend")
+async def cb_trending(call: CallbackQuery, state: FSMContext | None = None) -> None:
+    await call.answer("در حال دریافت محبوب‌ها و ترندها…")
+    uid = _uid_from(call)
+    filters = await _browse_filters(uid, state)
+    await _render_trending_list(call.message, uid, **filters, state=state)
+
+
+@router.callback_query(F.data.regexp(r"^mv:tr:\d+$"))
+async def cb_trending_page(call: CallbackQuery, state: FSMContext | None = None) -> None:
+    parts = call.data.split(":")
+    page = int(parts[2]) if len(parts) >= 3 and parts[2].isdigit() else 1
+    await call.answer(f"صفحه {page}")
+    uid = _uid_from(call)
+    await _render_trending_list(call.message, uid, **await _browse_filters(uid, state), page=page, state=state)
+
+
+@router.callback_query(F.data == "mv:refresh")
+async def cb_refresh_trending(call: CallbackQuery, state: FSMContext) -> None:
+    service._trigger_background_trending_refresh()
+    await state.update_data(movie_snapshot=None)
+    await call.answer("فهرست موجود باز شد؛ عنوان‌های تازه در پس‌زمینه دریافت می‌شوند.")
+    uid = _uid_from(call)
+    await _render_trending_list(call.message, uid, **await _browse_filters(uid, state), state=state)
+
+
+@router.callback_query(F.data.startswith("mv:flt:"))
+async def cb_filter(call: CallbackQuery, state: FSMContext | None = None) -> None:
+    parts = call.data.split(":")
+    action = parts[2] if len(parts) >= 3 else "menu"
+    uid = _uid_from(call)
+    filters = await _browse_filters(uid, state)
+    val = parts[3] if len(parts) >= 4 else ""
+    if action == "k" and val in _KIND_CODE_MAP:
+        filters["kind"] = _KIND_CODE_MAP[val][0]
+    elif action == "g" and (val == "all" or val in dict(service.GENRE_FILTER_CODES)):
+        filters["genre"] = None if val == "all" else val
+    elif action == "y" and (val == "all" or val in dict(service.YEAR_FILTER_SPECS) or val.isdigit()):
+        filters["year_spec"] = None if val == "all" else (f"e{val}" if val.isdigit() else val)
+    elif action == "c" and val in ("u", "c"):
+        filters["censorship"] = _CENSORSHIP_CODE_MAP[val][0]
+        await db.pref_set(uid, "movie_version", filters["censorship"])
+    elif action == "clear":
+        filters = {"censorship": await _version_mode(uid) or None}
+    elif action not in ("menu", "genres", "years", "apply"):
+        await call.answer("گزینه را دوباره از دکمه‌های همین صفحه انتخاب کنید.")
+        return
+    if state is not None:
+        await state.update_data(movie_filters=filters, movie_snapshot=None)
+    if action in ("apply", "k"):
+        await call.answer("فیلترها اعمال شدند")
+        await _render_trending_list(call.message, uid, **filters, state=state)
+        return
+    if action in ("menu", "genres", "years", "g", "y", "c", "clear"):
+        await call.answer()
+        await _edit_card_or_send(
+            call.message,
+            with_signature(
+                step_card(
+                    "🎭",
+                    "جستجوی پیشرفته: نوع + ژانر + سال + نسخه",
+                    [
+                        "با ترکیب انتخاب‌ها، فهرست دلخواهتان را بسازید. انتخاب سال، ژانر یا نسخه بقیه انتخاب‌ها را نگه می‌دارد.",
+                        _version_line(filters.get("censorship") or ""),
+                        f"نوع: {html.escape(filters.get('kind') or 'همه')} | ژانر: {html.escape(dict(service.GENRE_FILTER_CODES).get(filters.get('genre'), 'همه'))} | سال: {html.escape(service.year_spec_label(filters.get('year_spec')) or 'همه')}",
+                        "مثال: فیلم + اکشن + ۲۰۲۵ + بدون سانسور؛ سپس «نمایش نتایج» را بزنید.",
+                    ],
+                    "انتخاب‌ها را تنظیم کنید و «✅ نمایش نتایج» را بزنید:",
+                )
+            ),
+            reply_markup=_filter_menu_kb(filters, panel=action if action in ("genres", "years") else "main"),
+            prefer_caption=False,
+        )
+        return
 
 
 @router.callback_query(F.data == "mv:req:again")
 async def cb_request_again(call: CallbackQuery, state: FSMContext) -> None:
     await call.answer("نام اثر جدید را ارسال کنید.")
     await state.set_state(MoviesSG.request)
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            with_signature(
-                step_card(
-                    "➕",
-                    "درخواست جدید افزودن به آرشیو",
-                    ["◈ نام فیلم، سریال یا انیمه بعدی را در چت بنویسید."],
-                )
-            ),
-            reply_markup=InlineKeyboardMarkup(
-                inline_keyboard=[[InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")]]
-            ),
-            parse_mode="HTML",
-        )
+    await _edit_card_or_send(
+        call.message,
+        with_signature(
+            step_card(
+                "➕",
+                "درخواست جدید افزودن به آرشیو",
+                ["◈ نام فیلم، سریال یا انیمه بعدی را در چت بنویسید."],
+            )
+        ),
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")]]
+        ),
+        prefer_caption=False,
+    )
+
+
+@router.callback_query(F.data.startswith("mv:rq:"))
+async def cb_quick_request(call: CallbackQuery) -> None:
+    slug = call.data.split(":", 2)[2]
+    item = await _load_title(slug)
+    q = _display_title(item.title_fa, item.title_en) if item else slug
+    uid = _uid_from(call)
+    req_id = await db.movie_add_request(uid, q)
+    await _notify_admin_request(call.message, uid, q, req_id)
+    await call.answer(f"درخواست آرشیو #{req_id} ثبت شد ✅", show_alert=True)
 
 
 @router.callback_query(F.data.startswith("mv:t:"))
 async def cb_title_detail(call: CallbackQuery) -> None:
+    await call.answer("در حال بارگذاری اطلاعات اثر…")
     slug = call.data.split(":", 2)[2]
-    item = service.get_title(slug)
+    item = await _load_title(slug)
     if not item:
-        await call.answer("این عنوان در کاتالوگ پیدا نشد.", show_alert=True)
-        return
-    await call.answer()
-    following = service.is_following(_uid_from(call), slug)
-    if call.message:
-        await safe_edit_text(
+        await _edit_card_or_send(
             call.message,
-            _title_card_html(item, following=following),
-            reply_markup=_title_detail_kb(item, following=following),
-            parse_mode="HTML",
+            step_card("⚠️", "این عنوان در حافظه پیدا نشد", ["◈ لطفاً نام اثر را دوباره جستجو کنید."]),
+            reply_markup=InlineKeyboardMarkup(
+                inline_keyboard=[[InlineKeyboardButton(text="🔙 بازگشت", callback_data="mv:home")]]
+            ),
+            prefer_caption=False,
         )
+        return
+
+    # Show the screen immediately; portal/metadata work only updates the cache in the background.
+    needs_enrich = (
+        not item.plot_fa
+        or (item.kind in ("سریال", "انیمه") and not item.seasons)
+        or not any(s.is_direct_media for s in item.sources)
+    )
+    if needs_enrich:
+        from modules.movies.runtime import start_enrichment
+        start_enrichment(item, await _version_mode(_uid_from(call)))
+
+    await _render_title_card(call.message, _uid_from(call), item)
+
+
+@router.callback_query(F.data.startswith("mv:tv:"))
+async def cb_title_version(call: CallbackQuery) -> None:
+    parts = (call.data or "").split(":")
+    if len(parts) != 4 or parts[3] not in ("u", "c"):
+        await call.answer("یکی از دو نسخه را انتخاب کنید.")
+        return
+    mode, label = _CENSORSHIP_CODE_MAP[parts[3]]
+    await db.pref_set(_uid_from(call), "movie_version", mode)
+    await call.answer(label)
+    item = await _load_title(parts[2])
+    if item:
+        await _render_title_card(call.message, _uid_from(call), item)
+
+
+@router.callback_query(F.data.startswith("mv:reload:"))
+async def cb_reload_title(call: CallbackQuery) -> None:
+    await call.answer("اطلاعات موجود باز می‌شود؛ نسخه‌های تازه در پس‌زمینه بررسی می‌شوند.")
+    item = await _load_title((call.data or "").split(":", 2)[2])
+    if item:
+        from modules.movies.runtime import start_enrichment
+        start_enrichment(item, await _version_mode(_uid_from(call)))
+        await _render_title_card(call.message, _uid_from(call), item)
+
+
+@router.callback_query(F.data.startswith("mv:lk:"))
+async def cb_vote_like(call: CallbackQuery) -> None:
+    slug = call.data.split(":", 2)[2]
+    item = await _load_title(slug)
+    if not item:
+        await call.answer("این عنوان پیدا نشد.", show_alert=True)
+        return
+    uid = _uid_from(call)
+    _, _, new_vote = await db.movie_vote_toggle(uid, slug, 1)
+    await call.answer("رأی مثبت شما ثبت شد 👍" if new_vote == 1 else "رأی مثبت شما برداشته شد")
+    await _render_title_card(call.message, uid, item, send_poster_if_new=False)
+
+
+@router.callback_query(F.data.startswith("mv:dk:"))
+async def cb_vote_dislike(call: CallbackQuery) -> None:
+    slug = call.data.split(":", 2)[2]
+    item = await _load_title(slug)
+    if not item:
+        await call.answer("این عنوان پیدا نشد.", show_alert=True)
+        return
+    uid = _uid_from(call)
+    _, _, new_vote = await db.movie_vote_toggle(uid, slug, -1)
+    await call.answer("رأی منفی شما ثبت شد 👎" if new_vote == -1 else "رأی منفی شما برداشته شد")
+    await _render_title_card(call.message, uid, item, send_poster_if_new=False)
 
 
 @router.callback_query(F.data.startswith("mv:f:"))
 async def cb_toggle_follow(call: CallbackQuery) -> None:
     slug = call.data.split(":", 2)[2]
-    item = service.get_title(slug)
+    item = await _load_title(slug)
     if not item:
         await call.answer("این عنوان پیدا نشد.", show_alert=True)
         return
-    now_following = service.toggle_follow(_uid_from(call), slug)
+    uid = _uid_from(call)
+    now_following = await db.movie_follow_toggle(
+        uid,
+        slug,
+        title_fa=item.title_fa,
+        title_en=item.title_en,
+        kind=item.kind,
+    )
     await call.answer("به لیست دنبال کردن اضافه شد 🔔" if now_following else "از لیست دنبال کردن حذف شد 🔕")
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            _title_card_html(item, following=now_following),
-            reply_markup=_title_detail_kb(item, following=now_following),
-            parse_mode="HTML",
-        )
-
-
-@router.callback_query(F.data.startswith("mv:tr:"))
-async def cb_trailer_preview(call: CallbackQuery) -> None:
-    parts = call.data.split(":", 3)
-    slug = parts[2]
-    season = int(parts[3]) if len(parts) == 4 and parts[3].isdigit() else 0
-    item = service.get_title(slug)
-    if not item:
-        await call.answer("تریلر در دسترس نیست.", show_alert=True)
-        return
-    await call.answer("پیش‌نمایش تریلر آماده شد 🎬")
-    scope_fa = f"فصل {season}" if season > 0 else "معرفی کلی اثر"
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            with_signature(
-                step_card(
-                    "🎬",
-                    f"تریلر {html.escape(item.title_fa)} — {scope_fa}",
-                    [
-                        f"◈ <b>عنوان انگلیسی:</b> {bidi_safe(html.escape(item.title_en))}",
-                        f"⏱ <b>مدت تریلر:</b> <code>{html.escape(item.trailer_duration)}</code>  |  <b>کیفیت:</b> <code>1080p Preview</code>",
-                        "",
-                        f"📝 {html.escape(item.trailer_summary)}",
-                        "○ حالت پیش‌نمایش: پخش ویدیو در نسخه سرور با فایل واقعی فعال می‌شود.",
-                    ],
-                )
-            ),
-            reply_markup=_trailer_kb(slug, season),
-            parse_mode="HTML",
-        )
+    await _render_title_card(call.message, uid, item, send_poster_if_new=False)
 
 
 @router.callback_query(F.data.startswith("mv:s:"))
 async def cb_season_episodes(call: CallbackQuery) -> None:
+    await call.answer()
     parts = call.data.split(":", 4)
     slug = parts[2]
     season = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 1
     page = int(parts[4]) if len(parts) >= 5 and parts[4].isdigit() else 1
-    item = service.get_title(slug)
+    item = await _load_title(slug)
+    if not item or season < 1 or season > len(item.seasons):
+        return
+    await _render_season_view(call.message, _uid_from(call), item, season, page)
+
+
+@router.callback_query(F.data.startswith("mv:ms:"))
+async def cb_mark_season_watched(call: CallbackQuery) -> None:
+    parts = call.data.split(":", 3)
+    slug = parts[2]
+    season = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 1
+    item = await _load_title(slug)
     if not item or season < 1 or season > len(item.seasons):
         await call.answer("فصل مورد نظر پیدا نشد.", show_alert=True)
         return
-    await call.answer()
+    uid = _uid_from(call)
+    watched_set = await db.movie_watched_set(uid, slug)
     total_eps = item.seasons[season - 1]
-    total_pages = max(1, math.ceil(total_eps / _EPISODES_PER_PAGE))
-    page = max(1, min(page, total_pages))
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            with_signature(
-                step_card(
-                    "📁",
-                    f"{html.escape(item.title_fa)} — فصل {season}",
-                    [
-                        f"◈ <b>تعداد قسمت‌های فصل {season}:</b> <code>{total_eps}</code> قسمت",
-                        f"📄 <b>صفحه:</b> <code>{page}</code> از <code>{total_pages}</code>",
-                    ],
-                    "قسمت مورد نظر را انتخاب کنید یا تریلر این فصل را ببینید:",
-                )
-            ),
-            reply_markup=_season_episodes_kb(item, season, page),
-            parse_mode="HTML",
-        )
+    already_complete = service.is_season_complete(watched_set, item.seasons, season)
+    if already_complete:
+        for ep in range(1, total_eps + 1):
+            await db.movie_unmark_watched(uid, slug, season, ep)
+        await call.answer(f"تیک دیده‌شده کل فصل {season} برداشته شد")
+    else:
+        for ep in range(1, total_eps + 1):
+            await db.movie_mark_watched(uid, slug, season, ep)
+        await call.answer(f"تمام {total_eps} قسمت فصل {season} دیده‌شده ثبت شد ✅")
+    await _render_season_view(call.message, uid, item, season, 1)
 
 
 @router.callback_query(F.data.startswith("mv:e:"))
-async def cb_episode_qualities(call: CallbackQuery) -> None:
+async def cb_episode_delivery(call: CallbackQuery) -> None:
+    await call.answer()
     parts = call.data.split(":", 4)
     slug = parts[2]
     season = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
     ep = int(parts[4]) if len(parts) >= 5 and parts[4].isdigit() else 0
-    item = service.get_title(slug)
+    item = await _load_title(slug)
     if not item:
-        await call.answer("این مورد پیدا نشد.", show_alert=True)
         return
-    await call.answer()
-    ep_title = "نسخه کامل فیلم" if season == 0 else f"فصل {season}، قسمت {ep}"
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            with_signature(
-                step_card(
-                    "🎞️",
-                    f"{html.escape(item.title_fa)} — {ep_title}",
-                    [
-                        f"◈ <b>اثر:</b> {bidi_safe(html.escape(item.title_en))}",
-                        f"◉ <b>وضعیت زیرنویس:</b> فارسی چسبیده + نسخه اصلی",
-                    ],
-                    "کیفیت مورد نظر را انتخاب کنید:",
-                )
-            ),
-            reply_markup=_quality_kb(slug, season, ep),
-            parse_mode="HTML",
-        )
+    if not item.is_movie and (season < 1 or season > len(item.seasons) or ep < 1 or ep > item.seasons[season - 1]):
+        return
+    await _render_episode_delivery_view(call.message, _uid_from(call), item, season, ep)
+
+
+@router.callback_query(F.data.startswith("mv:src:"))
+async def cb_change_source(call: CallbackQuery) -> None:
+    parts = call.data.split(":", 6)
+    if len(parts) < 6:
+        await call.answer("منبع انتخابی معتبر نیست.", show_alert=True)
+        return
+    slug = parts[2]
+    season = int(parts[3]) if parts[3].isdigit() else 0
+    ep = int(parts[4]) if parts[4].isdigit() else 0
+    offset = int(parts[5]) if parts[5].isdigit() else 0
+    c_code = parts[6] if len(parts) >= 7 else "a"
+    cens_mode, _ = _CENSORSHIP_CODE_MAP.get(c_code, ("all", "همه"))
+    await call.answer("منبع بعدی بررسی شد…")
+    item = await _load_title(slug)
+    if not item:
+        return
+    await _render_episode_delivery_view(
+        call.message,
+        _uid_from(call),
+        item,
+        season,
+        ep,
+        censorship_mode=cens_mode,
+        source_offset=offset,
+    )
+
+
+@router.callback_query(F.data.startswith("mv:cf:"))
+async def cb_filter_censorship(call: CallbackQuery) -> None:
+    parts = call.data.split(":", 5)
+    if len(parts) < 6:
+        await call.answer("فیلتر انتخابی معتبر نیست.", show_alert=True)
+        return
+    slug = parts[2]
+    season = int(parts[3]) if parts[3].isdigit() else 0
+    ep = int(parts[4]) if parts[4].isdigit() else 0
+    c_code = parts[5]
+    if c_code not in ("u", "c"):
+        await call.answer("بدون سانسور یا با سانسور را انتخاب کنید.")
+        return
+    cens_mode, c_lbl = _CENSORSHIP_CODE_MAP.get(c_code, ("all", "همه"))
+    await db.pref_set(_uid_from(call), "movie_version", cens_mode)
+    await call.answer(f"فیلتر: {c_lbl}")
+    item = await _load_title(slug)
+    if not item:
+        return
+    await _render_episode_delivery_view(
+        call.message,
+        _uid_from(call),
+        item,
+        season,
+        ep,
+        censorship_mode=cens_mode,
+    )
 
 
 @router.callback_query(F.data.startswith("mv:q:"))
-async def cb_quality_delivery_preview(call: CallbackQuery) -> None:
-    parts = call.data.split(":", 5)
+async def cb_select_quality(call: CallbackQuery) -> None:
+    parts = call.data.split(":")
     if len(parts) < 6:
         await call.answer("پارامتر کیفیت نامعتبر است.", show_alert=True)
         return
@@ -623,126 +1860,429 @@ async def cb_quality_delivery_preview(call: CallbackQuery) -> None:
     season = int(parts[3]) if parts[3].isdigit() else 0
     ep = int(parts[4]) if parts[4].isdigit() else 0
     qual = parts[5]
-    item = service.get_title(slug)
-    if not item or qual not in _QUALITIES:
-        await call.answer("کیفیت انتخاب‌شده معتبر نیست.", show_alert=True)
+    c_code = parts[6] if len(parts) >= 7 else "a"
+    source_offset = int(parts[7]) if len(parts) >= 8 and parts[7].isdigit() else 0
+    cens_mode, _ = _CENSORSHIP_CODE_MAP.get(c_code, ("all", "همه"))
+    await call.answer(f"کیفیت {qual} انتخاب شد")
+    item = await _load_title(slug)
+    if not item:
+        return
+    await _render_episode_delivery_view(
+        call.message,
+        _uid_from(call),
+        item,
+        season,
+        ep,
+        preferred_quality=qual,
+        censorship_mode=cens_mode,
+        source_offset=source_offset,
+    )
+
+
+@router.callback_query(F.data.startswith("mv:wt:"))
+async def cb_toggle_watched(call: CallbackQuery) -> None:
+    parts = call.data.split(":", 4)
+    slug = parts[2]
+    season = int(parts[3]) if len(parts) >= 4 and parts[3].isdigit() else 0
+    ep = int(parts[4]) if len(parts) >= 5 and parts[4].isdigit() else 0
+    item = await _load_title(slug)
+    if not item:
+        await call.answer("این مورد پیدا نشد.", show_alert=True)
         return
     uid = _uid_from(call)
-    service.record_watch(uid, slug, season, ep, qual)
-    await call.answer(f"نسخه نمایشی [{qual}] آماده شد ✅")
-    loc_fa = "نسخه کامل" if season == 0 else f"فصل {season}، قسمت {ep}"
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            with_signature(
-                step_card(
-                    "📥",
-                    f"آماده‌سازی نسخه نمایشی: {html.escape(item.title_fa)} — {loc_fa} [{qual}]",
-                    [
-                        f"◈ <b>کیفیت انتخابی:</b> <code>{html.escape(qual)}</code>",
-                        "◉ ✅ این مورد در لیست «👁️ فیلم و سریال‌هایی که دیدم» ثبت شد.",
-                        "○ حالت پیش‌نمایش UI: فایل ویدیویی واقعی در این مرحله روی سرور ارسال می‌شود.",
-                    ],
+    now_watched = await db.movie_toggle_watched(uid, slug, season, ep)
+    await call.answer("به عنوان دیده‌شده ثبت شد ✅" if now_watched else "تیک دیده‌شده برداشته شد")
+    # If triggered on movie title card photo, refresh title card; otherwise refresh delivery view
+    if item.is_movie and getattr(call.message, "photo", None):
+        await _render_title_card(call.message, uid, item, send_poster_if_new=False)
+    else:
+        await _render_episode_delivery_view(call.message, uid, item, season, ep)
+
+
+@router.callback_query(F.data.startswith("mv:tr:"))
+async def cb_trailer(call: CallbackQuery) -> None:
+    await call.answer("در حال پیدا کردن تریلر…")
+    parts = (call.data or "").split(":")
+    if len(parts) != 4 or not parts[3].isdigit() or call.message is None:
+        return
+    item = await _load_title(parts[2])
+    season = int(parts[3])
+    if item is None or (season and (item.is_movie or season > len(item.seasons))):
+        return
+    retry = InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="🔄 تلاش دوباره", callback_data=f"mv:tr:{item.slug}:{season}")],
+        [InlineKeyboardButton(text="🔙 بازگشت به اثر", callback_data=f"mv:t:{item.slug}")],
+    ])
+    try:
+        async with job_workdir(call.message, "⏳ تریلر را دریافت می‌کنم؛ ویدیوی آن همین‌جا فرستاده می‌شود.",
+                               user_id=_uid_from(call)) as (workdir, status):
+            result = await run_limited(trailers.fetch_trailer, item, workdir, season=season,
+                                       user_id=_uid_from(call), status_msg=status)
+            label = f"تریلر فصل {service.to_fa_digits(season)}" if season else "تریلر"
+            await send_path(call.message, result.path, display_name=f"{item.slug}_trailer.mp4",
+                            caption=f"🎬 <b>{html.escape(item.title_fa or item.title_en)}</b> — {label}",
+                            kind="video", allow_split=False)
+    except PreviewModeIdle:
+        await call.message.answer(ui_preview_notice_html(), parse_mode="HTML")
+    except Exception as exc:
+        log.warning("Movie trailer delivery failed (%s, season %s): %s", item.slug, season, exc)
+        text = "برای این فصل، تریلر رایگان و قابل دریافت پیدا نشد." if season else "تریلر رایگان و قابل دریافت این اثر اکنون در دسترس نیست."
+        await call.message.answer(step_card("🎬", "تریلر دریافت نشد", [text],
+                                            "کمی بعد «تلاش دوباره» را بزنید یا به صفحهٔ اثر برگردید."),
+                                  reply_markup=retry, parse_mode="HTML")
+
+
+async def _deliver_media(call: CallbackQuery, *, kind: str) -> None:
+    """Shared real delivery handler for `🎬 پخش ویدیو` (`mv:pv:`) and `📁 فایل دانلود` (`mv:pf:`)."""
+    await call.answer("در حال آماده‌سازی نسخه انتخابی…")
+    parts = call.data.split(":", 5)
+    if len(parts) < 6:
+        return
+    slug = parts[2]
+    season = int(parts[3]) if parts[3].isdigit() else 0
+    ep = int(parts[4]) if parts[4].isdigit() else 0
+    source_id = parts[5]
+
+    item = await _load_title(slug)
+    if not item:
+        return
+    sources = service.select_episode_sources(item, season, ep)
+    src = next((source for source in sources if _source_token(source) == source_id), None)
+    # Accept old keyboards only when their version still matches the user's explicit preference.
+    if src is None and source_id.isdigit() and int(source_id) < len(sources):
+        src = sources[int(source_id)]
+    uid = _uid_from(call)
+    mode = await _version_mode(uid)
+    if src is None or not src.is_direct_media or not mode or src.effective_censorship != mode:
+        if call.message:
+            await _render_episode_delivery_view(call.message, uid, item, season, ep)
+        return
+    max_bytes = limit_bypass.get_max_bypass_bytes()
+    loc_fa = "نسخه کامل" if season == 0 else f"فصل {season} قسمت {ep}"
+    q_lbl = src.quality or "720p"
+    audio_badge = service.audio_badge_label(src.audio_tag)
+    cens_badge = service.censorship_badge_label(src.effective_censorship)
+    cens_part = f" · {cens_badge}" if cens_badge else ""
+    portal_name = service.portal_display_name(src.mirror or src.page_url)
+    portal_part = f" · 🌐 {html.escape(portal_name)}" if portal_name else ""
+    ext = ".mkv" if src.url.lower().split("?")[0].endswith(".mkv") else ".mp4"
+    base_name = item.title_en or item.title_fa or slug
+    fname = f"{base_name}_S{season:02d}E{ep:02d}_{q_lbl}{ext}" if season > 0 else f"{base_name}_{q_lbl}{ext}"
+
+    # Oversized releases are resolved without downloading or silently changing the user's choice.
+    if src.size_bytes and src.size_bytes > max_bytes:
+        await _offer_delivery_fallback(call, item, src, season, ep, max_bytes=max_bytes)
+        return
+
+    if call.message is None:
+        return
+
+    mode_fa = "پخش ویدیو" if kind == "video" else "فایل دانلود"
+    wait_html = step_card(
+        "⏳",
+        f"در حال دریافت ({mode_fa})…",
+        [
+            f"🎬 <b>اثر:</b> {html.escape(item.title_fa)} — {loc_fa}",
+            f"📺 <b>نسخه:</b> <code>{html.escape(q_lbl)}</code> · {audio_badge}{cens_part}{portal_part}",
+        ],
+    )
+    try:
+        async with job_workdir(call.message, wait_html, user_id=uid) as (workdir, _status):
+            path, size_bytes, dl_status = await run_limited(
+                service.probe_and_download_media,
+                src.url,
+                workdir,
+                max_bytes=max_bytes,
+                filename_hint=fname,
+                referer=src.page_url,
+                user_id=uid,
+            )
+            if dl_status == "ok" and path is not None and path.is_file():
+                cap = (
+                    f"🎬 <b>{html.escape(item.title_fa)}</b> — {loc_fa}\n"
+                    f"📺 <code>{html.escape(q_lbl)}</code> · {audio_badge}{cens_part}{portal_part} · <code>{human_size(size_bytes)}</code>"
                 )
-            ),
-            reply_markup=_delivery_preview_kb(slug, season, ep),
+                await send_path(
+                    call.message,
+                    path,
+                    display_name=fname,
+                    caption=cap,
+                    kind=kind,
+                    sign=True,
+                    allow_split=True,
+                )
+                await db.movie_mark_watched(uid, slug, season, ep, quality=q_lbl)
+                return
+
+            if dl_status == "too_large":
+                await _offer_delivery_fallback(call, item, src, season, ep, max_bytes=max_bytes)
+                return
+
+            if dl_status == "html_page":
+                await call.message.answer(
+                    with_signature(
+                        step_card(
+                            "📦",
+                            "دریافت این نسخه کامل نشد",
+                            [
+                                "◈ این منبع فایل قابل ارسال در تلگرام را تحویل نداد.",
+                                f"📺 <b>نسخه:</b> <code>{html.escape(q_lbl)}</code> · {audio_badge}{cens_part}",
+                                "◉ یک کیفیت پایین‌تر یا منبع دیگر را امتحان کنید.",
+                            ],
+                            "«انتخاب کیفیت یا منبع دیگر» را بزنید:",
+                        )
+                    ),
+                    reply_markup=_delivery_retry_kb(slug, season, ep),
+                    parse_mode="HTML",
+                )
+                return
+
+            await call.message.answer(
+                with_signature(
+                    step_card(
+                        "⚠️",
+                        "خطا در دریافت فایل از سرور منبع",
+                        [
+                            "◈ سرور منبع در حال حاضر پاسخ نداد یا لینک منقضی شده است.",
+                            "◉ کیفیت یا منبع دیگری را انتخاب کنید و دوباره دکمه دریافت را بزنید.",
+                        ],
+                    )
+                ),
+                reply_markup=_delivery_retry_kb(slug, season, ep),
+                parse_mode="HTML",
+            )
+    except PreviewModeIdle:
+        await call.message.answer(ui_preview_notice_html(), parse_mode="HTML")
+    except Exception as exc:
+        await call.message.answer(
+            format_error_reply("⚠️", "خطا در ارسال ویدیو/فایل", exc, context="download"),
+            reply_markup=_delivery_retry_kb(slug, season, ep),
             parse_mode="HTML",
         )
+
+
+async def _offer_delivery_fallback(
+    call: CallbackQuery, item: service.TitleItem, selected: service.MediaSource,
+    season: int, ep: int, *, max_bytes: int,
+) -> None:
+    if call.message is None:
+        return
+    await call.message.answer("حجم واقعی فایل و کیفیت‌های کم‌حجم‌تر را بررسی می‌کنم…")
+    source, status = await service.resolve_delivery_fallback(item, selected, max_bytes=max_bytes)
+    retry = _delivery_retry_kb(item.slug, season, ep)
+    if source is None:
+        await call.message.answer(with_signature(step_card("⚠️", "لینک دانلود قابل بررسی نبود", [
+            "منبع در حال حاضر فایل و حجم دقیق آن را تحویل نمی‌دهد؛ لینک تأییدشده‌ای برای این نسخه ندارم.",
+        ], "«انتخاب کیفیت یا منبع دیگر» را بزنید:")), reply_markup=retry, parse_mode="HTML")
+        return
+    # Cache the actual byte count, including cases where the portal's estimate was wrong.
+    updated = replace(item, sources=tuple(source if s.url == source.url else s for s in item.sources))
+    await db.movie_cache_upsert(updated.to_cache_dict())
+    service._remember_titles([updated])
+    location = "نسخه کامل فیلم" if season == 0 else f"فصل {season}، قسمت {ep}"
+    lines = [
+        f"🎬 <b>عنوان:</b> {html.escape(item.title_fa or item.title_en)} — {location}",
+        f"📺 <b>کیفیت:</b> <code>{html.escape(source.quality or 'اعلام نشده')}</code> · "
+        f"{service.audio_badge_label(source.audio_tag)} · {service.censorship_badge_label(source.effective_censorship)}",
+        f"📦 <b>حجم دقیق:</b> <code>{source.size_bytes:,}</code> بایت ({human_size(source.size_bytes)})",
+    ]
+    if status == "smaller":
+        lines.append("این فایل در محدودهٔ ارسال چنته است؛ نسخهٔ با سانسور یا بدون سانسور و زبان صدا حفظ شده است.")
+        token = _source_token(source)
+        rows = [[
+            InlineKeyboardButton(text=f"🎬 پخش {source.quality or 'این فایل'}", callback_data=f"mv:pv:{item.slug}:{season}:{ep}:{token}"),
+            InlineKeyboardButton(text="📁 دریافت فایل", callback_data=f"mv:pf:{item.slug}:{season}:{ep}:{token}"),
+        ], *retry.inline_keyboard[:1]]
+        title = "فایل قابل ارسال پیدا شد"
+        prompt = "«دریافت فایل» را بزنید:"
+    else:
+        lines.append("کیفیت ۴۸۰ یا ۷۲۰ با همین نسخه و زبان صدا زیر سقف ارسال پیدا نشد؛ این لینک، خودِ فایل است و حجم آن بررسی شد.")
+        rows = [[InlineKeyboardButton(text="⬇️ دانلود مستقیم فایل", url=source.url)]]
+        copy = safe_copy_btn("📋 کپی لینک دانلود", source.url)
+        if copy:
+            rows.append([copy])
+        rows.extend(retry.inline_keyboard[:1])
+        title = "دانلود مستقیم این نسخه"
+        prompt = "«دانلود مستقیم فایل» را بزنید:"
+    await call.message.answer(with_signature(step_card("📦", title, lines, prompt)),
+                              reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), parse_mode="HTML")
+
+
+@router.callback_query(F.data.startswith("mv:pv:"))
+async def cb_deliver_video(call: CallbackQuery) -> None:
+    await _deliver_media(call, kind="video")
+
+
+@router.callback_query(F.data.startswith("mv:pf:"))
+async def cb_deliver_file(call: CallbackQuery) -> None:
+    await _deliver_media(call, kind="document")
 
 
 @router.callback_query(F.data == "mv:fl")
 async def cb_follow_list(call: CallbackQuery) -> None:
     await call.answer()
-    items = service.get_followed(_uid_from(call))
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            _follow_list_html(items),
-            reply_markup=_follow_list_kb(items),
-            parse_mode="HTML",
-        )
+    items = await _load_follow_view(_uid_from(call))
+    await _edit_card_or_send(call.message, _follow_list_html(items), reply_markup=_follow_list_kb(items))
 
 
 @router.callback_query(F.data.startswith("mv:fi:"))
 async def cb_follow_item(call: CallbackQuery) -> None:
     slug = call.data.split(":", 2)[2]
-    item = service.get_title(slug)
-    if not item:
-        await call.answer("این عنوان پیدا نشد.", show_alert=True)
+    uid = _uid_from(call)
+    follows = await db.movie_list_follows(uid)
+    row = next((f for f in follows if f["slug"] == slug), None)
+    if not row:
+        await call.answer("این عنوان در لیست دنبال کردن شما نیست.", show_alert=True)
         return
     await call.answer()
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            with_signature(
-                step_card(
-                    "🔔",
-                    f"{html.escape(item.title_fa)} ({html.escape(item.title_en)})",
-                    [
-                        "◈ <b>وضعیت:</b> 🔔 اطلاع‌رسانی قسمت جدید: فعال",
-                        f"◉ <b>یادداشت انتشار:</b> {html.escape(item.next_episode_note)}",
-                    ],
-                    "می‌توانید وارد صفحه اثر شوید یا آن را از لیست حذف کنید:",
-                )
-            ),
-            reply_markup=_follow_item_kb(slug),
-            parse_mode="HTML",
-        )
+    wset = await db.movie_watched_set(uid, slug)
+    done = service.is_title_complete(wset, row.get("seasons") or ())
+    mark = " ✅" if done else ""
+    await _edit_card_or_send(
+        call.message,
+        step_card(
+            "🔔",
+            f"{html.escape(_display_title(row['title_fa'], row['title_en']))}{mark}",
+            [
+                f"◈ <b>نوع اثر:</b> {html.escape(row.get('kind') or 'سریال')}",
+                f"◉ <b>وضعیت تماشا:</b> {'تکمیل‌شده ✅' if done else 'در حال پیگیری'}",
+            ],
+            "می‌توانید وارد صفحه اثر شوید یا آن را از لیست حذف کنید:",
+        ),
+        reply_markup=_follow_item_kb(slug),
+    )
 
 
 @router.callback_query(F.data.startswith("mv:uf:"))
 async def cb_unfollow_item(call: CallbackQuery) -> None:
     slug = call.data.split(":", 2)[2]
     uid = _uid_from(call)
-    service.unfollow(uid, slug)
+    if await db.movie_is_following(uid, slug):
+        await db.movie_follow_toggle(uid, slug)
     await call.answer("از لیست دنبال کردن حذف شد 🔕")
-    items = service.get_followed(uid)
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            _follow_list_html(items),
-            reply_markup=_follow_list_kb(items),
-            parse_mode="HTML",
-        )
+    items = await _load_follow_view(uid)
+    await _edit_card_or_send(call.message, _follow_list_html(items), reply_markup=_follow_list_kb(items))
 
 
 @router.callback_query(F.data == "mv:wh")
 async def cb_watch_list(call: CallbackQuery) -> None:
     await call.answer()
-    entries = service.get_watch_history(_uid_from(call))
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            _watch_list_html(entries),
-            reply_markup=_watch_list_kb(entries),
-            parse_mode="HTML",
-        )
+    entries = await _load_watch_view(_uid_from(call))
+    await _edit_card_or_send(call.message, _watch_list_html(entries), reply_markup=_watch_list_kb(entries))
 
 
 @router.callback_query(F.data.startswith("mv:wi:"))
 async def cb_watch_item(call: CallbackQuery) -> None:
     slug = call.data.split(":", 2)[2]
-    entries = service.get_watch_history(_uid_from(call))
-    entry = next((e for e in entries if e.slug == slug), None)
-    if not entry:
+    uid = _uid_from(call)
+    entries = await _load_watch_view(uid)
+    match = next(((e, done) for e, done in entries if e["slug"] == slug), None)
+    if not match:
         await call.answer("این مورد در تاریخچه شما نیست.", show_alert=True)
         return
+    entry, done = match
     await call.answer()
-    loc = "نسخه کامل فیلم" if entry.season == 0 else f"فصل {entry.season}، قسمت {entry.episode}"
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            with_signature(
-                step_card(
-                    "👁️",
-                    f"{html.escape(entry.title_fa)} ({html.escape(entry.title_en)})",
-                    [
-                        f"◈ <b>آخرین مشاهده:</b> {loc} [<code>{html.escape(entry.quality)}</code>]",
-                        f"🕒 <b>زمان ثبت:</b> {html.escape(entry.watched_at)}",
-                    ],
-                    "برای بازگشت سریع به فصل‌ها یا انتخاب کیفیت ادامه دهید:",
-                )
-            ),
-            reply_markup=_watch_item_kb(entry),
-            parse_mode="HTML",
+    mark = " ✅" if done else ""
+    loc = "نسخه کامل فیلم" if entry["season"] == 0 else f"فصل {entry['season']}، قسمت {entry['episode']}"
+    q_text = f" [<code>{html.escape(entry['quality'])}</code>]" if entry.get("quality") else ""
+    next_ep: tuple[int, int] | None = None
+    if entry.get("seasons"):
+        wset = await db.movie_watched_set(uid, slug)
+        next_ep = service.next_unwatched_episode(wset, entry["seasons"])
+    await _edit_card_or_send(
+        call.message,
+        with_signature(
+            step_card(
+                "👁️",
+                f"{html.escape(_display_title(entry['title_fa'], entry['title_en']))}{mark}",
+                [
+                    f"◈ <b>آخرین مشاهده:</b> {loc}{q_text}",
+                    f"🕒 <b>زمان ثبت:</b> <code>{html.escape(entry.get('watched_at') or '')}</code>",
+                    f"◉ <b>وضعیت کل اثر:</b> {'کاملاً دیده‌شده ✅' if done else 'در حال تماشا'}",
+                ],
+                "برای بازگشت سریع به فصل‌ها یا دریافت فایل ادامه دهید:",
+            )
+        ),
+        reply_markup=_watch_item_kb(entry, next_ep=next_ep),
+    )
+
+
+@router.callback_query(F.data.startswith("mv:now:"))
+async def cb_toggle_now_watching(call: CallbackQuery) -> None:
+    slug = call.data.split(":", 2)[2]
+    item = await _load_title(slug)
+    if not item:
+        await call.answer("این عنوان پیدا نشد.", show_alert=True)
+        return
+    uid = _uid_from(call)
+    existing = await db.movie_watching_get(uid, item_key=slug)
+    if existing:
+        await db.movie_watching_remove(uid, int(existing["id"]))
+        await call.answer("از لیست «در حال تماشا» حذف شد 📺")
+    else:
+        season, episode = 0, 0
+        if not item.is_movie:
+            watched_set = await db.movie_watched_set(uid, slug)
+            nxt = service.next_unwatched_episode(watched_set, item.seasons) if item.seasons else None
+            season, episode = nxt if nxt else (1, 1)
+        await db.movie_watching_add(
+            uid,
+            slug,
+            _display_title(item.title_fa, item.title_en),
+            item.kind,
+            season=season,
+            episode=episode,
         )
+        await call.answer("به لیست «در حال تماشا» اضافه شد 📺")
+    await _render_title_card(call.message, uid, item, send_poster_if_new=False)
+
+
+@router.callback_query(F.data == "mv:watching")
+async def cb_now_watching_list(call: CallbackQuery) -> None:
+    await call.answer()
+    rows = await db.movie_watching_list(_uid_from(call))
+    await _edit_card_or_send(call.message, _now_watching_list_html(rows), reply_markup=_now_watching_list_kb(rows))
+
+
+@router.callback_query(F.data.startswith("mv:nwi:"))
+async def cb_now_watching_item(call: CallbackQuery) -> None:
+    try:
+        entry_id = int(call.data.split(":", 2)[2])
+    except (IndexError, ValueError):
+        await call.answer("شناسه این اثر نامعتبر است.", show_alert=True)
+        return
+    row = await db.movie_watching_get(_uid_from(call), entry_id=entry_id)
+    if not row:
+        await call.answer("این مورد در لیست در حال تماشا نیست.", show_alert=True)
+        return
+    await call.answer()
+    await _edit_card_or_send(
+        call.message,
+        with_signature(
+            step_card(
+                "📺",
+                f"{html.escape(row['title'])}",
+                [
+                    f"◈ <b>نوع اثر:</b> {html.escape(row.get('media_type') or '')}",
+                    f"◉ <b>موقعیت ذخیره‌شده:</b> {_now_watching_loc(row)}",
+                    f"🕒 <b>آخرین بروزرسانی:</b> <code>{html.escape(row.get('updated_at') or '')}</code>",
+                ],
+                "برای ادامه تماشا وارد صفحه اثر شوید یا آن را از لیست حذف کنید:",
+            )
+        ),
+        reply_markup=_now_watching_item_kb(row),
+    )
+
+
+@router.callback_query(F.data.startswith("mv:nwrm:"))
+async def cb_now_watching_remove(call: CallbackQuery) -> None:
+    uid = _uid_from(call)
+    try:
+        entry_id = int(call.data.split(":", 2)[2])
+    except (IndexError, ValueError):
+        await call.answer("شناسه این اثر نامعتبر است.", show_alert=True)
+        return
+    removed = await db.movie_watching_remove(uid, entry_id)
+    await call.answer("از لیست در حال تماشا حذف شد 📺" if removed else "این مورد پیدا نشد.", show_alert=not removed)
+    rows = await db.movie_watching_list(uid)
+    await _edit_card_or_send(call.message, _now_watching_list_html(rows), reply_markup=_now_watching_list_kb(rows))

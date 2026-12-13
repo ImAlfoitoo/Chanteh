@@ -122,7 +122,95 @@ def build_connector(proxy_url: str | None) -> aiohttp.BaseConnector | None:
         return None
     from aiohttp_socks import ProxyConnector
 
-    return ProxyConnector.from_url(proxy_url.strip())
+    return ProxyConnector.from_url(proxy_url.strip(), limit=48, ttl_dns_cache=300)
+
+
+def _build_pooled_connector(proxy_url: str | None) -> aiohttp.BaseConnector:
+    """Return a SOCKS ProxyConnector for socks* URLs, else an IPv4-first Keep-Alive TCPConnector."""
+    socks_conn = build_connector(proxy_url)
+    if socks_conn is not None:
+        return socks_conn
+    return aiohttp.TCPConnector(
+        limit=64,
+        limit_per_host=12,
+        ttl_dns_cache=300,
+        keepalive_timeout=60,
+        family=socket.AF_INET,
+    )
+
+
+_SHARED_POOLS: dict[tuple[int, str], aiohttp.ClientSession] = {}
+
+
+class _PooledSessionView:
+    """Lightweight per-call view over a shared persistent `aiohttp.ClientSession` (keeps Keep-Alive pool open)."""
+
+    def __init__(
+        self,
+        session: aiohttp.ClientSession,
+        *,
+        headers: dict[str, str] | None = None,
+        timeout: aiohttp.ClientTimeout | None = None,
+    ) -> None:
+        self._session = session
+        self._headers = headers
+        self._timeout = timeout
+
+    def _merge_kwargs(self, kwargs: dict) -> dict:
+        out = dict(kwargs)
+        if self._headers:
+            merged = dict(self._headers)
+            if out.get("headers"):
+                merged.update(out["headers"])
+            out["headers"] = merged
+        if self._timeout is not None and "timeout" not in out:
+            out["timeout"] = self._timeout
+        return out
+
+    def request(self, method: str, url: str, **kwargs):
+        return self._session.request(method, url, **self._merge_kwargs(kwargs))
+
+    def get(self, url: str, **kwargs):
+        return self._session.get(url, **self._merge_kwargs(kwargs))
+
+    def head(self, url: str, **kwargs):
+        return self._session.head(url, **self._merge_kwargs(kwargs))
+
+    def post(self, url: str, **kwargs):
+        return self._session.post(url, **self._merge_kwargs(kwargs))
+
+    def __getattr__(self, name: str):
+        return getattr(self._session, name)
+
+
+def _get_or_create_pool(eff_proxy: str | None) -> tuple[aiohttp.ClientSession, str | None]:
+    loop = asyncio.get_running_loop()
+    # Prune stale/closed sessions from exited event loops (e.g., pytest multi-loop runs)
+    for k, s in list(_SHARED_POOLS.items()):
+        if s.closed or (getattr(s, "_loop", None) and s._loop.is_closed()):
+            _SHARED_POOLS.pop(k, None)
+
+    is_socks = is_socks_proxy(eff_proxy)
+    pool_key = (id(loop), eff_proxy if is_socks else "")
+    sess = _SHARED_POOLS.get(pool_key)
+    if sess is None or sess.closed:
+        connector = _build_pooled_connector(eff_proxy if is_socks else None)
+        sess = aiohttp.ClientSession(connector=connector)
+        _SHARED_POOLS[pool_key] = sess
+    request_proxy = None if is_socks else eff_proxy
+    return sess, request_proxy
+
+
+async def close_http_pools() -> None:
+    """Close all shared persistent HTTP connection pools cleanly on shutdown."""
+    pools = list(_SHARED_POOLS.values())
+    _SHARED_POOLS.clear()
+    for sess in pools:
+        if not sess.closed:
+            try:
+                await sess.close()
+            except Exception:
+                pass
 
 
 @asynccontextmanager
@@ -133,15 +221,13 @@ async def http_session(
     headers: dict[str, str] | None = None,
     timeout: aiohttp.ClientTimeout | None = None,
 ) -> AsyncIterator[tuple[aiohttp.ClientSession, str | None]]:
-    """Yield `(ClientSession, request_proxy)` safely supporting HTTP & SOCKS proxies.
+    """Yield `(pooled_session, request_proxy)` reusing IPv4-first Keep-Alive connections across calls.
 
     Bypasses proxy automatically for localhost/127.0.0.1 targets.
     """
     eff_proxy = None if (not proxy_url or is_local_url(url)) else proxy_url.strip()
-    connector = build_connector(eff_proxy)
-    request_proxy = None if connector is not None else eff_proxy
-    async with aiohttp.ClientSession(headers=headers, timeout=timeout, connector=connector) as session:
-        yield session, request_proxy
+    sess, request_proxy = _get_or_create_pool(eff_proxy)
+    yield _PooledSessionView(sess, headers=headers, timeout=timeout), request_proxy  # type: ignore[misc]
 
 
 async def google_translate_via_aiohttp(text: str, target: str, proxy_url: str | None) -> str:

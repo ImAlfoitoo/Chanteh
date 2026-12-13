@@ -1,12 +1,14 @@
-"""User tracking, access/anti-flood throttling, and global error handling middlewares."""
+"""User tracking, access/anti-flood throttling, official channel gate, and global error handling middlewares."""
 from __future__ import annotations
 
+from collections import deque
+import html
 import logging
 import time
 from typing import Any, Awaitable, Callable
 
 from aiogram import BaseMiddleware
-from aiogram.types import Message, TelegramObject, Update
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, TelegramObject, Update
 
 from core.config import settings
 from core.keyboards import MENU_TEXTS
@@ -14,8 +16,106 @@ from database import db
 
 log = logging.getLogger("chanteh.middleware")
 
-ERROR_TEXT = "⚠️ مشکلی پیش آمد. لطفاً دوباره تلاش کنید."
-THROTTLE_TEXT = "⏳ کمی صبر کنید و دوباره پیام بفرستید."
+ERROR_TEXT = "⚠️ مشکلی پیش آمد. لطفاً یک‌بار دیگر تلاش کنید."
+THROTTLE_TEXT = "⏳ پیام‌ها خیلی پشت‌سرهم ارسال شدند؛ لطفاً ۲ ثانیه صبر کنید و دوباره بفرستید."
+QUEUE_FULL_TEXT = (
+    "⏳  <b>صف درخواست‌های هم‌زمان شما پر است</b>\n\n"
+    "<blockquote>"
+    "◈ هم‌اکنون چند فایل از طرف شما در حال پردازش یا در نوبت است.\n"
+    "◉ لطفاً چند لحظه صبر کنید تا کارهای قبلی تمام شود، سپس فایل بعدی را بفرستید."
+    "</blockquote>"
+)
+MAINTENANCE_TEXT = (
+    "🔧  <b>حالت تعمیر و بروزرسانی فعال است</b>\n\n"
+    "<blockquote>◈ ربات چنته هم‌اکنون در حال بروزرسانی سرویس‌ها است و تا دقایقی دیگر با امکانات کامل در دسترس خواهد بود.\n"
+    "◉ لطفاً کمی بعد دوباره تلاش کنید.</blockquote>"
+)
+
+_MAINT_CACHE: list[float | bool] = [0.0, False]  # [expires_monotonic, enabled]
+_CHAN_CFG_CACHE: list[object] = [0.0, {"channel": "", "url": "", "force_join": False}]
+_CHAN_MEMBER_CACHE: dict[tuple[int, str], tuple[float, bool]] = {}
+_ALLOWED_MEMBER_STATUSES = frozenset({"creator", "administrator", "member", "restricted"})
+
+
+def clear_maintenance_cache() -> None:
+    _MAINT_CACHE[0] = 0.0
+
+
+def clear_channel_cache(user_id: int | None = None) -> None:
+    """Invalidate cached official-channel config and/or a specific user's membership status."""
+    _CHAN_CFG_CACHE[0] = 0.0
+    if user_id is None:
+        _CHAN_MEMBER_CACHE.clear()
+    else:
+        for k in [key for key in _CHAN_MEMBER_CACHE if key[0] == int(user_id)]:
+            _CHAN_MEMBER_CACHE.pop(k, None)
+
+
+def build_channel_join_prompt(channel_cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
+    """Build a beginner-friendly official channel join card + neutral inline buttons (`style=None`)."""
+    ch = str(channel_cfg.get("channel") or "").strip()
+    url = str(channel_cfg.get("url") or "").strip()
+    if not url and ch.startswith("@"):
+        url = f"https://t.me/{ch.lstrip('@')}"
+    disp = html.escape(ch if ch.startswith("@") else (url or "کانال رسمی چنته"))
+    text = (
+        "📢  <b>عضویت در کانال رسمی چنته</b>\n\n"
+        "<blockquote>"
+        f"◈ برای استفاده رایگان از همه امکانات ربات، ابتدا در کانال رسمی ما ({disp}) عضو شوید.\n"
+        "◉ ۱) روی دکمه <b>«📢 ورود و عضویت در کانال»</b> بزنید و دکمه Join را لمس کنید.\n"
+        "◉ ۲) سپس به ربات برگردید و روی <b>«✅ عضو شدم — ادامه»</b> بزنید."
+        "</blockquote>"
+    )
+    rows: list[list[InlineKeyboardButton]] = []
+    if url:
+        rows.append([InlineKeyboardButton(text="📢 ورود و عضویت در کانال رسمی چنته", url=url)])
+    rows.append([InlineKeyboardButton(text="✅ عضو شدم — ادامه استفاده از ربات", callback_data="core:chkjoin")])
+    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg: dict, *, bypass_cache: bool = False) -> bool:
+    """Verify via Telegram Bot API whether `user_id` is a member of `channel_cfg['channel']`.
+
+    Fails open (`True`) if `bot` is unavailable (e.g. offline unit tests) or if the bot lacks channel permissions,
+    so a misconfigured channel never bricks the bot for users.
+    """
+    target = str(channel_cfg.get("channel") or "").strip()
+    if not target or bot is None or not hasattr(bot, "get_chat_member"):
+        return True
+
+    cache_key = (int(user_id), target.lower())
+    now = time.monotonic()
+    if not bypass_cache:
+        cached = _CHAN_MEMBER_CACHE.get(cache_key)
+        if cached is not None and now < cached[0]:
+            return cached[1]
+
+    chat_ref: int | str = int(target) if target.lstrip("-").isdigit() else target
+    try:
+        member = await bot.get_chat_member(chat_id=chat_ref, user_id=int(user_id))
+        status = str(getattr(member, "status", "") or "").lower()
+        # Handle enum values like ChatMemberStatus.MEMBER
+        if "." in status:
+            status = status.rsplit(".", 1)[-1]
+        if status == "restricted":
+            is_member = bool(getattr(member, "is_member", True))
+        else:
+            is_member = status in _ALLOWED_MEMBER_STATUSES
+    except Exception as exc:
+        log.warning("Official channel get_chat_member skipped (failing open for %s on %s): %s", user_id, target, exc)
+        return True
+
+    if len(_CHAN_MEMBER_CACHE) > 5000:
+        _CHAN_MEMBER_CACHE.clear()
+    _CHAN_MEMBER_CACHE[cache_key] = (now + (60.0 if is_member else 8.0), is_member)
+    return is_member
+
+
+def _is_configured_admin(uid: int) -> bool:
+    if not uid:
+        return False
+    admin_ids = getattr(settings, "admin_ids", ()) or ()
+    return uid in admin_ids or (bool(getattr(settings, "admin_id", 0)) and uid == settings.admin_id)
 
 
 def _is_media_message(event: TelegramObject) -> bool:
@@ -36,13 +136,46 @@ def _is_media_message(event: TelegramObject) -> bool:
 
 
 class AccessAndThrottleMiddleware(BaseMiddleware):
-    """Enforces `is_banned` access control and album-safe anti-flood throttling."""
+    """Enforces `is_banned`, Maintenance Mode, Official Channel Force-Join, and album-safe anti-spam guard."""
 
-    def __init__(self, cooldown: float = 0.75, max_tracked: int = 5000) -> None:
+    def __init__(
+        self,
+        cooldown: float = 0.75,
+        max_tracked: int = 5000,
+        burst_limit: int = 12,
+        burst_window: float = 6.0,
+    ) -> None:
         self.cooldown = cooldown
         self.max_tracked = max_tracked
+        self.burst_limit = burst_limit
+        self.burst_window = burst_window
         self._last_text: dict[int, float] = {}
         self._last_warn: dict[int, float] = {}
+        self._burst_events: dict[int, deque[float]] = {}
+
+    async def _check_maintenance(self) -> bool:
+        now = time.monotonic()
+        if now < float(_MAINT_CACHE[0]):
+            return bool(_MAINT_CACHE[1])
+        try:
+            enabled = await db.is_maintenance_mode()
+        except Exception:
+            enabled = False
+        _MAINT_CACHE[0] = now + 3.0
+        _MAINT_CACHE[1] = enabled
+        return enabled
+
+    async def _get_channel_cfg(self) -> dict:
+        now = time.monotonic()
+        if now < float(_CHAN_CFG_CACHE[0]):  # type: ignore[arg-type]
+            return dict(_CHAN_CFG_CACHE[1])  # type: ignore[arg-type]
+        try:
+            cfg = await db.get_official_channel()
+        except Exception:
+            cfg = {"channel": "", "url": "", "force_join": False}
+        _CHAN_CFG_CACHE[0] = now + 5.0
+        _CHAN_CFG_CACHE[1] = cfg
+        return cfg
 
     async def __call__(
         self,
@@ -54,8 +187,8 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
         if not user or getattr(user, "is_bot", False):
             return await handler(event, data)
         uid = user.id
-        # Never block configured admin
-        if settings.admin_id and uid == settings.admin_id:
+        # Never block configured admins
+        if _is_configured_admin(uid):
             return await handler(event, data)
         # Enforce DB ban flag if set
         try:
@@ -63,10 +196,68 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
                 return None
         except Exception:
             pass
-        # Never throttle media/documents/albums or reply-keyboard navigation buttons
+        # Enforce Maintenance Mode for non-admin users
+        if await self._check_maintenance():
+            answer = getattr(event, "answer", None)
+            if answer:
+                try:
+                    if isinstance(event, Message):
+                        await event.answer(MAINTENANCE_TEXT, parse_mode="HTML")
+                    else:
+                        await answer("🔧 ربات در حال بروزرسانی است؛ کمی بعد تلاش کنید.", show_alert=True)
+                except Exception:
+                    pass
+            return None
+
+        # Sliding-window burst anti-spam guard across non-media messages & rapid button spam
+        now = time.monotonic()
+        if not _is_media_message(event):
+            dq = self._burst_events.get(uid)
+            if dq is None:
+                if len(self._burst_events) >= self.max_tracked:
+                    self._burst_events.clear()
+                dq = deque()
+                self._burst_events[uid] = dq
+            while dq and (now - dq[0]) > self.burst_window:
+                dq.popleft()
+            if len(dq) >= self.burst_limit:
+                if now - self._last_warn.get(uid, 0.0) >= 4.0:
+                    self._last_warn[uid] = now
+                    try:
+                        if isinstance(event, CallbackQuery):
+                            await event.answer(THROTTLE_TEXT, show_alert=False)
+                        elif isinstance(event, Message):
+                            await event.answer(THROTTLE_TEXT)
+                    except Exception:
+                        pass
+                return None
+            dq.append(now)
+
+        # Official Channel Force-Join Gate (allows `/start...` so referrals/deep-links record first, and `core:chkjoin`)
+        raw_txt = (getattr(event, "text", None) or "").strip() if isinstance(event, Message) else ""
+        cb_data = (getattr(event, "data", None) or "").strip() if isinstance(event, CallbackQuery) else ""
+        is_start_or_verify = raw_txt.startswith("/start") or cb_data == "core:chkjoin"
+        if not is_start_or_verify:
+            chan_cfg = await self._get_channel_cfg()
+            if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel"):
+                bot = data.get("bot") or getattr(event, "bot", None)
+                joined = await check_user_joined_official_channel(bot, uid, chan_cfg)
+                if not joined:
+                    prompt_html, join_kb = build_channel_join_prompt(chan_cfg)
+                    try:
+                        if isinstance(event, CallbackQuery):
+                            await event.answer("ابتدا در کانال رسمی چنته عضو شوید 📢", show_alert=False)
+                            if event.message:
+                                await event.message.answer(prompt_html, reply_markup=join_kb, parse_mode="HTML")
+                        elif isinstance(event, Message):
+                            await event.answer(prompt_html, reply_markup=join_kb, parse_mode="HTML")
+                    except Exception:
+                        pass
+                    return None
+
+        # Never apply 0.75s text cooldown to media/documents/albums, callbacks, or reply-keyboard navigation buttons
         if _is_media_message(event) or not isinstance(event, Message) or not event.text or event.text in MENU_TEXTS:
             return await handler(event, data)
-        now = time.monotonic()
         prev = self._last_text.get(uid, 0.0)
         if now - prev < self.cooldown:
             if now - self._last_warn.get(uid, 0.0) >= 5.0:
@@ -102,7 +293,7 @@ class UserTrackingMiddleware(BaseMiddleware):
 
 
 class ErrorMiddleware(BaseMiddleware):
-    """Catches handler exceptions (and UI_PREVIEW_MODE intercepts), logs errors cleanly, and informs the user."""
+    """Catches handler exceptions (UI_PREVIEW_MODE & per-user queue caps), logs cleanly, and informs the user."""
 
     async def __call__(
         self,
@@ -111,7 +302,7 @@ class ErrorMiddleware(BaseMiddleware):
         data: dict[str, Any],
     ) -> Any:
         from utils.bot_ui import ui_preview_notice_html
-        from utils.queue_manager import PreviewModeIdle
+        from utils.queue_manager import PreviewModeIdle, UserQueueFullError
 
         try:
             return await handler(event, data)
@@ -135,6 +326,26 @@ class ErrorMiddleware(BaseMiddleware):
                 if answer:
                     try:
                         await answer(notice, parse_mode="HTML")
+                    except Exception:
+                        pass
+            return None
+        except UserQueueFullError:
+            if isinstance(event, Update):
+                if event.message:
+                    try:
+                        await event.message.answer(QUEUE_FULL_TEXT, parse_mode="HTML")
+                    except Exception:
+                        pass
+                elif event.callback_query:
+                    try:
+                        await event.callback_query.answer("صف درخواست هم‌زمان شما پر است؛ چند لحظه صبر کنید ⏳", show_alert=True)
+                    except Exception:
+                        pass
+            else:
+                answer = getattr(event, "answer", None)
+                if answer:
+                    try:
+                        await answer(QUEUE_FULL_TEXT, parse_mode="HTML")
                     except Exception:
                         pass
             return None

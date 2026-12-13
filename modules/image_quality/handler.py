@@ -16,10 +16,11 @@ from PIL import UnidentifiedImageError
 from core.emoji_helper import emoji
 from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
-from database import db
 from modules.image_quality import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
+    ltr,
     register_ctx_payload,
     related_actions_kb,
     safe_delete,
@@ -31,7 +32,7 @@ from utils.tg_files import FileTooBig, cleanup, human_size, new_workdir, save_in
 
 log = logging.getLogger("chanteh.image_quality")
 router = Router(name="image_quality")
-LABEL = "🖼 افزایش کیفیت عکس / Photo"
+LABEL = "🖼 واضح‌تر کردن عکس"
 
 
 class ImageQualitySG(StatesGroup):
@@ -46,17 +47,21 @@ async def _ask_image(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("image_quality"),
-            "افزایش کیفیت عکس / Image Quality",
-            "افزایش وضوح عکس و بهبود جزئیات چهره با مدل‌های عصبی سبک و بهینه ONNX (Real-ESRGAN Compact، SPAN، ESPCN و YuNet) یا کاهش حجم دقیق.",
+            "واضح‌تر کردن عکس",
+            "عکس کوچک را بزرگ‌تر کنید، چهره را واضح‌تر کنید یا حجم عکس را کاهش دهید.",
             [
-                "<b>AI Super-Res 2x و Real-ESRGAN 4x:</b> افزایش وضوح با مدل فوق‌سبک <code>realesr-general-x4v3</code> (تنها ۴.۶MB) + پشتیبانی از <code>SPAN</code> و <code>ESPCN</code>",
-                "<b>ترمیم چهره (Face Clarity):</b> تشخیص خودکار چهره با <code>YuNet</code> و شفاف‌سازی هوشمند جزئیات چهره با مصرف رم بسیار پایین",
+                "<b>افزایش وضوح ۲ و ۴ برابر:</b> بزرگ‌نمایی هوشمند عکس با کیفیت بالا و مصرف کم",
+                "<b>ترمیم چهره (Face Clarity):</b> تشخیص خودکار چهره و شفاف‌سازی هوشمند جزئیات صورت",
                 "۴ سطح فشرده‌سازی دقیق از <code>High 92%</code> تا <code>Compact 32%</code> با ارسال بدون افت مجدد تلگرام",
             ],
-            "سقف فایل ورودی ۲۰MB و خروجی ۵۰MB؛ فقط تصاویر ثابت (JPG / PNG / WEBP / BMP / TIFF / AVIF یا استیکر ثابت).",
+            "عکس ثابت تا ۲۰ مگابایت؛ جزئیاتی که در عکس وجود ندارند همیشه قابل بازیابی نیستند.",
             "عکس مورد نظر را بفرستید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت › 🖼 افزایش کیفیت تصویر",
+            send_now="یک عکس، فایل تصویری (JPG / PNG / WEBP / AVIF) یا استیکر ثابت ارسال کنید",
+            example="یک عکس قدیمی یا عکس کوچک از گالری",
+            output="نسخه جدید عکس به‌صورت فایل، برای حفظ کیفیت در تلگرام",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="عکس یا فایل تصویری خود را بفرستید…"),
         parse_mode="HTML",
     )
 
@@ -96,7 +101,11 @@ def _is_valid_incoming_image(message: Message) -> bool:
 async def receive_image(message: Message, state: FSMContext) -> None:
     if not _is_valid_incoming_image(message):
         await message.answer(
-            f"{emoji('error')} لطفاً یک تصویر معتبر (JPG / PNG / WEBP یا استیکر ثابت) ارسال کنید.",
+            step_card(
+                emoji("error"),
+                "فرمت ورودی پشتیبانی نمی‌شود",
+                ["◈ لطفاً یک تصویر معتبر (JPG / PNG / WEBP یا استیکر ثابت) ارسال کنید."],
+            ),
             parse_mode="HTML",
         )
         return
@@ -110,17 +119,26 @@ async def receive_image(message: Message, state: FSMContext) -> None:
         info = await asyncio.to_thread(service.inspect_image, src)
     except FileTooBig:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} حداکثر حجم تصویر ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم تصویر بیش از سقف مجاز است", ["◈ حداکثر حجم تصویر ورودی 20 MB است."]),
+            parse_mode="HTML",
+        )
         return
     except UnidentifiedImageError:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} فایل ارسال‌شده تصویر سالم یا معتبری نیست.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "تصویر معتبر نیست", ["◈ فایل ارسال‌شده تصویر سالم یا معتبری نیست."]),
+            parse_mode="HTML",
+        )
         return
     except Exception as exc:
         cleanup(workdir)
         log.warning("image_quality inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی تصویر ناموفق بود", exc), parse_mode="HTML")
         return
+    except BaseException:
+        cleanup(workdir)
+        raise
 
     dims = f"{info.width}×{info.height}"
     await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=info.size_bytes, orig_dims=dims)
@@ -130,10 +148,10 @@ async def receive_image(message: Message, state: FSMContext) -> None:
             emoji("ok"),
             f"تصویر دریافت شد ({dims} | {human_size(info.size_bytes)})",
             [
-                "◈ <b>AI Super-Res 2x:</b> ارتقای ۲ برابری با موتور عصبی سبک <code>Real-ESRGAN Compact / SPAN</code>.",
-                "◈ <b>Real-ESRGAN 4x:</b> افزایش وضوح تا ۴ برابر با کاشی‌بندی کم‌مصرف.",
-                "◈ <b>Face Clarity:</b> تشخیص خودکار چهره با <code>YuNet</code> و بهبود وضوح صورت.",
-                "◈ <b>High / Medium / Low / Compact:</b> تنظیم دقیق کیفیت و حجم فایل.",
+                "◈ <b>افزایش وضوح ۲ برابر:</b> بزرگ‌نمایی هوشمند عکس با کیفیت بالا.",
+                "◈ <b>افزایش وضوح ۴ برابر:</b> بزرگ‌نمایی بیشتر برای عکس‌های کوچک.",
+                "◈ <b>شفاف‌سازی چهره:</b> تشخیص خودکار چهره و بهبود وضوح صورت.",
+                "◈ برای فایل سبک‌تر یکی از گزینه‌های کاهش حجم را انتخاب کنید؛ حجم کمتر می‌تواند جزئیات را کمتر کند.",
             ],
             "سطح کیفیت یا وضوح مورد نظر را از دکمه‌های شیشه‌ای انتخاب کنید:",
         ),
@@ -159,7 +177,7 @@ async def _run_image_preset(message: Message, state: FSMContext, preset: str, la
     out_dir = workdir / f"out_{preset}"
     t0 = time.perf_counter()
     try:
-        out, out_info = await run_limited(service.change_quality, src, out_dir, preset, user_id=uid)
+        out, out_info = await run_limited(service.change_quality, src, out_dir, preset, user_id=uid, status_msg=status)
         elapsed = time.perf_counter() - t0
         orig_sz = int(data.get("orig_size") or src.stat().st_size)
         orig_dims = data.get("orig_dims") or ""
@@ -169,34 +187,42 @@ async def _run_image_preset(message: Message, state: FSMContext, preset: str, la
             delta = f" ({diff_pct}% کاهش حجم)" if diff_pct > 0 else ""
         else:
             delta = ""
-        engine_line = f"\n🧠 موتور: <code>{html.escape(out_info.engine)}</code>" if out_info.engine else ""
-        face_line = (
-            f"\n👤 چهره‌های ترمیم‌شده: <b>{out_info.faces_restored}</b>"
-            if out_info.faces_restored > 0
-            else ("\nℹ️ چهره‌ای در تصویر تشخیص داده نشد؛ کل تصویر با Real-ESRGAN ارتقا یافت." if preset == "face_restore" else "")
-        )
-        cap = (
-            f"🖼 <b>{html.escape(label_text)}</b>\n"
-            f"📐 {orig_dims} ← {new_dims} | ⏱ {elapsed:.1f}s\n"
-            f"📦 {human_size(orig_sz)} ← {human_size(out_info.size_bytes)}{delta}{engine_line}{face_line}"
-        )
+        cap_lines = [
+            f"◈ <b>ابعاد:</b> {ltr(orig_dims)} ← {ltr(new_dims)}  |  ⏱ {ltr(f'{elapsed:.1f}s')}",
+            f"◉ <b>حجم:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(out_info.size_bytes))}{delta}",
+        ]
+        if out_info.faces_restored > 0:
+            cap_lines.append(f"👤 <b>چهره‌های ترمیم‌شده:</b> <b>{out_info.faces_restored}</b>")
+        elif preset == "face_restore":
+            cap_lines.append("ℹ️ چهره‌ای در تصویر تشخیص داده نشد؛ کل تصویر با موتور ارتقای وضوح بهبود یافت.")
+        cap = step_card("🖼", html.escape(label_text), cap_lines)
         # Send as document so Telegram does not re-compress and alter the chosen quality
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="document")
-        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+        next_btns: list[tuple[str, str]] = []
+        if fid:
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
+        next_btns.append(("⚡ بهینه‌سازی وب", "ctx:goto:web_optimizer"))
+        next_btns.append(("🔄 تبدیل فرمت (PDF/PNG/Sticker)", "ctx:goto:converter"))
         await message.answer(
-            "✨ اقدام پیشنهادی:",
-            reply_markup=related_actions_kb([
-                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                ("🔄 تبدیل فرمت (PDF/PNG/Sticker)", "ctx:goto:converter"),
-            ]),
+            "✨ <b>اقدام پیشنهادی:</b>",
+            reply_markup=related_actions_kb(next_btns),
+            parse_mode="HTML",
         )
     except FileTooBig:
         await message.answer(
-            f"{emoji('error')} حجم خروجی از سقف مجاز تلگرام (۵۰MB) بیشتر شد. کیفیت متوسط یا کم‌حجم را امتحان کنید.",
+            step_card(
+                emoji("error"),
+                "حجم خروجی بیش از سقف مجاز است",
+                ["◈ حجم خروجی از سقف مجاز ارسال (۵۰۰MB) بیشتر شد. کیفیت متوسط یا کم‌حجم را امتحان کنید."],
+            ),
             parse_mode="HTML",
         )
     except UnidentifiedImageError:
-        await message.answer(f"{emoji('error')} فایل ارسال‌شده تصویر معتبری نیست.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "تصویر معتبر نیست", ["◈ فایل ارسال‌شده تصویر معتبری نیست."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("image_quality process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "تغییر کیفیت تصویر ناموفق بود", exc), parse_mode="HTML")
@@ -211,6 +237,12 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     label_text = service.PRESET_LABELS.get(preset)
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
+        return
+    src_str = (await state.get_data()).get("src_path")
+    if not src_str or not Path(src_str).exists():
+        await call.answer("این تصویر منقضی شده است؛ لطفاً دوباره عکس بفرستید.", show_alert=True)
+        if call.message:
+            await _ask_image(call.message, state)
         return
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")

@@ -16,10 +16,11 @@ from core.config import ToolMissing
 from core.emoji_helper import emoji
 from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
-from database import db
 from modules.video_quality import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
+    ltr,
     pop_pending_job,
     pre_action_kb,
     register_ctx_payload,
@@ -35,7 +36,7 @@ from utils.tg_files import FileTooBig, cleanup, human_size, new_workdir, save_in
 
 log = logging.getLogger("chanteh.video_quality")
 router = Router(name="video_quality")
-LABEL = "🎞 افزایش کیفیت ویدیو / Video"
+LABEL = "🎞 بهبود تصویر ویدیو"
 HEAVY_VIDEO_BYTES = 3 * 1024 * 1024  # Show pre-action quick summary & cancel for videos >= 3MB or >= 45s
 HEAVY_VIDEO_SECONDS = 45.0
 
@@ -52,16 +53,20 @@ async def _ask_video(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("video_quality"),
-            "افزایش کیفیت ویدیو / Video Quality",
-            "ارتقای وضوح هوشمند ویدیو (شبیه RTX VSR) یا تغییر رزولوشن و کاهش حجم ویدیو به فرمت سازگار MP4.",
+            "بهبود تصویر و کاهش حجم ویدیو",
+            "تصویر ویدیو را واضح‌تر کنید یا نسخه کم‌حجم‌تری برای ارسال بسازید.",
             [
-                "حالت <b>AI Enhance 1080p / 720p</b> (حذف بلوک‌های فشرده‌سازی، نویزگیری هوشمند، بزرگ‌نمایی Lanczos، شارپ‌کردن FidelityFX CAS و شفاف‌سازی صدا)",
+                "حالت <b>بهبود تصویر 1080p / 720p</b>: کاهش نویز و شطرنجی‌شدن تصویر، بزرگ‌نمایی و واضح‌تر کردن لبه‌ها و صدا؛ نتیجه به کیفیت فایل اصلی بستگی دارد.",
                 "تغییر سریع کیفیت به <code>1080p</code>، <code>720p</code>، <code>480p</code>، <code>360p</code> و <code>240p</code> با حفظ نسبت عمودی/افقی",
             ],
-            "سقف ویدیوی ورودی ۲۰MB، خروجی ۵۰MB؛ مدت حداکثر <b>۱۰ دقیقه</b> برای تغییر کیفیت عادی و <b>۳ دقیقه</b> برای حالت <code>AI Enhance</code>.",
+            "ویدیو تا ۲۰ مگابایت؛ بهبود تصویر تا ۳ دقیقه و کاهش حجم تا ۱۰ دقیقه.",
             "ویدیوی مورد نظر را بفرستید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت › 🎬 ارتقای ویدیو",
+            send_now="یک ویدیو، گیف، ویدیومسیج یا فایل ویدیویی (MP4 / MKV / MOV / WebM) ارسال کنید",
+            example="یک کلیپ کوتاه از گالری گوشی",
+            output="ویدیوی جدید در همین چت، آماده پخش و ذخیره",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="ویدیوی مورد نظر را بفرستید…"),
         parse_mode="HTML",
     )
 
@@ -88,7 +93,11 @@ def _is_valid_incoming_video(message: Message) -> bool:
 async def receive_video(message: Message, state: FSMContext) -> None:
     if not _is_valid_incoming_video(message):
         await message.answer(
-            f"{emoji('error')} لطفاً یک فایل ویدیویی معتبر (MP4 / MKV / MOV / WebM…) ارسال کنید.",
+            step_card(
+                emoji("error"),
+                "فرمت ورودی پشتیبانی نمی‌شود",
+                ["◈ لطفاً یک فایل ویدیویی معتبر (MP4 / MKV / MOV / WebM) ارسال کنید."],
+            ),
             parse_mode="HTML",
         )
         return
@@ -102,17 +111,26 @@ async def receive_video(message: Message, state: FSMContext) -> None:
         summary = await asyncio.to_thread(service.inspect_video, src)
     except FileTooBig:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} حداکثر حجم ویدیوی ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم ویدیو بیش از سقف مجاز است", ["◈ حداکثر حجم ویدیوی ورودی 20 MB است."]),
+            parse_mode="HTML",
+        )
         return
     except ValueError:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} فایل ارسال‌شده دارای جریان ویدیویی معتبر نیست.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "ویدیو معتبر نیست", ["◈ فایل ارسال‌شده دارای جریان ویدیویی معتبر نیست."]),
+            parse_mode="HTML",
+        )
         return
     except Exception as exc:
         cleanup(workdir)
         log.warning("video_quality inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی ویدیو ناموفق بود", exc), parse_mode="HTML")
         return
+    except BaseException:
+        cleanup(workdir)
+        raise
 
     dims = f"{summary.width}×{summary.height}" if summary.width and summary.height else "نامشخص"
     dur_note = f" | {int(summary.duration)}s" if summary.duration > 0 else ""
@@ -129,8 +147,8 @@ async def receive_video(message: Message, state: FSMContext) -> None:
             emoji("ok"),
             f"ویدیو دریافت شد ({dims} | {human_size(summary.size_bytes)}{dur_note})",
             [
-                "◈ <b>AI Enhance 1080p / 720p:</b> پاک‌سازی نویز و فشرده‌سازی + افزایش وضوح واقعی (تا ۳ دقیقه).",
-                "◈ <b>1080p تا 240p:</b> بازکدگذاری سریع برای کاهش حجم یا تغییر رزولوشن (تا ۱۰ دقیقه).",
+                "◈ برای تصویر واضح‌تر «بهبود تصویر» را انتخاب کنید (تا ۳ دقیقه).",
+                "◉ برای فایل کوچک‌تر کیفیت پایین‌تر را بزنید؛ مثلاً ۴۸۰ به جای ۱۰۸۰ (تا ۱۰ دقیقه).",
             ],
             "کیفیت خروجی مورد نظر را از دکمه‌های شیشه‌ای انتخاب کنید:",
         ),
@@ -163,11 +181,11 @@ async def _execute_video_quality(
     uid: int,
 ) -> None:
     status_label = html.escape(label_text)
-    status = await message.answer(f"{emoji('wait')} در حال پردازش ویدیو ({status_label})…", parse_mode="HTML")
+    status = await message.answer(bidi_safe(f"{emoji('wait')} در حال پردازش ویدیو ({status_label})…"), parse_mode="HTML")
     out_dir = workdir / f"out_{code}"
     t0 = time.perf_counter()
     try:
-        out, out_sum = await run_limited(service.change_quality, src, out_dir, code, user_id=uid)
+        out, out_sum = await run_limited(service.change_quality, src, out_dir, code, user_id=uid, status_msg=status)
         elapsed = time.perf_counter() - t0
         new_dims = f"{out_sum.width}×{out_sum.height}" if out_sum.width and out_sum.height else code
         if orig_sz > 0:
@@ -175,42 +193,62 @@ async def _execute_video_quality(
             delta = f" ({diff_pct}% کاهش حجم)" if diff_pct > 0 else ""
         else:
             delta = ""
-        engine_line = "\n🧠 پردازش: <code>FFmpeg Deblock + Denoise + Lanczos + FidelityFX CAS</code>" if out_sum.enhanced else ""
-        cap = (
-            f"🎞 <b>{status_label}</b>\n"
-            f"📐 {orig_dims} ← {new_dims} | ⏱ {elapsed:.1f}s\n"
-            f"📦 {human_size(orig_sz)} ← {human_size(out_sum.size_bytes)}{delta}{engine_line}"
-        )
+        cap_lines = [
+            f"◈ <b>ابعاد:</b> {ltr(orig_dims)} ← {ltr(new_dims)}  |  ⏱ {ltr(f'{elapsed:.1f}s')}",
+            f"◉ <b>حجم:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(out_sum.size_bytes))}{delta}",
+        ]
+        if out_sum.enhanced:
+            cap_lines.append("🧠 <b>پردازش:</b> رفع بلوک، نویزگیری، شارپ‌سازی و بهبود رنگ")
+        cap = step_card("🎞", status_label, cap_lines)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="video")
-        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+        next_btns: list[tuple[str, str]] = []
+        if fid:
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
+        next_btns.append(("🗜 فشرده‌سازی", "ctx:goto:archiver"))
+        next_btns.append(("🔄 تبدیل به GIF / MP3", "ctx:goto:converter"))
         await message.answer(
-            "✨ اقدام پیشنهادی:",
-            reply_markup=related_actions_kb([
-                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                ("🔄 تبدیل به GIF / MP3", "ctx:goto:converter"),
-            ]),
+            "✨ <b>اقدام پیشنهادی:</b>",
+            reply_markup=related_actions_kb(next_btns),
+            parse_mode="HTML",
         )
     except FileTooBig:
         await message.answer(
-            f"{emoji('error')} حجم ویدیوی خروجی از سقف مجاز تلگرام (۵۰MB) بیشتر شد. کیفیت پایین‌تر (مثل 480p یا 360p) را انتخاب کنید.",
+            step_card(
+                emoji("error"),
+                "حجم ویدیوی خروجی بیش از سقف مجاز است",
+                ["◈ حجم ویدیوی خروجی از سقف مجاز ارسال (۵۰۰MB) بیشتر شد. کیفیت پایین‌تر (مثل 480p یا 360p) را انتخاب کنید."],
+            ),
             parse_mode="HTML",
         )
     except ValueError as exc:
         if "enhance_too_long" in str(exc):
             await message.answer(
-                f"{emoji('error')} مدت ویدیو برای حالت <b>AI Enhance</b> بیش از سقف ۳ دقیقه است (جهت جلوگیری از فشار سنگین CPU).\n"
-                "💡 برای ویدیوهای طولانی‌تر از گزینه‌های سریع <code>720p</code> یا <code>480p</code> استفاده کنید.",
+                step_card(
+                    emoji("error"),
+                    "مدت ویدیو برای بهبود تصویر طولانی است",
+                    [
+                        "◈ بهبود تصویر برای کلیپ‌های حداکثر ۳ دقیقه‌ای در دسترس است. یک بخش کوتاه‌تر از ویدیو بفرستید.",
+                        "◉ برای ویدیوهای طولانی‌تر از گزینه‌های سریع <code>720p</code> یا <code>480p</code> استفاده کنید.",
+                    ],
+                ),
                 parse_mode="HTML",
             )
         elif "video_too_long" in str(exc):
             await message.answer(
-                f"{emoji('error')} مدت ویدیو بیش از سقف مجاز (۱۰ دقیقه) است.",
+                step_card(emoji("error"), "مدت ویدیو طولانی است", ["◈ مدت ویدیو بیش از سقف مجاز (۱۰ دقیقه) است."]),
                 parse_mode="HTML",
             )
         else:
-            await message.answer(f"{emoji('error')} فایل ارسال‌شده ویدیوی معتبری نیست.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "ویدیو معتبر نیست", ["◈ فایل ارسال‌شده ویدیوی معتبری نیست."]),
+                parse_mode="HTML",
+            )
     except ToolMissing as exc:
-        await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "پردازش ویدیو فعلاً آماده نیست", ["کمی بعد ویدیو را دوباره بفرستید؛ اگر مشکل ادامه داشت از بخش پشتیبانی پیام بدهید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("video_quality process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "تغییر کیفیت ویدیو ناموفق بود", exc), parse_mode="HTML")
@@ -267,10 +305,15 @@ async def _dispatch_video_preset(message: Message, state: FSMContext, code: str,
 @router.callback_query(F.data.startswith("vq:q:"))
 async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     code = call.data.split(":", 2)[2]
-    label_map = {v: k for k, v in service.PRESETS.items()}
-    label_text = label_map.get(code)
+    label_text = service.PRESET_LABELS.get(code)
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
+        return
+    src_str = (await state.get_data()).get("src_path")
+    if not src_str or not Path(src_str).exists():
+        await call.answer("این ویدیو منقضی شده است؛ لطفاً دوباره ویدیو بفرستید.", show_alert=True)
+        if call.message:
+            await _ask_video(call.message, state)
         return
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")
@@ -290,18 +333,30 @@ async def handle_video_pending(call: CallbackQuery) -> None:
     _, action, tok = call.data.split(":", 2)
     uid = call.from_user.id if call.from_user else 0
     job = pop_pending_job(tok, uid)
-    await safe_clear_markup(call)
     if not job:
         await call.answer("این عملیات قبلاً اجرا یا لغو شده است.")
+        await safe_clear_markup(call)
         return
     if action == "no":
         await call.answer("لغو شد ❌")
-        await call.message.answer("❌ تغییر کیفیت ویدیو لغو شد (می‌توانید کیفیت دیگری انتخاب کنید یا «بازگشت» بزنید).")
+        await safe_clear_markup(call)
+        if call.message:
+            await call.message.answer(
+                step_card("❌", "تغییر کیفیت ویدیو لغو شد", ["◈ می‌توانید کیفیت دیگری انتخاب کنید یا «بازگشت» بزنید."]),
+                reply_markup=_presets_inline_kb(),
+                parse_mode="HTML",
+            )
         return
     await call.answer("شروع پردازش…")
+    await safe_clear_markup(call)
+    if not call.message:
+        return
     src = Path(job["src"])
     if not src.exists():
-        await call.message.answer(f"{emoji('error')} فایل موقت منقضی شده؛ لطفاً ویدیو را دوباره ارسال کنید.", parse_mode="HTML")
+        await call.message.answer(
+            step_card(emoji("error"), "فایل موقت منقضی شد", ["◈ لطفاً ویدیو را دوباره ارسال کنید."]),
+            parse_mode="HTML",
+        )
         return
     await _execute_video_quality(
         call.message,

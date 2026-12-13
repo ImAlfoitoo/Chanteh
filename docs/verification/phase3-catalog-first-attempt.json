@@ -1,0 +1,152 @@
+[
+  {
+    "query": {
+      "name": "Godot",
+      "version": "4.3",
+      "platform": "windows",
+      "architecture": "x64"
+    },
+    "items": [],
+    "issues": [
+      {
+        "source": "GitHub",
+        "reason": "JSONDecodeError: Unterminated string starting at: line 1 column 4142 (char 4141)"
+      }
+    ],
+    "ms": 2196
+  },
+  {
+    "query": {
+      "name": "VLC",
+      "version": "3.0.21",
+      "platform": "windows",
+      "architecture": "x64"
+    },
+    "items": [
+      {
+        "title": "VLC media player",
+        "version": "3.0.21",
+        "platform": "windows",
+        "architecture": "x64",
+        "name": "vlc-3.0.21-win64.exe",
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/vlc-3.0.21-win64.exe",
+        "size": 44943296,
+        "source": "VideoLAN official archive",
+        "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/win64/",
+        "sha256": "9742689a50e96ddc04d80ceff046b28da2beefd617be18166f8c5e715ec60c59",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982739.818848
+      }
+    ],
+    "issues": [
+      {
+        "source": "GitHub",
+        "reason": "JSONDecodeError: Unterminated string starting at: line 1 column 5452 (char 5451)"
+      }
+    ],
+    "ms": 6774
+  },
+  {
+    "query": {
+      "name": "Termux",
+      "version": "0.118.0",
+      "platform": "android",
+      "architecture": ""
+    },
+    "items": [],
+    "issues": [
+      {
+        "source": "GitHub",
+        "reason": "JSONDecodeError: Unterminated string starting at: line 1 column 8 (char 7)"
+      }
+    ],
+    "ms": 1477
+  },
+  {
+    "query": {
+      "name": "VLC",
+      "version": "3.0.21",
+      "platform": "macos",
+      "architecture": ""
+    },
+    "items": [
+      {
+        "title": "VLC media player",
+        "version": "3.0.21",
+        "platform": "macos",
+        "architecture": "universal",
+        "name": "vlc-3.0.21-intel64.dmg",
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-intel64.dmg",
+        "size": 55109417,
+        "source": "VideoLAN official archive",
+        "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/",
+        "sha256": "d431fd051c3dc7af02bd313c6d05d90cf604b70ed3ec5bba6fd4c49ef3e638d9",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982743.2961156
+      },
+      {
+        "title": "VLC media player",
+        "version": "3.0.21",
+        "platform": "macos",
+        "architecture": "universal",
+        "name": "vlc-3.0.21-universal.dmg",
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-universal.dmg",
+        "size": 85154196,
+        "source": "VideoLAN official archive",
+        "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/",
+        "sha256": "50380e56f81d630e3531426a265abf8b3dee6c0822bb7c9e30b532c7d69a65c0",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982744.4125586
+      },
+      {
+        "title": "VLC media player",
+        "version": "3.0.21",
+        "platform": "macos",
+        "architecture": "arm64",
+        "name": "vlc-3.0.21-arm64.dmg",
+        "url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/vlc-3.0.21-arm64.dmg",
+        "size": 49101801,
+        "source": "VideoLAN official archive",
+        "page_url": "https://download.videolan.org/pub/videolan/vlc/3.0.21/macosx/",
+        "sha256": "15dd65bf6489da9ec6a67f5585c74c40a58993acff41a82958a916dd74178044",
+        "content_type": "application/octet-stream",
+        "http_status": 206,
+        "verified": true,
+        "verified_at": 1796982744.412927
+      }
+    ],
+    "issues": [
+      {
+        "source": "Homebrew",
+        "reason": "Only current version 3.0.24 is available; requested 3.0.21"
+      },
+      {
+        "source": "GitHub",
+        "reason": "JSONDecodeError: Unterminated string starting at: line 1 column 1310 (char 1309)"
+      }
+    ],
+    "ms": 3117
+  },
+  {
+    "query": {
+      "name": "Godot",
+      "version": "0.0.0",
+      "platform": "windows",
+      "architecture": ""
+    },
+    "items": [],
+    "issues": [
+      {
+        "source": "GitHub",
+        "reason": "JSONDecodeError: Unterminated string starting at: line 1 column 1266 (char 1265)"
+      }
+    ],
+    "ms": 2522
+  }
+]

@@ -21,7 +21,9 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.noise_cancelling import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
+    ltr,
     register_ctx_payload,
     related_actions_kb,
     safe_delete,
@@ -33,7 +35,7 @@ from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_wo
 
 log = logging.getLogger("chanteh.noise_cancelling")
 router = Router(name="noise_cancelling")
-LABEL = "🔇 نویز کنسلینگ / Noise Cancelling"
+LABEL = "🔇 حذف صدای مزاحم"
 
 
 class NoiseCancelSG(StatesGroup):
@@ -48,17 +50,21 @@ async def _ask_media(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("noise_cancelling"),
-            "نویز کنسلینگ عصبی / Noise Cancelling",
+            "حذف صدای مزاحم",
             "حذف هوشمند نویز پس‌زمینه (باد، فن، خش‌خش میکروفون، خیابان و شلوغی محیط) از ویس، فایل صوتی و صدای ویدیو با حفظ طبیعی بودن صدا.",
             [
-                "<b>موتورهای عصبی سبک و سریع:</b> <code>GTCRN</code> (فوق‌سبک و بسیار سریع) + <code>DPDFNet2 48kHz HR</code> و <code>DPDFNet8</code> بدون افت کیفیت صدا",
+                "<b>پاک‌سازی هوشمند و سریع:</b> سه سطح قدرت برای ویس روزمره، صدای طبیعی و محیط‌های شلوغ، بدون افت کیفیت صدا",
                 "<b>۴ سطح انتخابی:</b> پاک‌سازی فوق‌سریع، طبیعی 48kHz، حذف نویز قوی و حذف نویز حداکثری (محیط‌های شلوغ)",
                 "<b>پشتیبانی از ویدیو:</b> جایگزینی صدای پاک‌سازی‌شده روی ویدیو بدون افت کیفیت تصویر",
             ],
-            "سقف فایل ورودی ۲۰MB، خروجی ۵۰MB و مدت حداکثر ۲۰ دقیقه.",
+            "فایل تا ۲۰ مگابایت و حداکثر ۲۰ دقیقه؛ حذف کامل همه صداهای مزاحم همیشه ممکن نیست.",
             "ویس، فایل صوتی یا ویدیوی خود را ارسال کنید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › 🧹 حذف نویز",
+            send_now="ویس تلگرام، فایل صوتی (MP3 / OGG / WAV / M4A / FLAC) یا ویدیوی خود را بفرستید",
+            example="ویسی که در آن صدای باد یا فن شنیده می‌شود",
+            output="نسخه صوت یا ویدیو با صدای مزاحم کمتر در همین چت",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="ویس، فایل صوتی یا ویدیو ارسال کنید…"),
         parse_mode="HTML",
     )
 
@@ -85,7 +91,11 @@ def _is_valid_media(message: Message) -> bool:
 async def receive_media(message: Message, state: FSMContext) -> None:
     if not _is_valid_media(message):
         await message.answer(
-            f"{emoji('error')}  لطفاً یک ویس، فایل صوتی (MP3/OGG/WAV/M4A/FLAC) یا ویدیو ارسال کنید.",
+            step_card(
+                emoji("error"),
+                "فرمت ورودی پشتیبانی نمی‌شود",
+                ["◈ لطفاً یک ویس، فایل صوتی (MP3 / OGG / WAV / M4A / FLAC) یا ویدیو ارسال کنید."],
+            ),
             parse_mode="HTML",
         )
         return
@@ -99,19 +109,28 @@ async def receive_media(message: Message, state: FSMContext) -> None:
         info = await asyncio.to_thread(service.inspect_media, src)
     except FileTooBig:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')}  حداکثر حجم فایل ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم فایل ورودی 20 MB است."]),
+            parse_mode="HTML",
+        )
         return
     except ValueError:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')}  فایل ارسال‌شده دارای جریان صوتی معتبر نیست.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "فایل صوتی معتبر نیست", ["◈ فایل ارسال‌شده دارای جریان صوتی معتبر نیست."]),
+            parse_mode="HTML",
+        )
         return
     except Exception as exc:
         cleanup(workdir)
         log.warning("noise_cancelling inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی فایل ناموفق بود", exc), parse_mode="HTML")
         return
+    except BaseException:
+        cleanup(workdir)
+        raise
 
-    dur_note = f"  |  {int(info.duration)}s" if info.duration > 0 else ""
+    dur_note = f" | {int(info.duration)}s" if info.duration > 0 else ""
     orig_size = src.stat().st_size
     is_vid = bool(message.video or message.video_note or (info.has_video and service.is_video_file(src)))
     await state.update_data(
@@ -130,10 +149,10 @@ async def receive_media(message: Message, state: FSMContext) -> None:
             [
                 f"◈ <b>نوع فایل:</b> {kind_fa}.",
                 "",
-                "  ▸ <b>پاک‌سازی فوق‌سریع (GTCRN Fast):</b> بسیار سریع و کم‌مصرف (ایده‌آل برای ویس‌های روزمره).",
+                "  ▸ <b>پاک‌سازی فوق‌سریع:</b> بسیار سریع و کم‌مصرف (ایده‌آل برای ویس‌های روزمره).",
                 "  ▸ <b>پاک‌سازی طبیعی (Natural 48kHz):</b> حفظ کامل لحن طبیعی صدا + حذف نویز ملایم.",
                 "  ▸ <b>حذف نویز قوی (Deep Neural 48kHz):</b> حذف باد، فن، کولر و نویز میکروفون.",
-                "  ▸ <b>حذف نویز حداکثری (Extreme):</b> مدل عمیق <code>DPDFNet8</code> برای محیط‌های بسیار شلوغ.",
+                "  ▸ <b>حذف نویز حداکثری (Extreme):</b> قوی‌ترین حالت برای محیط‌های بسیار شلوغ.",
             ],
             "سطح نویز کنسلینگ را از دکمه‌های شیشه‌ای انتخاب کنید:",
         ),
@@ -161,39 +180,57 @@ async def _run_noise_cancel(message: Message, state: FSMContext, level: str, lab
     orig_sz = int(data.get("orig_size") or src.stat().st_size)
     keep_video = bool(data.get("is_video", False))
 
-    status = await message.answer(f"{emoji('wait')}  در حال حذف نویز عصبی ({html.escape(label_text)})…", parse_mode="HTML")
+    status = await message.answer(
+        bidi_safe(f"{emoji('wait')} در حال حذف نویز عصبی ({html.escape(label_text)})…"),
+        parse_mode="HTML",
+    )
     out_dir = workdir / f"out_{level}"
     t0 = time.perf_counter()
     try:
         res = await run_limited(
-            service.cancel_noise, src, out_dir, level, keep_video=keep_video, user_id=uid
+            service.cancel_noise, src, out_dir, level, keep_video=keep_video, user_id=uid, status_msg=status
         )
         elapsed = time.perf_counter() - t0
-        nr_line = f"\n📉 کاهش کف نویز: <b>{res.noise_reduction_db:.1f} dB</b>" if res.noise_reduction_db >= 1.0 else ""
-        cap = (
-            f"🔇 <b>{html.escape(label_text)}</b>\n"
-            f"🧠 موتور: <code>{html.escape(res.engine)}</code>{nr_line}\n"
-            f"📦 {human_size(orig_sz)} ← {human_size(res.size_bytes)} | ⏱ {elapsed:.1f}s"
+        cap_lines = ["صدای مزاحم کاهش یافت؛ فایل جدید را در پایین دریافت کنید."]
+        if res.noise_reduction_db >= 1.0:
+            cap_lines.append(f"📉 <b>کاهش کف نویز:</b> <b>{ltr(f'{res.noise_reduction_db:.1f} dB')}</b>")
+        cap_lines.append(
+            f"◉ <b>حجم:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(res.size_bytes))}  |  ⏱ {ltr(f'{elapsed:.1f}s')}"
         )
+        cap = step_card("🔇", html.escape(label_text), cap_lines)
         kind = "video" if res.is_video else "audio"
         fid, ftype = await send_path(message, res.output_path, display_name=res.output_path.name, caption=cap, kind=kind)
-        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": res.output_path.name})
+        next_btns: list[tuple[str, str]] = []
+        if fid:
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": res.output_path.name})
+            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
+        next_btns.append(("🎙 تبدیل به متن", "ctx:goto:voice_to_text"))
         await message.answer(
-            "◉ اقدام پیشنهادی:",
-            reply_markup=related_actions_kb([
-                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                ("🎙 تبدیل به متن", "ctx:goto:voice_to_text"),
-            ]),
+            "✨ <b>اقدام پیشنهادی:</b>",
+            reply_markup=related_actions_kb(next_btns),
+            parse_mode="HTML",
         )
     except FileTooBig:
-        await message.answer(f"{emoji('error')}  حجم خروجی از سقف مجاز تلگرام (۵۰MB) بیشتر شد.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم خروجی بیش از سقف مجاز است", ["◈ حجم خروجی از سقف مجاز ارسال (۵۰۰MB) بیشتر شد."]),
+            parse_mode="HTML",
+        )
     except ValueError as exc:
         if "media_too_long" in str(exc):
-            await message.answer(f"{emoji('error')}  مدت فایل بیش از سقف مجاز (۲۰ دقیقه) است.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "مدت فایل طولانی است", ["◈ مدت فایل بیش از سقف مجاز (۲۰ دقیقه) است."]),
+                parse_mode="HTML",
+            )
         else:
-            await message.answer(f"{emoji('error')}  فایل ارسال‌شده جریان صوتی معتبری ندارد.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "فایل صوتی معتبر نیست", ["◈ فایل ارسال‌شده جریان صوتی معتبری ندارد."]),
+                parse_mode="HTML",
+            )
     except ToolMissing as exc:
-        await message.answer(f"{emoji('error')}  ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "پاک‌سازی صدا فعلاً آماده نیست", ["کمی بعد فایل را دوباره بفرستید؛ اگر مشکل ادامه داشت از بخش پشتیبانی پیام بدهید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("noise_cancelling process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "حذف نویز ناموفق بود", exc), parse_mode="HTML")
@@ -208,6 +245,13 @@ async def cb_apply_noise_cancel(call: CallbackQuery, state: FSMContext) -> None:
     label_text = service.PRESET_LABELS.get(level)
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
+        return
+    data = await state.get_data()
+    src_str = data.get("src_path")
+    if not src_str or not Path(src_str).exists():
+        await call.answer("این فایل منقضی شده است؛ لطفاً دوباره فایل بفرستید.", show_alert=True)
+        if call.message:
+            await _ask_media(call.message, state)
         return
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")
@@ -225,7 +269,7 @@ async def apply_noise_cancel(message: Message, state: FSMContext) -> None:
 @router.message(NoiseCancelSG.waiting_media, ~F.text.in_(MENU_TEXTS))
 async def invalid_waiting_media(message: Message) -> None:
     await message.answer(
-        f"{emoji('noise_cancelling')}  لطفاً یک ویس، فایل صوتی یا ویدیو ارسال کنید (برای بازگشت «بازگشت» را بزنید).",
+        f"{emoji('noise_cancelling')} لطفاً یک ویس، فایل صوتی یا ویدیو ارسال کنید (برای بازگشت «بازگشت» را بزنید).",
         parse_mode="HTML",
     )
 
@@ -233,7 +277,7 @@ async def invalid_waiting_media(message: Message) -> None:
 @router.message(NoiseCancelSG.choose_level, ~F.text.in_(MENU_TEXTS))
 async def invalid_level_choice(message: Message) -> None:
     await message.answer(
-        f"{emoji('error')}  لطفاً یکی از سطوح نویز کنسلینگ زیر را انتخاب کنید یا فایل جدیدی بفرستید:",
+        f"{emoji('error')} لطفاً یکی از سطوح نویز کنسلینگ زیر را انتخاب کنید یا فایل جدیدی بفرستید:",
         reply_markup=_levels_inline_kb(),
         parse_mode="HTML",
     )

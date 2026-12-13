@@ -1,0 +1,35 @@
+{
+  "container": "chanteh-bot",
+  "image_id": "sha256:cbd28f7f883082e682b3b3aa07eec0cfacec9217f04fc219bceef267ceb0888c",
+  "started_at": "2026-12-11T10:42:13.245636069Z",
+  "docker_health": "healthy",
+  "health_http_status": 200,
+  "health_ms": 62.995,
+  "health": {
+    "status": "ok",
+    "service": "chanteh-hub",
+    "db": "sqlite",
+    "ui_preview_mode": false,
+    "uvloop": true,
+    "orjson": true,
+    "queue": {
+      "active": 0,
+      "waiting": 0,
+      "limit": 2
+    }
+  },
+  "stats": {
+    "BlockIO": "738MB / 80.3MB",
+    "CPUPerc": "187.79%",
+    "Container": "chanteh-bot",
+    "ID": "dc60c10bc5ec",
+    "MemPerc": "24.80%",
+    "MemUsage": "1.924GiB / 7.758GiB",
+    "Name": "chanteh-bot",
+    "NetIO": "87.6MB / 1.96MB",
+    "PIDs": "25"
+  },
+  "log_errors": 0,
+  "error_lines": [],
+  "logs": "2026-12-11 10:42:17,568 INFO chanteh: tool ffmpeg    /usr/bin/ffmpeg\n2026-12-11 10:42:17,569 INFO chanteh: tool 7z        /usr/bin/7z\n2026-12-11 10:42:17,570 INFO chanteh: tool soffice   /usr/bin/soffice\n2026-12-11 10:42:17,570 INFO chanteh: tool tesseract /usr/bin/tesseract\n2026-12-11 10:42:17,571 INFO chanteh: tool clamscan  /usr/bin/clamscan\n2026-12-11 10:42:17,571 INFO chanteh: tool freshclam /usr/bin/freshclam\n2026-12-11 10:42:17,610 INFO chanteh: Database backend: sqlite\n2026-12-11 10:42:17,614 INFO chanteh: Health server listening on 0.0.0.0:7860 (/health)\n2026-12-11 10:42:17,979 INFO chanteh: Chanteh starting (proxy=none, ui_preview_mode=False)\n2026-12-11 10:42:17,980 INFO aiogram.dispatcher: Start polling\n2026-12-11 10:42:20,216 WARNING chanteh.movies: Movie source unavailable (uptvs.com): ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com\n2026-12-11 10:42:20,217 WARNING chanteh.movies: Movie source unavailable (uptvs.com): ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2\n2026-12-11 10:42:20,219 WARNING chanteh.movies: Movie source unavailable (zarfilm.com): ConnectionTimeoutError: Connection timeout to host https://zarfilm.com\n2026-12-11 10:42:20,219 WARNING chanteh.movies: Movie source unavailable (zarfilm.com): ConnectionTimeoutError: Connection timeout to host https://zarfilm.com/page/2/\n2026-12-11 10:42:20,220 WARNING chanteh.movies: Movie source unavailable (zarfilm.com): ConnectionTimeoutError: Connection timeout to host https://zarfilm.com/series/\n2026-12-11 10:42:20,221 WARNING chanteh.movies: Movie source unavailable (digimoviez.com): ConnectionTimeoutError: Connection timeout to host https://digimoviez.com\n2026-12-11 10:42:20,222 WARNING chanteh.movies: Movie source unavailable (digimoviez.com): ConnectionTimeoutError: Connection timeout to host https://digimoviez.com/page/2/\n2026-12-11 10:42:20,223 WARNING chanteh.movies: Movie source unavailable (digimoviez.com): ConnectionTimeoutError: Connection timeout to host https://digimoviez.com/serie/\n2026-12-11 10:42:20,224 WARNING chanteh.movies: Movie source unavailable (aniplus.my): ConnectionTimeoutError: Connection timeout to host https://aniplus.my\n2026-12-11 10:42:20,225 WARNING chanteh.movies: Movie source unavailable (aniplus.my): ConnectionTimeoutError: Connection timeout to host https://aniplus.my/?page=2\n2026-12-11 10:42:20,226 WARNING chanteh.movies: Movie source unavailable (zarinfilm.com): ConnectionTimeoutError: Connection timeout to host https://www.zarinfilm.com\n2026-12-11 10:42:20,227 WARNING chanteh.movies: Movie source unavailable (film2movie.asia): ConnectionTimeoutError: Connection timeout to host https://www.film2movie.asia\n2026-12-11 10:42:20,515 WARNING chanteh.movies: Movie source unavailable (kitsu.io): ConnectionTimeoutError: Connection timeout to host https://kitsu.io/api/edge/trending/anime?limit=10\n2026-12-11 10:42:20,517 WARNING chanteh.movies: Movie source unavailable (api.jikan.moe): ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25\n2026-12-11 10:42:20,518 WARNING chanteh.movies: Movie source unavailable (api.tvmaze.com): ConnectionTimeoutError: Connection timeout to host https://api.tvmaze.com/schedule\n2026-12-11 10:42:20,518 WARNING chanteh.movies: Movie source unavailable (v3-cinemeta.strem.io): ConnectionTimeoutError: Connection timeout to host https://v3-cinemeta.strem.io/catalog/movie/top.json\n2026-12-11 10:42:20,519 WARNING chanteh.movies: Movie source unavailable (v3-cinemeta.strem.io): ConnectionTimeoutError: Connection timeout to host https://v3-cinemeta.strem.io/catalog/series/top.json\n2026-12-11 10:42:20,520 WARNING chanteh.movies: Movie source unavailable (api.tvmaze.com): ConnectionTimeoutError: Connection timeout to host https://api.tvmaze.com/schedule/web\n2026-12-11 10:42:23,857 INFO aiogram.dispatcher: Run polling for bot @ChantehTools_bot id=9221289296 - 'Chanteh | چنته'\n"
+}

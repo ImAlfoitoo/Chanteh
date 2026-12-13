@@ -1,0 +1,224 @@
+{
+  "checked_at": "2026-12-11T19:02:35Z",
+  "database": "isolated temporary SQLite",
+  "telegram": "no messages sent",
+  "checks": [
+    {
+      "name": "http_endpoints",
+      "status": "pass",
+      "result": {
+        "/health": {
+          "http": 200,
+          "content_type": "application/json",
+          "status": "ok"
+        },
+        "/miniapp": {
+          "http": 200,
+          "content_type": "text/html"
+        },
+        "/api/market": {
+          "http": 200,
+          "content_type": "application/json",
+          "status": "partial",
+          "coins": 33,
+          "everyday": 4,
+          "stale_quotes": 0
+        }
+      },
+      "ms": 1693.3
+    },
+    {
+      "name": "crypto_live_chart_generation",
+      "status": "pass",
+      "result": {
+        "quote": {
+          "symbol": "BTC",
+          "name_fa": "بیت‌کوین",
+          "price_usd": 46799.199402,
+          "change_24h": -1.1773807444778517,
+          "change_7d": null,
+          "change_30d": null,
+          "high_24h": null,
+          "low_24h": null,
+          "market_cap": null,
+          "volume_24h": null,
+          "source": "OKX",
+          "toman_per_usd": 295421.38289248507,
+          "fetched_at": "2026-12-11T19:02:34+00:00",
+          "updated_at": ""
+        },
+        "chart_source": "OKX",
+        "chart_currency": "USD",
+        "chart_points": 168,
+        "history_first": [
+          1796414400000,
+          48721.694
+        ],
+        "history_last": [
+          1797015600000,
+          46802.396874000005
+        ],
+        "chat_history_source": "OKX",
+        "chat_history_points": 168,
+        "files": [
+          {
+            "file": "btc_history.png",
+            "size": [
+              480,
+              920
+            ],
+            "bytes": 106665,
+            "sha256": "757d005ff9efff207c792c0227922f934fce48b31e645e5c866164c828cc4950"
+          },
+          {
+            "file": "btc_quote.png",
+            "size": [
+              920,
+              430
+            ],
+            "bytes": 81266,
+            "sha256": "43ce034f991118bd956b4875f80c0f351afcf1c5344aaf4eb0248de077f82996"
+          },
+          {
+            "file": "market_overview.png",
+            "size": [
+              1280,
+              900
+            ],
+            "bytes": 106110,
+            "sha256": "0e53848b55bc33e720eb2939a4f6ca217370186451eb4278c3188b73458d3b8f"
+          }
+        ]
+      },
+      "ms": 6226.9
+    },
+    {
+      "name": "movies_live_identity",
+      "status": "pass",
+      "result": {
+        "query": "Interstellar",
+        "search_titles": [
+          "Interstellar",
+          "Interstellar: Nolan's Odyssey",
+          "Interstellar Ella",
+          "Interstellar Civil War: Shadows of the Empire",
+          "Lolita from Interstellar Space",
+          "The Science of Interstellar"
+        ],
+        "selected": {
+          "censored": {
+            "title": "Interstellar",
+            "year": "2014",
+            "imdb_id": "tt0816692",
+            "kind": "فیلم",
+            "sources": [
+              {
+                "url": "https://cdn.uptvs.com/?s=11&f=film/Interstellar_2014_720p_UPTV.co.mp4",
+                "quality": "720p",
+                "audio_tag": "دوبله فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "2.6 GB",
+                "size_bytes": 2791728742,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "720p · دوبله فارسی · 2.6 GB",
+                "censorship": "censored",
+                "title_key": "v3:imdb:tt0816692"
+              },
+              {
+                "url": "https://cdn.uptvs.com/?s=11&f=film/Interstellar_2014_1080p_UPTV.co.mp4",
+                "quality": "1080p",
+                "audio_tag": "دوبله فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "2.6 GB",
+                "size_bytes": 2791728742,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "1080p · دوبله فارسی · 2.6 GB",
+                "censorship": "censored",
+                "title_key": "v3:imdb:tt0816692"
+              },
+              {
+                "url": "https://upera.uptv.ir/2767491-11-720.mp4?ref=7xk",
+                "quality": "720p",
+                "audio_tag": "زیرنویس فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "3.1 GB",
+                "size_bytes": 3328599654,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "720p · زیرنویس فارسی · 3.1 GB",
+                "censorship": "censored",
+                "title_key": "v3:imdb:tt0816692"
+              },
+              {
+                "url": "https://upera.uptv.ir/2767491-11-1080.mp4?ref=7xk",
+                "quality": "1080p",
+                "audio_tag": "زیرنویس فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "3.1 GB",
+                "size_bytes": 3328599654,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "1080p · زیرنویس فارسی · 3.1 GB",
+                "censorship": "censored",
+                "title_key": "v3:imdb:tt0816692"
+              },
+              {
+                "url": "https://upera.uptv.ir/2767491-11-480.mp4?ref=7xk",
+                "quality": "480p",
+                "audio_tag": "زیرنویس فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "3.1 GB",
+                "size_bytes": 3328599654,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "480p · زیرنویس فارسی · 3.1 GB",
+                "censorship": "censored",
+                "title_key": "v3:imdb:tt0816692"
+              }
+            ]
+          },
+          "uncensored": {
+            "title": "Interstellar",
+            "year": "2014",
+            "imdb_id": "tt0816692",
+            "kind": "فیلم",
+            "sources": []
+          }
+        },
+        "gundam_live_titles": [
+          "Mobile Suit Gundam 00",
+          "Gundam Build Fighters",
+          "Mobile Suit Gundam 00 The Movie: A Wakening of the Trailblazer",
+          "Mobile Suit Gundam 0083: Stardust Memory",
+          "Gundam Build Fighters Try",
+          "Gundam Reconguista in G"
+        ],
+        "interstellar_gundam_mismatches": 0,
+        "provider_failures": {
+          "zarfilm.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T19:02:44.800174+00:00"
+          },
+          "digimoviez.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T19:02:52.225672+00:00"
+          },
+          "fa.wikipedia.org": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T19:02:46.207270+00:00"
+          }
+        }
+      },
+      "ms": 14334.5
+    }
+  ],
+  "passed": 3,
+  "failed": 0
+}

@@ -1,0 +1,5 @@
+{
+  "modules/crypto/chart_renderer.py": "6f14d24ef722230e757daf307cea39ffbe7a966d76fe6b9970043e483c4f0fc3",
+  "modules/crypto/handler.py": "cd541d0e3e22ac03580f25b154f601ffbb5087ad8bbc853cb7080d7284cb3ec9",
+  "scripts/task3_smoke.py": "8b664e6acde6fbcd9e014aa12cca9111ea3a819193bea58738b7aaeb2cda0304"
+}

@@ -1,0 +1,57 @@
+services:
+  chanteh:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: chanteh-bot
+    restart: unless-stopped
+
+    # Hard container-level compute limits (CPU-only, 8 GB RAM / 4 vCPU)
+    cpus: "4.0"
+    mem_limit: 8g
+    memswap_limit: 10g
+
+    # Load BOT_TOKEN and optional PROXY_URL / HTTP_PROXY / HTTPS_PROXY from .env (no hardcoded secrets)
+    env_file:
+      - .env
+    environment:
+      UI_PREVIEW_MODE: "0"
+      MAX_CONCURRENT_JOBS: "2"
+      FFMPEG_THREADS: "4"
+      AI_CPU_THREADS: "4"
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
+      OMP_WAIT_POLICY: "PASSIVE"
+      KMP_BLOCKTIME: "0"
+      PORT: "7860"
+      TESSDATA_DIR: "/usr/share/tesseract-ocr/5/tessdata"
+      # Smart SSD auto-expiration & watermark protection (< 80 GB Docker cap)
+      TEMP_MAX_AGE_SECONDS: "900"
+      STORAGE_MAX_TEMP_MB: "2048"
+      STORAGE_MAX_DISK_PERCENT: "80"
+      STORAGE_MIN_FREE_GB: "10"
+      FILE_CACHE_TTL_DAYS: "30"
+      # Local persistent SQLite WAL (database/chanteh.db); disable legacy remote Turso
+      TURSO_DATABASE_URL: ""
+      TURSO_AUTH_TOKEN: ""
+
+    ports:
+      - "127.0.0.1:7860:7860"
+
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+
+    # Persist SQLite DB, logs, downloaded AI models, ClamAV DB, and temp workspace across restarts
+    volumes:
+      - ./database:/app/database
+      - ./logs:/app/logs
+      - ./models:/app/models
+      - ./clamdb:/app/clamdb
+      - ./temp:/app/temp
+
+    # Bounded Docker JSON log rotation (max ~60 MB total)
+    logging:
+      driver: json-file
+      options:
+        max-size: "20m"
+        max-file: "3"

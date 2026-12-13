@@ -1,0 +1,114 @@
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [ 21%]
+................F....................................................... [ 42%]
+........................................................................ [ 63%]
+........................................................................ [ 85%]
+..................................................                       [100%]
+================================== FAILURES ===================================
+________ test_multi_source_fallback_ttl_cache_and_head_size_hydration _________
+[gw1] win32 -- Python 3.12.10 C:\Projects\Chanteh\venv\Scripts\python.exe
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002CF455AF080>
+
+    @pytest.mark.asyncio
+    async def test_multi_source_fallback_ttl_cache_and_head_size_hydration(monkeypatch):
+        mv_s.clear_http_cache()
+    
+        zarin_vip_html = """
+        <html lang="fa"><head><meta property="og:description" content="داستان سفر فضایی انسان‌ها از طریق کرم‌چاله برای نجات زمین." /></head>
+        <body>
+          <div class="film-hero-section">
+            <h1>دانلود فیلم میان‌ستاره‌ای (2014)</h1>
+            <span class="rating-text">8.7</span>
+            <span aria-label="دوبله فارسی"></span>
+          </div>
+          <div class="site-download-panel"><div class="download-gate">برای مشاهده لینک‌ها اشتراک تهیه کنید.</div></div>
+        </body></html>
+        """
+        uptvs_search_html = """
+        <html><body>
+          <article class="post">
+            <h2><a href="https://www.uptvs.com/contents/interstellar-2014.html">دانلود فیلم Interstellar 2014 دوبله فارسی</a></h2>
+            <p>دوبله فارسی 8.7/10</p>
+          </article>
+        </body></html>
+        """
+        uptvs_detail_html = """
+        <html><body>
+          <h1>دانلود فیلم میان ستاره ای Interstellar 2014 دوبله فارسی</h1>
+          <a href="https://cdn.uptvs.com/film/Interstellar_720p_FarsiDub.mp4">دانلود کیفیت 720p دوبله فارسی</a>
+        </body></html>
+        """
+    
+        fetch_calls: list[str] = []
+    
+        async def fake_fetch_html(url: str, **kw) -> str:
+            fetch_calls.append(url)
+            if "zarinfilm.com/film/tt0816692" in url:
+                return zarin_vip_html
+            if "uptvs.com/search" in url:
+                return uptvs_search_html
+            if "uptvs.com/contents/interstellar-2014.html" in url:
+                return uptvs_detail_html
+            return ""
+    
+        monkeypatch.setattr(mv_s, "_fetch_html", fake_fetch_html)
+        monkeypatch.setattr(mv_s, "fetch_wikipedia_fa", AsyncMock(return_value=("", "", "")))
+        monkeypatch.setattr(
+            mv_s,
+            "probe_media_size",
+            AsyncMock(return_value=("~950 MB", 950 * 1024 * 1024)),
+        )
+    
+        seed = mv_s.TitleItem(
+            slug="tt_0816692",
+            imdb_id="tt0816692",
+            title_en="Interstellar",
+            title_fa="میان‌ستاره‌ای",
+            kind="فیلم",
+            year="2014",
+            sources=(
+                mv_s.MediaSource(
+                    url="",
+                    audio_tag=mv_s.AUDIO_DUB,
+                    mirror="www.zarinfilm.com",
+                    page_url="https://www.zarinfilm.com/film/tt0816692",
+                ),
+            ),
+        )
+    
+        enriched = await mv_s.enrich_title(seed, include_sizes=True)
+        # Rich Persian plot from ZarinFilm + direct MP4 link automatically fetched via Uptvs fallback + HEAD size!
+        assert "کرم‌چاله" in enriched.plot_fa
+        direct = [s for s in enriched.sources if s.is_direct_media]
+        assert len(direct) == 1
+        assert direct[0].url == "https://cdn.uptvs.com/film/Interstellar_720p_FarsiDub.mp4"
+        assert direct[0].audio_tag == mv_s.AUDIO_DUB
+        assert direct[0].size_label == "~950 MB"
+        assert direct[0].size_bytes == 950 * 1024 * 1024
+    
+        # Verify TTL cache prevents redundant fetches on repeated mirror search
+        before = len(fetch_calls)
+        hits1 = await mv_s.search_persian_mirrors("Interstellar", max_mirrors=4)
+        after1 = len(fetch_calls)
+        hits2 = await mv_s.search_persian_mirrors("Interstellar", max_mirrors=4)
+        assert hits1 == hits2
+>       assert len(fetch_calls) == after1  # Served strictly from TTL cache!
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       AssertionError: assert 24 == 19
+E        +  where 24 = len(['https://www.zarinfilm.com/film/tt0816692', 'https://zarfilm.com/?s=Interstellar', 'https://digimoviez.com/?s=Interst...=Interstellar', 'https://www.uptvs.com/search/?q=Interstellar', 'https://www.film2movie.asia/search/Interstellar', ...])
+
+tests\test_movies_ui.py:911: AssertionError
+------------------------------ Captured log call ------------------------------
+[33mWARNING [0m chanteh.movies:service.py:257 Movie source unavailable (zarinfilm.com): HTTP 200 metadata page; no public direct media links exposed
+============================== warnings summary ===============================
+tests/test_batch1_modules.py::test_office_roundtrip_via_libreoffice_and_pdf2docx
+  C:\Projects\Chanteh\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_movies_ui.py::test_multi_source_fallback_ttl_cache_and_head_size_hydration
+1 failed, 337 passed, 1 warning in 129.39s (0:02:09)

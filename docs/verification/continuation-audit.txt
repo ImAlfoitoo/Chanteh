@@ -1,0 +1,2 @@
+[chanteh_audit] files=89 callbacks=218 hollow=0 paid=0 style_err=0 temp_stray=0 time=1566.7ms
+[PASS] All Chanteh v1 invariants & hygiene checks passed.

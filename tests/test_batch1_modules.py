@@ -385,8 +385,8 @@ async def test_converter_unsupported(tmp_path):
     make_text_image(img)
     with pytest.raises(conv.Unsupported):
         await conv.convert("mp3", img, tmp_path / "o")
-    with pytest.raises(conv.Unsupported):
-        await conv.convert("gif", img, tmp_path / "o")
+    gif, = await conv.convert("gif", img, tmp_path / "o")
+    assert gif.read_bytes().startswith((b"GIF87a", b"GIF89a"))
     weird = tmp_path / "a.xyz"
     weird.write_text("x")
     with pytest.raises(conv.Unsupported):

@@ -478,22 +478,22 @@ async def translate_file(src: Path, outdir: Path, target: str) -> Path:
     outdir.mkdir(parents=True, exist_ok=True)
     ext = src.suffix.lower()
     if ext == ".txt":
-        content = _read_txt(src)
+        content = await asyncio.to_thread(_read_txt, src)
         if not content.strip():
             raise ValueError("empty_file")
         eff = resolve_target_language(content, target)
         translated = await translate_text(content, eff)
         out = outdir / f"{src.stem}_{eff}.txt"
-        out.write_text(translated, encoding="utf-8")
+        await asyncio.to_thread(out.write_text, translated, encoding="utf-8")
         return out
     if ext in (".srt", ".vtt"):
-        content = _read_txt(src)
+        content = await asyncio.to_thread(_read_txt, src)
         if not content.strip():
             raise ValueError("empty_file")
         eff = resolve_target_language(content, target)
         translated = await asyncio.to_thread(translate_srt_content, content, eff)
         out = outdir / f"{src.stem}_{eff}{ext}"
-        out.write_text(translated, encoding="utf-8-sig")
+        await asyncio.to_thread(out.write_text, translated, encoding="utf-8-sig")
         return out
     if ext == ".docx":
         eff_suffix = "auto" if target == AUTO_TARGET else target

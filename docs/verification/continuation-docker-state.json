@@ -1,0 +1,6 @@
+{
+  "running": true,
+  "health": "healthy",
+  "restarts": 0,
+  "healthcheck_failing_streak": 0
+}

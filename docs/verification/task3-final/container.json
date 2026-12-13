@@ -1,0 +1,38 @@
+{
+  "container": "chanteh-bot",
+  "image_id": "sha256:e6cbe55121f5fb245051c922fb40dbe3d3fca54181ab29cfa0e35eb1cbfe8c04",
+  "started_at": "2026-12-11T19:26:19.839302383Z",
+  "docker_health": "healthy",
+  "health_http_status": 200,
+  "health_ms": 74.648,
+  "health": {
+    "status": "ok",
+    "service": "chanteh-hub",
+    "db": "sqlite",
+    "ui_preview_mode": false,
+    "uvloop": true,
+    "orjson": true,
+    "queue": {
+      "active": 0,
+      "waiting": 0,
+      "limit": 2
+    }
+  },
+  "stats": {
+    "BlockIO": "0B / 0B",
+    "CPUPerc": "0.00%",
+    "Container": "chanteh-bot",
+    "ID": "5186664e49f0",
+    "MemPerc": "2.74%",
+    "MemUsage": "217.7MiB / 7.758GiB",
+    "Name": "chanteh-bot",
+    "NetIO": "1.5MB / 521kB",
+    "PIDs": "18"
+  },
+  "log_errors": 0,
+  "error_lines": [],
+  "logs": "2026-12-11 19:26:23,552 INFO chanteh: tool ffmpeg    /usr/bin/ffmpeg\n2026-12-11 19:26:23,552 INFO chanteh: tool 7z        /usr/bin/7z\n2026-12-11 19:26:23,553 INFO chanteh: tool soffice   /usr/bin/soffice\n2026-12-11 19:26:23,554 INFO chanteh: tool tesseract /usr/bin/tesseract\n2026-12-11 19:26:23,554 INFO chanteh: tool clamscan  /usr/bin/clamscan\n2026-12-11 19:26:23,555 INFO chanteh: tool freshclam /usr/bin/freshclam\n2026-12-11 19:26:23,595 INFO chanteh: Database backend: sqlite\n2026-12-11 19:26:23,606 INFO chanteh: HTTP server listening on 0.0.0.0:7860 (/health, /miniapp, /api/market)\n2026-12-11 19:26:23,868 INFO chanteh: Chanteh starting (proxy=none, ui_preview_mode=False)\n2026-12-11 19:26:23,870 INFO aiogram.dispatcher: Start polling\n2026-12-11 19:26:25,273 INFO aiogram.dispatcher: Run polling for bot @ChantehTools_bot id=9221289296 - 'Chanteh | چنته'\n",
+  "logs_tail_30": "2026-12-11 19:26:23,552 INFO chanteh: tool ffmpeg    /usr/bin/ffmpeg\n2026-12-11 19:26:23,552 INFO chanteh: tool 7z        /usr/bin/7z\n2026-12-11 19:26:23,553 INFO chanteh: tool soffice   /usr/bin/soffice\n2026-12-11 19:26:23,554 INFO chanteh: tool tesseract /usr/bin/tesseract\n2026-12-11 19:26:23,554 INFO chanteh: tool clamscan  /usr/bin/clamscan\n2026-12-11 19:26:23,555 INFO chanteh: tool freshclam /usr/bin/freshclam\n2026-12-11 19:26:23,595 INFO chanteh: Database backend: sqlite\n2026-12-11 19:26:23,606 INFO chanteh: HTTP server listening on 0.0.0.0:7860 (/health, /miniapp, /api/market)\n2026-12-11 19:26:23,868 INFO chanteh: Chanteh starting (proxy=none, ui_preview_mode=False)\n2026-12-11 19:26:23,870 INFO aiogram.dispatcher: Start polling\n2026-12-11 19:26:25,273 INFO aiogram.dispatcher: Run polling for bot @ChantehTools_bot id=9221289296 - 'Chanteh | چنته'\n",
+  "polling_started": true,
+  "polling_conflict": false
+}

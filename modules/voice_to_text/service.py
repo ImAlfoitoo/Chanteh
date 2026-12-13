@@ -5,6 +5,7 @@ import asyncio
 import gc
 import html
 import inspect
+import logging
 import re
 import shutil
 import threading
@@ -51,11 +52,7 @@ GENTLE_VAD_PARAMS: dict[str, Any] = {
     "speech_pad_ms": 500,
 }
 
-# Language-specific conditioning prompts stabilize Persian script/ZWNJ and English punctuation at zero extra RAM
-LANG_INITIAL_PROMPTS: dict[str, str] = {
-    "fa": "سلام، این یک پیام صوتی به زبان فارسی با نگارش و نقطه‌گذاری صحیح است.",
-    "en": "Hello, this is a clear English voice message with proper punctuation.",
-}
+log = logging.getLogger("chanteh.voice_to_text")
 
 _model: Any = None
 _model_lock = threading.Lock()
@@ -547,8 +544,6 @@ def _call_transcribe(
         kwargs["no_speech_threshold"] = 0.6
     if "compression_ratio_threshold" in params:
         kwargs["compression_ratio_threshold"] = 2.4
-    if language and language in LANG_INITIAL_PROMPTS and "initial_prompt" in params:
-        kwargs["initial_prompt"] = LANG_INITIAL_PROMPTS[language]
     if vad_filter and "vad_parameters" in params:
         kwargs["vad_parameters"] = GENTLE_VAD_PARAMS
 
@@ -561,7 +556,8 @@ def _call_transcribe(
             cleaned = wav_path.with_name(f"{wav_path.stem}_gtcrn.wav")
             if cleaned.is_file() or nc_service.denoise_wav_gtcrn_fast(wav_path, cleaned):
                 target_wav = cleaned
-        except Exception:
+        except Exception as exc:
+            log.warning("Speech pre-clean failed; using original audio: %s", exc)
             target_wav = wav_path
     audio_input: Any = _load_wav_float32(target_wav) if is_real_whisper else str(wav_path)
     segments, info = model.transcribe(audio_input, **kwargs)
@@ -592,6 +588,14 @@ def _transcribe_rich_blocking(wav_path: Path, language: str | None) -> dict[str,
     info_dur = getattr(info, "duration", None)
     audio_dur = float(info_dur) if isinstance(info_dur, (int, float)) and info_dur > 0 else duration
 
+    # A decoder forced onto non-speech invents words, including conditioning prompts.
+    # Trust the real VAD's explicit zero-speech result. A raw pass can recover quiet
+    # speech only when VAD found speech (or an adapter has no VAD duration field).
+    speech_duration = getattr(info, "duration_after_vad", None)
+    confirmed_no_speech = isinstance(speech_duration, (int, float)) and speech_duration <= 0
+    if confirmed_no_speech:
+        return {"text": "", "language": getattr(info, "language", None) or language or "unknown",
+                "ts_text": "", "srt_text": "", "duration": audio_dur}
     need_full_pass = not text_vad
     if not need_full_pass and audio_dur >= 4.0 and last_end > 0:
         tail_missing = (audio_dur - last_end) >= 4.0

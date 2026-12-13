@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import secrets
 import shutil
 import time
@@ -46,6 +47,10 @@ class DeliverySession:
     advance_event: asyncio.Event = field(default_factory=asyncio.Event)
     cancelled: bool = False
     created_at: float = field(default_factory=time.monotonic)
+
+
+class DeliveryCancelled(RuntimeError):
+    """A partial binary transfer must never be cached or counted as a complete file."""
 
 
 _ACTIVE_SESSIONS: dict[str, DeliverySession] = {}
@@ -120,14 +125,32 @@ def get_registered_long_text(tok: str, user_id: int) -> tuple[str, str] | None:
 # ---------- 1. Pure Smart Splitters (Text & Streaming File Chunking) ----------
 
 
+_BIDI_OPEN = ("\u2066", "\u2067", "\u2068")
+_BIDI_CLOSE = "\u2069"
+_HTML_TAG_STRIP_RE = re.compile(r"<[^>]+>")
+
+
+def _balance_bidi_chunk(piece: str) -> str:
+    """Ensure every W3C BiDi isolate opened in a text chunk is balanced inside that chunk."""
+    depth = 0
+    for ch in piece:
+        if ch in _BIDI_OPEN:
+            depth += 1
+        elif ch == _BIDI_CLOSE and depth > 0:
+            depth -= 1
+    if depth > 0:
+        piece = piece + (_BIDI_CLOSE * depth)
+    return piece
+
+
 def split_text_chunks(text: str, max_chars: int = DEFAULT_TEXT_CHUNK_CHARS) -> list[str]:
-    """Split long text into Telegram-safe chunks cleanly along paragraph, newline, or word boundaries."""
+    """Split long text into Telegram-safe chunks cleanly along paragraph, newline, or word boundaries without breaking BiDi."""
     raw = (text or "").strip()
     if not raw:
         return []
     limit = max(200, int(max_chars))
     if len(raw) <= limit:
-        return [raw]
+        return [_balance_bidi_chunk(raw)]
 
     chunks: list[str] = []
     pos = 0
@@ -146,7 +169,7 @@ def split_text_chunks(text: str, max_chars: int = DEFAULT_TEXT_CHUNK_CHARS) -> l
                 end = pos + cut
         piece = raw[pos:end].strip()
         if piece:
-            chunks.append(piece)
+            chunks.append(_balance_bidi_chunk(piece))
         pos = end
         while pos < total and raw[pos] in (" ", "\n", "\r"):
             pos += 1
@@ -275,6 +298,8 @@ async def deliver_sequential_with_autodelete(
     session = DeliverySession(sid=sid, user_id=uid, total_parts=total)
     _ACTIVE_SESSIONS[sid] = session
 
+    from utils.tg_files import _with_flood_retry
+
     delivered = 0
     first_fid = ""
     first_ftype = "document"
@@ -287,15 +312,17 @@ async def deliver_sequential_with_autodelete(
             session.current_part = idx
             session.advance_event.clear()
 
-            sent_msg = await send_fn(idx, total)
+            sent_msg = await _with_flood_retry(lambda _fn=send_fn, _i=idx, _t=total: _fn(_i, _t))
             delivered += 1
             if idx == 1 and sent_msg is not None:
                 first_fid, first_ftype = _extract_sent_fid(sent_msg)
 
-            notice_msg = await message.answer(
-                _notice_card(title, idx, total, ttl, is_binary_split=is_binary_split),
-                reply_markup=_part_control_kb(sid, idx, total),
-                parse_mode="HTML",
+            notice_msg = await _with_flood_retry(
+                lambda _i=idx: message.answer(
+                    _notice_card(title, _i, total, ttl, is_binary_split=is_binary_split),
+                    reply_markup=_part_control_kb(sid, _i, total),
+                    parse_mode="HTML",
+                )
             )
 
             # Wait until either the timer expires OR the user taps 'ذخیره کردم / بخش بعدی' / 'توقف'
@@ -309,24 +336,28 @@ async def deliver_sequential_with_autodelete(
             await safe_delete(notice_msg)
 
             if session.cancelled:
-                await message.answer(
-                    f"⏹  <b>{bidi_safe('ارسال مرحله‌ای متوقف شد')}</b>\n\n"
-                    + glass_box([
-                        f"◈ تا این لحظه <b>{delivered} از {total} بخش</b> ارسال و پاک‌سازی شد.",
-                        "◉ فایل‌های موقت روی سرور بلافاصله حذف شدند.",
-                    ]),
-                    parse_mode="HTML",
+                await _with_flood_retry(
+                    lambda: message.answer(
+                        f"⏹  <b>{bidi_safe('ارسال مرحله‌ای متوقف شد')}</b>\n\n"
+                        + glass_box([
+                            f"◈ تا این لحظه <b>{delivered} از {total} بخش</b> ارسال و پاک‌سازی شد.",
+                            "◉ فایل‌های موقت روی سرور بلافاصله حذف شدند.",
+                        ]),
+                        parse_mode="HTML",
+                    )
                 )
                 break
         else:
             completed = True
-            await message.answer(
-                f"✅  <b>{bidi_safe('ارسال تمام بخش‌ها کامل شد')}</b>\n\n"
-                + glass_box([
-                    f"📦 <b>موضوع:</b> {html.escape(title)}",
-                    f"◈ تمام <b>{total} بخش</b> به‌صورت ایمن و بدون خطای محدودیت تلگرام ارسال و پس از زمان تعیین‌شده از چت پاک شدند.",
-                ]),
-                parse_mode="HTML",
+            await _with_flood_retry(
+                lambda: message.answer(
+                    f"✅  <b>{bidi_safe('ارسال تمام بخش‌ها کامل شد')}</b>\n\n"
+                    + glass_box([
+                        f"📦 <b>موضوع:</b> {html.escape(title)}",
+                        f"◈ تمام <b>{total} بخش</b> به‌صورت ایمن و بدون خطای محدودیت تلگرام ارسال و پس از زمان تعیین‌شده از چت پاک شدند.",
+                    ]),
+                    parse_mode="HTML",
+                )
             )
     finally:
         _ACTIVE_SESSIONS.pop(sid, None)
@@ -375,7 +406,7 @@ async def send_large_file_sequenced(
     src_path = Path(path)
     name = display_name or src_path.name
     total_size = src_path.stat().st_size
-    uid = message.from_user.id if getattr(message, "from_user", None) else 0
+    uid = _resolve_user_id(message)
     chunk_dir = TEMP_DIR / "_lb_chunks" / f"{uid}_{secrets.token_hex(4)}"
 
     chunks = await asyncio.to_thread(
@@ -419,7 +450,7 @@ async def send_large_file_sequenced(
         return _send
 
     senders = [_make_sender(cp) for cp in chunks]
-    _, _, first_fid, first_ftype = await deliver_sequential_with_autodelete(
+    _, completed, _, _ = await deliver_sequential_with_autodelete(
         message,
         senders,
         title=name,
@@ -428,7 +459,10 @@ async def send_large_file_sequenced(
         cleanup_dir=chunk_dir,
         user_id=uid,
     )
-    return first_fid, first_ftype
+    if not completed:
+        raise DeliveryCancelled("delivery_cancelled")
+    # A chunk's file_id cannot represent the original file in caches/share links.
+    return "", "document"
 
 
 async def send_long_text_sequenced(
@@ -439,17 +473,19 @@ async def send_long_text_sequenced(
     max_chars: int = DEFAULT_TEXT_CHUNK_CHARS,
     ttl_seconds: float | None = None,
     sign: bool = True,
+    strip_html: bool = False,
 ) -> int:
     """Split a long text/transcript/translation (>3800 chars) and deliver sequentially with timed auto-delete."""
-    from utils.tg_files import with_signature
+    from utils.tg_files import _with_flood_retry, with_signature
 
-    chunks = split_text_chunks(text, max_chars=max_chars)
+    clean_src = html.unescape(_HTML_TAG_STRIP_RE.sub("", text or "")) if strip_html else (text or "")
+    chunks = split_text_chunks(clean_src, max_chars=max_chars)
     if not chunks:
         return 0
     if len(chunks) == 1:
         body = glass_box([html.escape(chunks[0])])
         out = with_signature(body, max_len=4096) if sign else body
-        await message.answer(out, parse_mode="HTML")
+        await _with_flood_retry(lambda: message.answer(out, parse_mode="HTML"))
         return 1
 
     def _make_sender(chunk_text: str):
@@ -481,7 +517,7 @@ async def deliver_files_sequenced(
     delete_after_send: bool = False,
 ) -> int:
     """Deliver a multi-file batch (>5 files from Downloader, Archiver, Converter, or File Fetcher) sequentially with auto-delete."""
-    from utils.tg_files import UPLOAD_LIMIT, send_path
+    from utils.tg_files import UPLOAD_LIMIT, with_signature
 
     valid = [Path(f) for f in files if Path(f).is_file() and Path(f).stat().st_size > 0]
     if not valid:
@@ -490,25 +526,26 @@ async def deliver_files_sequenced(
     def _make_sender(fpath: Path):
         async def _send(idx: int, total: int):
             kind = kind_fn(fpath) if kind_fn else "document"
-            cap = caption_fn(fpath, idx, total) if caption_fn else f"📁 فایل {idx} از {total}: {fpath.name}"
+            raw_cap = caption_fn(fpath, idx, total) if caption_fn else f"📁 فایل {idx} از {total}: {html.escape(fpath.name)}"
+            cap = with_signature(raw_cap, max_len=1024) if raw_cap else None
             try:
                 if fpath.stat().st_size > UPLOAD_LIMIT:
                     await send_large_file_sequenced(
                         message,
                         fpath,
                         display_name=fpath.name,
-                        caption=cap,
+                        caption=raw_cap,
                         ttl_seconds=ttl_seconds,
                     )
                     return None
                 f_obj = FSInputFile(fpath, filename=fpath.name)
                 if kind == "video":
-                    return await message.answer_video(f_obj, caption=cap, supports_streaming=True)
+                    return await message.answer_video(f_obj, caption=cap, supports_streaming=True, parse_mode="HTML")
                 if kind == "audio":
-                    return await message.answer_audio(f_obj, caption=cap)
+                    return await message.answer_audio(f_obj, caption=cap, parse_mode="HTML")
                 if kind == "photo":
-                    return await message.answer_photo(f_obj, caption=cap)
-                return await message.answer_document(f_obj, caption=cap)
+                    return await message.answer_photo(f_obj, caption=cap, parse_mode="HTML")
+                return await message.answer_document(f_obj, caption=cap, parse_mode="HTML")
             finally:
                 if delete_after_send:
                     fpath.unlink(missing_ok=True)

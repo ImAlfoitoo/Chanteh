@@ -9,7 +9,7 @@ from urllib.parse import quote
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from core.emoji_helper import emoji
 from core.handlers import clear_state, register_back
@@ -17,7 +17,16 @@ from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
 from database import db
 from modules.link_maker import service
 from modules.qrcode_tool import service as qr_service
-from utils.bot_ui import bidi_safe, glass_box, safe_copy_btn, safe_edit_text, step_card, tool_card
+from utils.bot_ui import (
+    bidi_safe,
+    format_error_reply,
+    glass_box,
+    safe_clear_markup,
+    safe_copy_btn,
+    safe_edit_text,
+    step_card,
+    tool_card,
+)
 from utils.queue_manager import run_limited
 from utils.tg_files import cleanup, new_workdir, send_path, with_signature
 
@@ -31,7 +40,6 @@ BTN_ATTACH_POST = "📌 قرار دادن لینک زیر پیام"
 BTN_EXTERNAL = "🌐 ثبت لینک عمومی"
 BTN_MY_LINKS = "📋 لینک‌های من"
 BTN_DEFAULT_SIG = "✍️ امضای پیش‌فرض من"
-BTN_HOST_SITE = "🌍 پیش‌نمایش آنلاین سایت"
 BTN_DONE_BUNDLE = "✅ پایان و ساخت لینک"
 
 BTN_SKIP_TITLE = "⏭ عنوان خودکار"
@@ -51,7 +59,6 @@ _MENU_BUTTONS = [
     BTN_EXTERNAL,
     BTN_MY_LINKS,
     BTN_DEFAULT_SIG,
-    BTN_HOST_SITE,
 ]
 _MENU_BTNS = set(_MENU_BUTTONS)
 _POST_SOURCE_BTNS = {BTN_POST_PICK_EXISTING, BTN_POST_QUICK_CHANTEH, BTN_POST_CUSTOM_URL}
@@ -343,9 +350,6 @@ def _menu_inline_kb() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text=BTN_MY_LINKS, callback_data="lm:menu:mine"),
                 InlineKeyboardButton(text=BTN_DEFAULT_SIG, callback_data="lm:menu:sig"),
             ],
-            [
-                InlineKeyboardButton(text=BTN_HOST_SITE, callback_data="lm:menu:host"),
-            ],
         ]
     )
 
@@ -395,17 +399,20 @@ async def _show_menu(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("link"),
-            "لینکسازی / Link Maker",
-            "ساخت لینک اختصاصی چنته برای فایل‌ها و بسته‌ها، ثبت لینک‌های عمومی و قرار دادن دکمه شیشه‌ای لینک زیر پیام همراه با امضای اختصاصی.",
+            "ساخت لینک برای اشتراک‌گذاری",
+            "برای متن یا فایل‌هایتان یک لینک بسازید تا دیگران با باز کردن آن، محتوا را از همین ربات دریافت کنند.",
             [
                 "<b>لینک اختصاصی چنته</b> (تک‌موردی یا بسته تا ۲۰ آیتم) با ذخیره شناسه تلگرام بدون اشغال فضای سرور و نمایش کارت کامل به گیرنده",
                 "<b>لینک عمومی دلخواه</b> برای ثبت و استفاده از هر آدرس اینترنتی معتبر در کنار لینک‌های چنته",
                 "<b>قرار دادن لینک زیر پیام</b>: ساخت پست آماده فوروارد با امضا داخل متن/کپشن و دکمه شیشه‌ای خنثی زیر پیام",
                 "ذخیره <b>امضای پیش‌فرض</b> در حافظه چنته + مدیریت کامل و آمار بازدید در «لینک‌های من»",
-                "<b>پیش‌نمایش آنلاین سایت</b> <i>(به زودی)</i>: میزبانی موقت سایت‌های سبک با لینک زمان‌دار برای نمایش به کارفرما",
             ],
             f"تا {service.MAX_BUNDLE_ITEMS} آیتم در هر بسته و حداکثر {service.MAX_LINKS_PER_USER} لینک فعال برای هر کاربر.",
             "عملیات مورد نظر را از پنل شیشه‌ای زیر انتخاب کنید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › 🔗 لینکسازی",
+            send_now="«ساخت لینک» را بزنید؛ سپس متن یا فایل مورد نظرتان را بفرستید",
+            example="عکس، ویدیو، PDF، متن دلخواه یا لینک <code>https://example.com</code>",
+            output="لینک اشتراکی اختصاصی چنته همراه با کارت آمار، دکمه کپی، QR Code و امکان قرار دادن زیر پیام",
         ),
         reply_markup=grid([]),
         parse_mode="HTML",
@@ -582,7 +589,7 @@ async def pick_bundle(message: Message, state: FSMContext) -> None:
             ],
             f"آیتم‌ها را بفرستید و در پایان «{BTN_DONE_BUNDLE}» را بزنید:",
         ),
-        reply_markup=grid([BTN_DONE_BUNDLE]),
+        reply_markup=_bundle_done_inline_kb(quick=False),
         parse_mode="HTML",
     )
 
@@ -597,45 +604,6 @@ async def pick_attach_post(message: Message, state: FSMContext) -> None:
     await _prompt_post_source(message, state)
 
 
-# ---------- Planned Feature Stub: Temporary Online Site Hosting / Preview ("به زودی") ----------
-# Architectural Blueprint (for future activation on the production Linux VPS):
-#   - Purpose: Allow web developers & designers to upload a lightweight site archive (HTML/CSS/JS
-#     static bundle or single-container preview app) and receive a time-limited online preview URL
-#     to share with clients without purchasing temporary hosting.
-#   - Resource Isolation: Cap each active preview sandbox at <= 1 GB RAM (cgroup/Docker memory limit),
-#     strict CPU quota, non-root read-only filesystem where possible, and bounded storage per user.
-#   - Expiration & Teardown: Persist preview metadata `(preview_id, owner_id, slug, expires_at)` in
-#     SQLite WAL with automatic TTL expiry (e.g., 24h / 72h) and background teardown that stops the
-#     sandbox and deletes all hosted files immediately upon expiration or manual revocation.
-HOST_SITE_ENABLED = False
-HOST_SITE_MAX_RAM_MB = 1024  # planned per-site memory ceiling (~1 GB RAM)
-
-
-async def _planned_site_hosting_stub(user_id: int, archive_path: str, ttl_hours: int = 24) -> str:
-    """Placeholder stub for future temporary website hosting/preview activation."""
-    raise NotImplementedError(
-        f"Temporary site hosting (cap={HOST_SITE_MAX_RAM_MB}MB RAM, ttl={ttl_hours}h) is not enabled yet."
-    )
-
-
-@router.message(LinkMakerSG.menu, F.text == BTN_HOST_SITE)
-async def pick_host_site_coming_soon(message: Message, state: FSMContext) -> None:
-    await message.answer(
-        step_card(
-            "🌍",
-            "پیش‌نمایش آنلاین سایت — به زودی",
-            [
-                "◈ این قابلیت در حال توسعه است و <b>به زودی</b> در بخش لینکسازی چنته فعال خواهد شد.",
-                "",
-                "◉ پس از فعال‌سازی می‌توانید سایت‌های سبک خود را با لینک موقت و زمان‌دار به‌صورت آنلاین برای نمایش به کارفرما میزبانی کنید.",
-            ],
-            "گزینه دیگری را از منوی لینکسازی انتخاب کنید:",
-        ),
-        reply_markup=_menu_inline_kb(),
-        parse_mode="HTML",
-    )
-
-
 @router.message(LinkMakerSG.menu, F.text == BTN_DEFAULT_SIG)
 async def pick_default_sig(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id if message.from_user else 0
@@ -646,10 +614,16 @@ async def pick_default_sig(message: Message, state: FSMContext) -> None:
         f"✍️ <b>امضای فعلی:</b> {f'<code>{html.escape(saved)}</code>' if saved else 'هنوز تنظیم نشده است.'}",
         f"○ <b>محدودیت:</b> حداکثر {service.MAX_SIGNATURE_LEN} کاراکتر.",
     ]
-    btns = [BTN_SIG_CLEAR] if saved else []
+    kb = (
+        InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text=BTN_SIG_CLEAR, callback_data="lm:sig:clear")]]
+        )
+        if saved
+        else grid([], placeholder="متن امضای پیش‌فرض خود را بفرستید…")
+    )
     await message.answer(
         step_card("✍️", "مدیریت امضای پیش‌فرض", lines, "متن امضای دلخواه خود را ارسال کنید:"),
-        reply_markup=grid(btns),
+        reply_markup=kb,
         parse_mode="HTML",
     )
 
@@ -658,7 +632,10 @@ async def pick_default_sig(message: Message, state: FSMContext) -> None:
 async def clear_default_sig(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id if message.from_user else 0
     await db.user_signature_set(uid, "")
-    await message.answer(f"{emoji('ok')} امضای پیش‌فرض شما حذف شد.", parse_mode="HTML")
+    await message.answer(
+        step_card(emoji("ok"), "امضای پیش‌فرض حذف شد", ["◈ امضای ذخیره‌شده شما با موفقیت پاک شد."]),
+        parse_mode="HTML",
+    )
     await _show_menu(message, state)
 
 
@@ -666,13 +643,16 @@ async def clear_default_sig(message: Message, state: FSMContext) -> None:
 async def save_default_sig(message: Message, state: FSMContext) -> None:
     raw = (getattr(message, "text", None) or "").strip()
     if not raw:
-        await message.answer(f"{emoji('error')} لطفاً متن امضا را به‌صورت پیام متنی ارسال کنید.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "ورودی معتبر نیست", ["◈ لطفاً متن امضا را به‌صورت پیام متنی ارسال کنید."]),
+            parse_mode="HTML",
+        )
         return
     uid = message.from_user.id if message.from_user else 0
     clean = raw[:service.MAX_SIGNATURE_LEN]
     await db.user_signature_set(uid, clean)
     await message.answer(
-        f"{emoji('ok')} امضای پیش‌فرض شما ذخیره شد:\n<code>{html.escape(clean)}</code>",
+        step_card(emoji("ok"), "امضای پیش‌فرض ذخیره شد", [f"<code>{html.escape(clean)}</code>"]),
         parse_mode="HTML",
     )
     await _show_menu(message, state)
@@ -682,11 +662,17 @@ async def _build_my_links_view(uid: int) -> tuple[str, InlineKeyboardMarkup | No
     links = await db.link_list_by_creator(uid, limit=15)
     if not links:
         return (
-            "📋 شما هنوز هیچ لینکی نساخته‌اید.\n"
-            "برای ساخت اولین لینک، یکی از گزینه‌های منوی لینکسازی را انتخاب کنید.",
+            step_card(
+                "📋",
+                "لینک‌های شما",
+                [
+                    "◈ شما هنوز هیچ لینکی نساخته‌اید.",
+                    "◉ برای ساخت اولین لینک، یکی از گزینه‌های منوی لینکسازی را انتخاب کنید.",
+                ],
+            ),
             None,
         )
-    lines = [f"📋 <b>لینک‌های شما ({len(links)} مورد اخیر):</b>\n"]
+    lines: list[str] = []
     rows: list[list[InlineKeyboardButton]] = []
     for idx, lk in enumerate(links, 1):
         badge = "🟢" if lk["is_active"] else "🔒"
@@ -702,11 +688,15 @@ async def _build_my_links_view(uid: int) -> tuple[str, InlineKeyboardMarkup | No
             [
                 InlineKeyboardButton(text=f"{idx}. 📌 زیر پیام", callback_data=f"lm:post:{lk['token']}"),
                 InlineKeyboardButton(text=tog_lbl, callback_data=f"lm:tog:{lk['token']}"),
+            ]
+        )
+        rows.append(
+            [
                 InlineKeyboardButton(text=f"{idx}. 📱 QR", callback_data=f"lm:qr:{lk['token']}"),
                 InlineKeyboardButton(text=f"{idx}. 🗑 حذف", callback_data=f"lm:del:{lk['token']}"),
             ]
         )
-    return "\n".join(lines), InlineKeyboardMarkup(inline_keyboard=rows)
+    return step_card("📋", f"لینک‌های شما ({len(links)} مورد اخیر)", lines), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 @router.message(LinkMakerSG.menu, F.text == BTN_MY_LINKS)
@@ -716,9 +706,9 @@ async def show_my_links(message: Message, state: FSMContext, *, user_id: int | N
     if len(text) > 4096:
         from utils import limit_bypass
 
-        await limit_bypass.send_long_text_sequenced(message, text, title="فهرست لینک‌های من")
+        await limit_bypass.send_long_text_sequenced(message, text, title="فهرست لینک‌های من", strip_html=True)
         if kb:
-            await message.answer("⚙️ دکمه‌های مدیریت لینک‌ها:", reply_markup=kb)
+            await message.answer("⚙️ <b>دکمه‌های مدیریت لینک‌ها:</b>", reply_markup=kb, parse_mode="HTML")
         return
     await message.answer(
         text,
@@ -813,16 +803,25 @@ async def receive_bundle_item(message: Message, state: FSMContext) -> None:
         items = list((await state.get_data()).get("bundle_items") or [])
         if len(items) >= service.MAX_BUNDLE_ITEMS:
             await message.answer(
-                f"{emoji('error')} حداکثر {service.MAX_BUNDLE_ITEMS} آیتم در هر بسته مجاز است. «{BTN_DONE_BUNDLE}» را بزنید.",
-                reply_markup=grid([BTN_DONE_BUNDLE]),
+                step_card(
+                    emoji("error"),
+                    "سقف تعداد آیتم‌های بسته پر شد",
+                    [f"◈ حداکثر {service.MAX_BUNDLE_ITEMS} آیتم در هر بسته مجاز است."],
+                    f"دکمه «{BTN_DONE_BUNDLE}» را بزنید:",
+                ),
+                reply_markup=_bundle_done_inline_kb(quick=False),
                 parse_mode="HTML",
             )
             return
         items.append(item)
         await state.update_data(bundle_items=items)
     await message.answer(
-        f"{emoji('ok')} مورد {len(items)} اضافه شد ({html.escape(service.summarize_items([item]))}).\n"
-        f"مورد بعدی را بفرستید یا دکمه «{BTN_DONE_BUNDLE}» را بزنید:",
+        step_card(
+            emoji("ok"),
+            f"مورد {len(items)} به بسته اضافه شد",
+            [f"◈ {html.escape(service.summarize_items([item]))}"],
+            f"مورد بعدی را بفرستید یا دکمه «{BTN_DONE_BUNDLE}» را بزنید:",
+        ),
         reply_markup=_bundle_done_inline_kb(quick=False),
         parse_mode="HTML",
     )
@@ -831,13 +830,81 @@ async def receive_bundle_item(message: Message, state: FSMContext) -> None:
 # ---------- External / Public URL Registration ----------
 
 
+async def _finalize_external_link(
+    message: Message,
+    state: FSMContext,
+    uid: int,
+    pending_url: str,
+    title: str = "",
+    description: str = "",
+) -> None:
+    try:
+        token, url = await service.create_external_link(uid, pending_url, title or None, description=description)
+    except ValueError as exc:
+        if "link_limit_reached" in str(exc):
+            await message.answer(
+                step_card(
+                    emoji("error"),
+                    "سقف مجاز لینک‌ها پر شد",
+                    [
+                        f"◈ به سقف مجاز ({service.MAX_LINKS_PER_USER} لینک) رسیده‌اید.",
+                        "◉ ابتدا از «📋 لینک‌های من» یک لینک قدیمی را حذف کنید.",
+                    ],
+                ),
+                parse_mode="HTML",
+            )
+            return
+        await message.answer(
+            step_card(emoji("error"), "ثبت لینک ناموفق بود", ["◈ لطفاً دوباره تلاش کنید."]),
+            parse_mode="HTML",
+        )
+        return
+
+    link = await db.link_get(token)
+    saved_title = (link or {}).get("title") or title or url
+    await message.answer(
+        format_link_card(
+            url,
+            saved_title,
+            0,
+            is_active=True,
+            views=0,
+            description=description,
+            external_url=url,
+        ),
+        reply_markup=link_card_kb(token, url, is_active=True),
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+    )
+    await _show_menu(message, state)
+
+
+@router.callback_query(F.data == "lm:ext:skip")
+async def cb_skip_external_title(call: CallbackQuery, state: FSMContext) -> None:
+    data = await state.get_data()
+    pending_url = data.get("pending_external_url") or ""
+    if not pending_url:
+        await call.answer("لینک منقضی شده؛ دوباره وارد کنید.", show_alert=True)
+        return
+    await state.update_data(pending_external_url=None)
+    await call.answer("ثبت با عنوان خودکار…")
+    await safe_clear_markup(call)
+    uid = call.from_user.id if call.from_user else 0
+    if call.message:
+        await _finalize_external_link(call.message, state, uid, pending_url)
+
+
 @router.message(LinkMakerSG.external_url, ~F.text.in_(MENU_TEXTS))
 async def receive_external_url(message: Message, state: FSMContext) -> None:
     raw = (getattr(message, "text", None) or "").strip()
     url = service.normalize_external_url(raw)
     if not url:
         await message.answer(
-            f"{emoji('error')} لینک واردشده معتبر نیست. لطفاً یک آدرس عمومی معتبر با <code>https://</code> ارسال کنید.",
+            step_card(
+                emoji("error"),
+                "لینک واردشده معتبر نیست",
+                ["◈ لطفاً یک آدرس عمومی معتبر با <code>https://</code> ارسال کنید."],
+            ),
             parse_mode="HTML",
         )
         return
@@ -851,9 +918,11 @@ async def receive_external_url(message: Message, state: FSMContext) -> None:
                 f"🌐 <b>لینک ثبت‌شده:</b> <code>{html.escape(url)}</code>",
                 "◈ می‌توانید فقط یک عنوان بنویسید، یا با خط عمودی عنوان و توضیح را جدا کنید:\n<code>عنوان لینک | توضیح کوتاه اختیاری</code>",
             ],
-            f"عنوان را بفرستید یا «{BTN_SKIP_TITLE}» را بزنید:",
+            f"عنوان را بفرستید یا دکمه «{BTN_SKIP_TITLE}» را بزنید:",
         ),
-        reply_markup=grid([BTN_SKIP_TITLE]),
+        reply_markup=InlineKeyboardMarkup(
+            inline_keyboard=[[InlineKeyboardButton(text=BTN_SKIP_TITLE, callback_data="lm:ext:skip")]]
+        ),
         parse_mode="HTML",
     )
 
@@ -875,36 +944,7 @@ async def receive_external_title(message: Message, state: FSMContext) -> None:
         else:
             title = raw
     uid = message.from_user.id if message.from_user else 0
-    try:
-        token, url = await service.create_external_link(uid, pending_url, title or None, description=description)
-    except ValueError as exc:
-        if "link_limit_reached" in str(exc):
-            await message.answer(
-                f"{emoji('error')} به سقف مجاز ({service.MAX_LINKS_PER_USER} لینک) رسیده‌اید. "
-                "ابتدا از «📋 لینک‌های من» یک لینک قدیمی را حذف کنید.",
-                parse_mode="HTML",
-            )
-            return
-        await message.answer(f"{emoji('error')} ثبت لینک ناموفق بود.", parse_mode="HTML")
-        return
-
-    link = await db.link_get(token)
-    saved_title = (link or {}).get("title") or title or url
-    await message.answer(
-        format_link_card(
-            url,
-            saved_title,
-            0,
-            is_active=True,
-            views=0,
-            description=description,
-            external_url=url,
-        ),
-        reply_markup=link_card_kb(token, url, is_active=True),
-        parse_mode="HTML",
-        disable_web_page_preview=True,
-    )
-    await _show_menu(message, state)
+    await _finalize_external_link(message, state, uid, pending_url, title, description)
 
 
 # ---------- Edit Title / Description for an Existing Link ----------
@@ -934,6 +974,7 @@ async def receive_link_meta(message: Message, state: FSMContext) -> None:
         new_desc = link.get("description") or ""
 
     await db.link_update_meta(token, uid, title=new_title, description=new_desc)
+    await state.update_data(edit_meta_token=None)
     updated = await db.link_get(token)
     url = service.link_target_url(updated)
     await message.answer(
@@ -962,9 +1003,15 @@ async def post_pick_existing_links(message: Message, state: FSMContext) -> None:
     links = [lk for lk in await db.link_list_by_creator(uid, limit=15) if lk["is_active"]]
     if not links:
         await message.answer(
-            f"{emoji('error')} هنوز هیچ لینک فعالی در «لینک‌های من» ندارید.\n"
-            f"می‌توانید «{BTN_POST_QUICK_CHANTEH}» یا «{BTN_POST_CUSTOM_URL}» را انتخاب کنید.",
-            reply_markup=grid([BTN_POST_PICK_EXISTING, BTN_POST_QUICK_CHANTEH, BTN_POST_CUSTOM_URL]),
+            step_card(
+                emoji("error"),
+                "لینک فعالی یافت نشد",
+                [
+                    "◈ هنوز هیچ لینک فعالی در «لینک‌های من» ندارید.",
+                    f"◉ می‌توانید «{BTN_POST_QUICK_CHANTEH}» یا «{BTN_POST_CUSTOM_URL}» را انتخاب کنید.",
+                ],
+            ),
+            reply_markup=_post_source_inline_kb(),
             parse_mode="HTML",
         )
         return
@@ -995,7 +1042,7 @@ async def post_start_quick_chanteh(message: Message, state: FSMContext) -> None:
             ],
             f"محتواها را بفرستید و سپس «{BTN_DONE_BUNDLE}» را بزنید:",
         ),
-        reply_markup=grid([BTN_DONE_BUNDLE]),
+        reply_markup=_bundle_done_inline_kb(quick=True),
         parse_mode="HTML",
     )
 
@@ -1012,7 +1059,7 @@ async def post_start_custom_url(message: Message, state: FSMContext) -> None:
             ],
             "لینک مورد نظر را ارسال کنید:",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="لینک عمومی معتبر (https://...) را بفرستید…"),
         parse_mode="HTML",
     )
 
@@ -1026,8 +1073,12 @@ async def post_direct_url_or_invalid(message: Message, state: FSMContext) -> Non
         await _prompt_post_btn_text(message, state)
         return
     await message.answer(
-        f"{emoji('error')} یکی از گزینه‌های زیر را انتخاب کنید یا یک لینک عمومی معتبر بفرستید.",
-        reply_markup=grid([BTN_POST_PICK_EXISTING, BTN_POST_QUICK_CHANTEH, BTN_POST_CUSTOM_URL]),
+        step_card(
+            emoji("error"),
+            "منبع لینک را انتخاب کنید",
+            ["◈ یکی از گزینه‌های زیر را انتخاب کنید یا یک لینک عمومی معتبر بفرستید."],
+        ),
+        reply_markup=_post_source_inline_kb(),
         parse_mode="HTML",
     )
 
@@ -1038,7 +1089,10 @@ async def post_finish_quick_chanteh(message: Message, state: FSMContext) -> None
     async with _bundle_lock(uid):
         items = list((await state.get_data()).get("quick_bundle_items") or [])
         if not items:
-            await message.answer(f"{emoji('error')} هنوز هیچ محتوایی نفرستاده‌اید.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "هنوز محتوایی نفرستاده‌اید", ["◈ حداقل یک فایل یا متن ارسال کنید."]),
+                parse_mode="HTML",
+            )
             return
         await state.update_data(quick_bundle_items=[])
     try:
@@ -1046,18 +1100,27 @@ async def post_finish_quick_chanteh(message: Message, state: FSMContext) -> None
     except ValueError as exc:
         if "link_limit_reached" in str(exc):
             await message.answer(
-                f"{emoji('error')} به سقف مجاز ({service.MAX_LINKS_PER_USER} لینک) رسیده‌اید. "
-                "ابتدا از «📋 لینک‌های من» یک لینک قدیمی را حذف کنید.",
+                step_card(
+                    emoji("error"),
+                    "سقف مجاز لینک‌ها پر شد",
+                    [
+                        f"◈ به سقف مجاز ({service.MAX_LINKS_PER_USER} لینک) رسیده‌اید.",
+                        "◉ ابتدا از «📋 لینک‌های من» یک لینک قدیمی را حذف کنید.",
+                    ],
+                ),
                 parse_mode="HTML",
             )
             return
-        await message.answer(f"{emoji('error')} ساخت لینک ناموفق بود.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "ساخت لینک ناموفق بود", ["◈ لطفاً دوباره تلاش کنید."]),
+            parse_mode="HTML",
+        )
         return
 
     title = service.summarize_items(items)
     await state.update_data(post_url=url, post_link_title=title, post_token=token)
     await message.answer(
-        f"{emoji('ok')} لینک اختصاصی چنته ساخته شد:\n<code>{html.escape(url)}</code>",
+        step_card(emoji("ok"), "لینک اختصاصی چنته ساخته شد", [f"<code>{html.escape(url)}</code>"]),
         parse_mode="HTML",
     )
     await _prompt_post_btn_text(message, state)
@@ -1067,23 +1130,35 @@ async def post_finish_quick_chanteh(message: Message, state: FSMContext) -> None
 async def post_receive_quick_item(message: Message, state: FSMContext) -> None:
     item = extract_item_from_message(message)
     if not item:
-        await message.answer(f"{emoji('error')} نوع محتوای ارسال‌شده پشتیبانی نمی‌شود.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "نوع محتوا پشتیبانی نمی‌شود", ["◈ لطفاً فایل، عکس، ویدیو، صوت، ویس یا متن بفرستید."]),
+            parse_mode="HTML",
+        )
         return
     uid = message.from_user.id if message.from_user else 0
     async with _bundle_lock(uid):
         items = list((await state.get_data()).get("quick_bundle_items") or [])
         if len(items) >= service.MAX_BUNDLE_ITEMS:
             await message.answer(
-                f"{emoji('error')} حداکثر {service.MAX_BUNDLE_ITEMS} آیتم مجاز است. «{BTN_DONE_BUNDLE}» را بزنید.",
-                reply_markup=grid([BTN_DONE_BUNDLE]),
+                step_card(
+                    emoji("error"),
+                    "سقف تعداد آیتم‌ها پر شد",
+                    [f"◈ حداکثر {service.MAX_BUNDLE_ITEMS} آیتم مجاز است."],
+                    f"دکمه «{BTN_DONE_BUNDLE}» را بزنید:",
+                ),
+                reply_markup=_bundle_done_inline_kb(quick=True),
                 parse_mode="HTML",
             )
             return
         items.append(item)
         await state.update_data(quick_bundle_items=items)
     await message.answer(
-        f"{emoji('ok')} مورد {len(items)} اضافه شد ({html.escape(service.summarize_items([item]))}).\n"
-        f"مورد بعدی را بفرستید یا دکمه «{BTN_DONE_BUNDLE}» را بزنید:",
+        step_card(
+            emoji("ok"),
+            f"مورد {len(items)} اضافه شد",
+            [f"◈ {html.escape(service.summarize_items([item]))}"],
+            f"مورد بعدی را بفرستید یا دکمه «{BTN_DONE_BUNDLE}» را بزنید:",
+        ),
         reply_markup=_bundle_done_inline_kb(quick=True),
         parse_mode="HTML",
     )
@@ -1229,8 +1304,6 @@ async def cb_menu_action(call: CallbackQuery, state: FSMContext) -> None:
             reply_markup=kb,
             parse_mode="HTML",
         )
-    elif act == "host":
-        await pick_host_site_coming_soon(call.message, state)
 
 
 @router.callback_query(F.data == "lm:sig:clear")
@@ -1254,6 +1327,7 @@ async def cb_finish_bundle(call: CallbackQuery, state: FSMContext) -> None:
             return
         await state.update_data(bundle_items=[])
     await call.answer("در حال ساخت لینک بسته…")
+    await safe_clear_markup(call)
     if not call.message:
         return
     try:
@@ -1281,17 +1355,34 @@ async def cb_finish_quick_bundle(call: CallbackQuery, state: FSMContext) -> None
             await call.answer("هنوز هیچ محتوایی نفرستاده‌اید.", show_alert=True)
             return
         await state.update_data(quick_bundle_items=[])
-    await call.answer("لینک چنته ساخته شد ✅")
+    await call.answer("در حال ساخت لینک چنته…")
+    await safe_clear_markup(call)
     if not call.message:
         return
     try:
         token, url = await service.create_link(uid, items)
-    except ValueError:
-        await call.message.answer(f"{emoji('error')} ساخت لینک ممکن نشد.", parse_mode="HTML")
+    except ValueError as exc:
+        if "link_limit_reached" in str(exc):
+            await call.message.answer(
+                step_card(
+                    emoji("error"),
+                    "سقف مجاز لینک‌ها پر شد",
+                    [f"◈ به سقف مجاز ({service.MAX_LINKS_PER_USER} لینک) رسیده‌اید. ابتدا از «📋 لینک‌های من» یک لینک قدیمی را حذف کنید."],
+                ),
+                parse_mode="HTML",
+            )
+            return
+        await call.message.answer(
+            step_card(emoji("error"), "ساخت لینک ممکن نشد", ["◈ لطفاً دوباره تلاش کنید."]),
+            parse_mode="HTML",
+        )
         return
     title = service.summarize_items(items)
     await state.update_data(post_url=url, post_link_title=title, post_token=token)
-    await call.message.answer(f"{emoji('ok')} لینک اختصاصی چنته ساخته شد:\n<code>{html.escape(url)}</code>", parse_mode="HTML")
+    await call.message.answer(
+        step_card(emoji("ok"), "لینک اختصاصی چنته ساخته شد", [f"<code>{html.escape(url)}</code>"]),
+        parse_mode="HTML",
+    )
     await _prompt_post_btn_text(call.message, state)
 
 
@@ -1440,6 +1531,10 @@ async def cb_toggle_link(call: CallbackQuery) -> None:
         )
     elif call.message and "لینک‌های شما" in (call.message.text or ""):
         new_text, new_kb = await _build_my_links_view(uid)
+        if len(new_text) > 4096:
+            from utils.tg_files import _safe_truncate
+
+            new_text = _safe_truncate(new_text, 4090) + "…"
         await safe_edit_text(call.message, new_text, reply_markup=new_kb, parse_mode="HTML")
     elif call.message:
         badge = "🟢 فعال شد" if new_active else "🔒 غیرفعال شد"
@@ -1459,6 +1554,10 @@ async def cb_delete_link(call: CallbackQuery) -> None:
         await safe_edit_text(call.message, "🗑 این لینک توسط شما به‌صورت دائمی حذف شد.", parse_mode="HTML")
     elif call.message and "لینک‌های شما" in (call.message.text or ""):
         new_text, new_kb = await _build_my_links_view(uid)
+        if len(new_text) > 4096:
+            from utils.tg_files import _safe_truncate
+
+            new_text = _safe_truncate(new_text, 4090) + "…"
         await safe_edit_text(call.message, new_text, reply_markup=new_kb, parse_mode="HTML")
     elif call.message:
         await call.message.answer("🗑 لینک انتخاب‌شده به‌صورت دائمی حذف شد.", parse_mode="HTML")
@@ -1473,6 +1572,8 @@ async def cb_link_qr(call: CallbackQuery) -> None:
         await call.answer("لینک یافت نشد.", show_alert=True)
         return
     await call.answer("در حال ساخت QR Code…")
+    if not call.message:
+        return
     url = service.link_target_url(link)
     workdir = new_workdir(uid)
     try:
@@ -1481,7 +1582,14 @@ async def cb_link_qr(call: CallbackQuery) -> None:
             call.message,
             qr_path,
             kind="photo",
-            caption=f"📱 QR Code لینک «{html.escape(link['title'])}»\n<code>{html.escape(url)}</code>",
+            caption=step_card(
+                "📱",
+                f"QR Code لینک «{html.escape(link['title'])}»",
+                [f"<code>{html.escape(url)}</code>"],
+            ),
         )
+    except Exception as exc:
+        log.warning("link_maker qr failed: %s", exc)
+        await call.message.answer(format_error_reply(emoji("error"), "ساخت QR Code لینک ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)

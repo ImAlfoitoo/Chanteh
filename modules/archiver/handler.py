@@ -17,8 +17,10 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
 from modules.archiver import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
     glass_box,
+    ltr,
     pop_pending_job,
     pre_action_kb,
     register_ctx_payload,
@@ -69,7 +71,6 @@ ACTIONS = {
 FMT_ZIP, FMT_7Z = "📦 ZIP (استاندارد)", "🧊 7z (فوق‌فشرده)"
 FMT_MAP = {FMT_ZIP: "zip", FMT_7Z: "7z", "ZIP": "zip", "7z": "7z"}
 DONE = "✅ پایان و ساخت"
-MAX_EXTRACT_SEND = 30
 MAX_COLLECT_FILES = 30
 
 
@@ -102,10 +103,15 @@ def _actions_inline_kb() -> InlineKeyboardMarkup:
     )
 
 
+def _done_inline_kb(count: int = 0) -> InlineKeyboardMarkup:
+    lbl = f"{DONE} ({count} فایل)" if count > 0 else DONE
+    return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text=lbl, callback_data="ar:done")]])
+
+
 def _compress_level_kb(level: str = "balanced") -> InlineKeyboardMarkup:
     """Neutral Inline compression strength toggle."""
-    b_txt = "✓ ⚖️ متعادل (پیشنهادی)" if level == "balanced" else "⚖️ متعادل (پیشنهادی)"
-    s_txt = "✓ 🔥 فشرده‌سازی قوی" if level == "strong" else "🔥 فشرده‌سازی قوی"
+    b_txt = "✓ متعادل (پیشنهادی)" if level == "balanced" else "⚖️ متعادل (پیشنهادی)"
+    s_txt = "✓ فشرده‌سازی قوی" if level == "strong" else "🔥 فشرده‌سازی قوی"
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
@@ -135,17 +141,21 @@ async def _show_actions(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("archive"),
-            "آرشیو و فشرده‌سازی هوشمند / Archive & Compress",
-            "کاهش حجم هوشمند هر نوع فایل بدون خرابی، بهینه‌سازی تخصصی وب و سایت (Core Web Vitals) و مدیریت کامل آرشیوها.",
+            "کاهش حجم و باز کردن فایل فشرده",
+            "حجم فایل را کمتر کنید، چند فایل را در یک بسته بگذارید یا فایل‌های داخل یک بسته فشرده را بیرون بیاورید.",
             [
                 "<b>کاهش حجم هوشمند:</b> پذیرش <b>هر نوع فایل</b> (عکس، PDF، Word/Excel/PowerPoint، ویدیو، صوت، آرشیو و فایل عمومی) + لینک دانلود مستقیم چنته",
                 "<b>بهینه‌سازی وب و سایت:</b> ابزار تخصصی توسعه‌دهندگان وب (<code>WebP / AVIF / JPEG / PNG</code>، سایزبندی ریسپانسیو، مینیفای <code>HTML/CSS/JS/SVG</code> و گزارش سرعت)",
                 "<b>مدیریت آرشیو:</b> ساخت، استخراج امن، ادغام و تبدیل <code>ZIP / 7z / RAR / TAR.GZ</code> با عبور هوشمند از محدودیت تلگرام",
             ],
-            "سقف هر فایل ورودی ۲۰MB؛ فایل‌های بزرگ‌تر از ۴۹MB به‌صورت خودکار بخش‌بندی و تحویل داده می‌شوند.",
-            "عملیات مورد نظر را از پنل شیشه‌ای زیر انتخاب کنید (یا مستقیم هر فایلی را برای کاهش حجم هوشمند بفرستید):",
+            "هر فایل ورودی تا ۲۰ مگابایت؛ کاهش حجم عکس و ویدیو ممکن است کمی از کیفیت کم کند.",
+            "برای کاهش حجم، یک فایل بفرستید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › 🗜 آرشیو و فشرده‌سازی",
+            send_now="یک فایل بفرستید؛ برای باز کردن یا ساخت بسته، دکمه همان کار را بزنید",
+            example="یک عکس از گالری یا فایل جزوه <code>PDF</code>",
+            output="فایل کم‌حجم‌تر یا فایل‌های داخل بسته، در همین چت",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="فایل را برای کاهش حجم یا آرشیو ارسال کنید…"),
         parse_mode="HTML",
     )
     # Message 2: Clean neutral Inline action controls
@@ -173,10 +183,11 @@ async def _back_from_collect(message: Message, state: FSMContext) -> None:
 
 async def _show_fmt(message: Message, state: FSMContext, action: str) -> None:
     await state.set_state(ArchSG.fmt)
-    title = "🧩 ادغام آرشیوها" if action == "merge" else "🔁 تبدیل فرمت آرشیو"
+    icon = "🧩" if action == "merge" else "🔁"
+    title = "ادغام آرشیوها" if action == "merge" else "تبدیل فرمت آرشیو"
     await message.answer(
         step_card(
-            "📦",
+            icon,
             title,
             ["◈ فرمت آرشیو خروجی را بین <code>ZIP</code> (سازگار با همه دستگاه‌ها) یا <code>7z</code> (فوق‌فشرده) انتخاب کنید."],
             "فرمت خروجی را بزنید:",
@@ -232,8 +243,8 @@ async def cb_choose_fmt(call: CallbackQuery, state: FSMContext) -> None:
     parts = call.data.split(":", 3)
     action = parts[2] if len(parts) > 2 else "convert"
     fmt = parts[3] if len(parts) > 3 else "zip"
-    if fmt not in ("zip", "7z"):
-        await call.answer("فرمت نامعتبر است.")
+    if action not in ("merge", "convert") or fmt not in ("zip", "7z"):
+        await call.answer("فرمت یا عملیات نامعتبر است.")
         return
     await state.update_data(action=action, fmt=fmt)
     await call.answer(f"فرمت خروجی: {fmt.upper()} ✅")
@@ -365,8 +376,18 @@ async def _ask_files(message: Message, state: FSMContext, action: str) -> None:
             "فایل آرشیو را ارسال کنید:",
         ),
     }
-    kb = grid([DONE] if action in ("zip", "7z", "merge") else [])
-    await message.answer(texts[action], reply_markup=kb, parse_mode="HTML")
+    if action in ("zip", "7z", "merge"):
+        await message.answer(
+            texts[action],
+            reply_markup=_done_inline_kb(0),
+            parse_mode="HTML",
+        )
+    else:
+        await message.answer(
+            texts[action],
+            reply_markup=grid([], placeholder="فایل آرشیو مورد نظر را ارسال کنید…"),
+            parse_mode="HTML",
+        )
 
 
 @router.message(ArchSG.collect, MEDIA_FILTER)
@@ -394,14 +415,30 @@ async def receive_file(message: Message, state: FSMContext) -> None:
             except FileTooBig:
                 if created_wd and not existing_files:
                     cleanup(workdir)
-                await message.answer(f"{emoji('error')} حداکثر حجم هر فایل ورودی ۲۰MB است.", parse_mode="HTML")
+                await message.answer(
+                    step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم هر فایل ورودی 20 MB است."]),
+                    parse_mode="HTML",
+                )
                 return
+            except Exception as exc:
+                if created_wd and not existing_files:
+                    cleanup(workdir)
+                await message.answer(format_error_reply(emoji("error"), "دریافت فایل ناموفق بود", exc), parse_mode="HTML")
+                return
+            except BaseException:
+                if created_wd and not existing_files:
+                    cleanup(workdir)
+                raise
             if action == "merge" and not service.is_archive(path):
                 path.unlink(missing_ok=True)
                 if created_wd and not existing_files:
                     cleanup(workdir)
                 await message.answer(
-                    f"{emoji('error')} برای ادغام فقط فایل آرشیو (ZIP / RAR / 7z / TAR.GZ) بفرستید.",
+                    step_card(
+                        emoji("error"),
+                        "فقط فایل آرشیو پذیرفته می‌شود",
+                        ["◈ برای ادغام فقط فایل آرشیو (ZIP / RAR / 7z / TAR.GZ) بفرستید."],
+                    ),
                     parse_mode="HTML",
                 )
                 return
@@ -410,15 +447,26 @@ async def receive_file(message: Message, state: FSMContext) -> None:
         total_sz = sum(Path(f).stat().st_size for f in files if Path(f).exists())
         name_esc = html.escape(path.name)
         if action == "merge":
-            next_hint = "آرشیو دوم را بفرستید." if len(files) < 2 else f"آرشیو بعدی را بفرستید یا «{DONE}» را بزنید."
+            next_hint = "آرشیو دوم را بفرستید:" if len(files) < 2 else f"آرشیو بعدی را بفرستید یا دکمه «{DONE}» را بزنید:"
             await message.answer(
-                f"{emoji('ok')} آرشیو {len(files)} دریافت شد: <code>{name_esc}</code> (مجموع {human_size(total_sz)})\n{next_hint}",
+                step_card(
+                    emoji("ok"),
+                    f"آرشیو {len(files)} دریافت شد",
+                    [f"◈ <code>{name_esc}</code>  |  مجموع: {ltr(human_size(total_sz))}"],
+                    next_hint,
+                ),
+                reply_markup=_done_inline_kb(len(files)) if len(files) >= 2 else None,
                 parse_mode="HTML",
             )
         else:
             await message.answer(
-                f"{emoji('ok')} دریافت شد: <code>{name_esc}</code> ({len(files)} فایل | مجموع {human_size(total_sz)})\n"
-                f"فایل بعدی را بفرستید یا «{DONE}» را بزنید.",
+                step_card(
+                    emoji("ok"),
+                    f"فایل {len(files)} دریافت شد",
+                    [f"◈ <code>{name_esc}</code>  |  مجموع: {ltr(human_size(total_sz))}"],
+                    f"فایل بعدی را بفرستید یا دکمه «{DONE}» را بزنید:",
+                ),
+                reply_markup=_done_inline_kb(len(files)),
                 parse_mode="HTML",
             )
         return
@@ -429,8 +477,18 @@ async def receive_file(message: Message, state: FSMContext) -> None:
         path = await save_incoming(message.bot, message, workdir / "in")
     except FileTooBig:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} حداکثر حجم هر فایل ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم هر فایل ورودی 20 MB است."]),
+            parse_mode="HTML",
+        )
         return
+    except Exception as exc:
+        cleanup(workdir)
+        await message.answer(format_error_reply(emoji("error"), "دریافت فایل ناموفق بود", exc), parse_mode="HTML")
+        return
+    except BaseException:
+        cleanup(workdir)
+        raise
     size_bytes = path.stat().st_size if path.exists() else 0
     level = data.get("compress_level") or "balanced"
     if size_bytes >= HEAVY_ARCH_BYTES:
@@ -451,8 +509,15 @@ async def receive_file(message: Message, state: FSMContext) -> None:
             "compress": "کاهش حجم هوشمند",
         }.get(action, action)
         await message.answer(
-            f"📋 <b>خلاصه عملیات:</b> <code>{html.escape(path.name)}</code> ({human_size(size_bytes)}) — <b>{action_fa}</b>\n"
-            "شروع کنم یا لغو شود؟",
+            step_card(
+                "📋",
+                "خلاصه عملیات",
+                [
+                    f"◈ <b>فایل:</b> <code>{html.escape(path.name)}</code> ({ltr(human_size(size_bytes))})",
+                    f"◉ <b>عملیات:</b> <b>{action_fa}</b>",
+                ],
+                "شروع کنم یا لغو شود؟",
+            ),
             reply_markup=pre_action_kb(tok, prefix="arpj"),
             parse_mode="HTML",
         )
@@ -465,6 +530,7 @@ async def receive_file(message: Message, state: FSMContext) -> None:
         action=action,
         fmt=data.get("fmt"),
         compress_level=level,
+        uid=uid,
     )
 
 
@@ -473,33 +539,41 @@ async def handle_archiver_pending(call: CallbackQuery, state: FSMContext) -> Non
     _, choice, tok = call.data.split(":", 2)
     uid = call.from_user.id if call.from_user else 0
     job = pop_pending_job(tok, uid)
-    await safe_clear_markup(call)
     if not job:
         await call.answer("این عملیات قبلاً اجرا یا لغو شده است.")
+        await safe_clear_markup(call)
         return
     workdir = Path(job["workdir"])
     if choice == "no":
+        await call.answer("عملیات لغو شد ❌")
+        await safe_clear_markup(call)
         cleanup(workdir)
         await state.update_data(workdir=None)
-        await call.answer("عملیات لغو شد ❌")
-        await call.message.answer("❌ عملیات لغو شد و فایل موقت پاک گردید.")
+        if call.message:
+            await call.message.answer(
+                step_card("❌", "عملیات لغو شد", ["◈ فایل موقت پاک‌سازی شد."]),
+                parse_mode="HTML",
+            )
         return
     await call.answer("شروع عملیات…")
+    await safe_clear_markup(call)
     await state.update_data(workdir=None)
-    await _process(
-        call.message,
-        state,
-        [Path(job["path"])],
-        workdir,
-        action=job["action"],
-        fmt=job.get("fmt"),
-        compress_level=job.get("compress_level") or "balanced",
-    )
+    if call.message:
+        await _process(
+            call.message,
+            state,
+            [Path(job["path"])],
+            workdir,
+            action=job["action"],
+            fmt=job.get("fmt"),
+            compress_level=job.get("compress_level") or "balanced",
+            uid=uid,
+        )
+    else:
+        cleanup(workdir)
 
 
-@router.message(ArchSG.collect, F.text == DONE)
-async def finish(message: Message, state: FSMContext) -> None:
-    uid = message.from_user.id if message.from_user else 0
+async def _trigger_finish(message: Message, state: FSMContext, uid: int) -> None:
     async with _collect_lock(uid):
         data = await state.get_data()
         action = data.get("action")
@@ -507,23 +581,64 @@ async def finish(message: Message, state: FSMContext) -> None:
         files = [Path(f) for f in data.get("files", [])]
         wd_str = data.get("workdir")
         if not files or not wd_str:
-            await message.answer("هنوز فایلی نفرستاده‌اید.")
+            await message.answer(
+                step_card(emoji("error"), "هنوز فایلی نفرستاده‌اید", ["◈ ابتدا حداقل یک فایل ارسال کنید."]),
+                parse_mode="HTML",
+            )
             return
         if action == "merge" and len(files) < 2:
             await message.answer(
-                f"{emoji('error')} برای ادغام حداقل ۲ فایل آرشیو لازم است؛ آرشیو بعدی را بفرستید.",
+                step_card(
+                    emoji("error"),
+                    "تعداد آرشیو کافی نیست",
+                    ["◈ برای ادغام حداقل ۲ فایل آرشیو لازم است؛ آرشیو بعدی را بفرستید."],
+                ),
                 parse_mode="HTML",
             )
             return
         await state.update_data(files=[], workdir=None)
-    await _process(message, state, files, Path(wd_str), action=action, fmt=fmt)
+    await _process(message, state, files, Path(wd_str), action=action, fmt=fmt, uid=uid)
+
+
+@router.callback_query(F.data == "ar:done")
+async def cb_finish(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id if call.from_user else 0
+    data = await state.get_data()
+    action = data.get("action")
+    files = data.get("files") or []
+    if not files or not data.get("workdir"):
+        await call.answer("هنوز هیچ فایلی نفرستاده‌اید.", show_alert=True)
+        return
+    if action == "merge" and len(files) < 2:
+        await call.answer("برای ادغام حداقل ۲ فایل آرشیو لازم است.", show_alert=True)
+        return
+    await call.answer("شروع ساخت آرشیو…")
+    await safe_clear_markup(call)
+    if call.message:
+        await _trigger_finish(call.message, state, uid)
+
+
+@router.message(ArchSG.collect, F.text == DONE)
+async def finish(message: Message, state: FSMContext) -> None:
+    uid = message.from_user.id if message.from_user else 0
+    await _trigger_finish(message, state, uid)
 
 
 @router.message(ArchSG.collect, ~F.text.in_(MENU_TEXTS | {DONE}))
 async def invalid_collect_input(message: Message, state: FSMContext) -> None:
-    action = (await state.get_data()).get("action", "compress")
-    hint = f"لطفاً فایل بفرستید یا «{DONE}» را بزنید." if action in ("zip", "7z", "merge") else "لطفاً فایل مورد نظر را ارسال کنید."
-    await message.answer(f"{emoji('error')} {hint}", parse_mode="HTML")
+    data = await state.get_data()
+    action = data.get("action", "compress")
+    count = len(data.get("files") or [])
+    if action in ("zip", "7z", "merge"):
+        hint = f"لطفاً فایل بفرستید یا دکمه «{DONE}» را بزنید."
+        kb = _done_inline_kb(count) if (count >= 2 or (action != "merge" and count > 0)) else None
+    elif action == "compress":
+        hint = "لطفاً فایل مورد نظر برای کاهش حجم هوشمند را ارسال کنید یا سطح فشرده‌سازی را تنظیم نمایید."
+        kb = _compress_level_kb(data.get("compress_level") or "balanced")
+    else:
+        hint = "لطفاً فایل آرشیو مورد نظر را ارسال کنید."
+        kb = None
+    await message.answer(f"{emoji('error')} {hint}", reply_markup=kb, parse_mode="HTML")
 
 
 async def _process(
@@ -535,33 +650,42 @@ async def _process(
     action: str | None = None,
     fmt: str | None = None,
     compress_level: str = "balanced",
+    uid: int | None = None,
 ) -> None:
     if action is None:
         data = await state.get_data()
         action, fmt = data["action"], data.get("fmt")
         compress_level = data.get("compress_level") or compress_level
-    uid = message.from_user.id if message.from_user else 0
+    uid = uid if uid is not None else (message.from_user.id if message.from_user else 0)
     status = await message.answer(f"{emoji('wait')} در حال پردازش…", parse_mode="HTML")
     try:
         if action in ("zip", "7z"):
-            out = await run_limited(service.make_archive, files, workdir / "out" / "chanteh", fmt, user_id=uid)
-            cap = f"📦 آرشیو {fmt.upper()} ساخته شد ({len(files)} فایل | {human_size(out.stat().st_size)})"
+            out = await run_limited(service.make_archive, files, workdir / "out" / "chanteh", fmt, user_id=uid, status_msg=status)
+            cap = bidi_safe(f"📦 آرشیو {fmt.upper()} ساخته شد ({len(files)} فایل | {human_size(out.stat().st_size)})")
             fid, ftype = await send_path(message, out, caption=cap)
-            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-            await message.answer(
-                "✨ اقدام پیشنهادی:",
-                reply_markup=related_actions_kb([("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}")]),
-            )
+            if fid:
+                ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+                await message.answer(
+                    "✨ <b>اقدام پیشنهادی:</b>",
+                    reply_markup=related_actions_kb([("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}")]),
+                    parse_mode="HTML",
+                )
         elif action == "extract":
             if not service.is_archive(files[0]):
                 raise service.Unsupported("not archive")
-            extracted = await run_limited(service.extract, files[0], workdir / "ex", user_id=uid)
+            extracted = await run_limited(service.extract, files[0], workdir / "ex", user_id=uid, status_msg=status)
             from utils import limit_bypass
 
             if len(extracted) > limit_bypass.get_item_threshold():
                 await message.answer(
-                    f"📂 <b>{len(extracted)} فایل</b> از <code>{html.escape(files[0].name)}</code> استخراج شد.\n"
-                    "⏳ ارسال مرحله‌ای با حذف خودکار برای عبور از محدودیت تلگرام آغاز می‌شود…",
+                    step_card(
+                        "📂",
+                        f"{len(extracted)} فایل استخراج شد",
+                        [
+                            f"◈ <b>آرشیو:</b> <code>{html.escape(files[0].name)}</code>",
+                            "⏳ ارسال مرحله‌ای با حذف خودکار برای عبور از محدودیت تلگرام آغاز می‌شود…",
+                        ],
+                    ),
                     parse_mode="HTML",
                 )
                 await limit_bypass.deliver_files_sequenced(
@@ -573,31 +697,44 @@ async def _process(
             else:
                 if len(extracted) > 1:
                     await message.answer(
-                        f"📂 <b>{len(extracted)} فایل</b> از <code>{html.escape(files[0].name)}</code> استخراج شد:",
+                        step_card(
+                            "📂",
+                            f"{len(extracted)} فایل استخراج شد",
+                            [f"◈ <b>آرشیو:</b> <code>{html.escape(files[0].name)}</code>"],
+                        ),
                         parse_mode="HTML",
                     )
                 for f in extracted:
                     try:
                         await send_path(message, f, display_name=f.name)
                     except FileTooBig:
-                        await message.answer(f"{emoji('error')} «{html.escape(f.name)}» از سقف مجاز بزرگ‌تر است.", parse_mode="HTML")
+                        await message.answer(
+                            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", [f"◈ <code>{html.escape(f.name)}</code> از سقف مجاز بزرگ‌تر است."]),
+                            parse_mode="HTML",
+                        )
                     except ValueError:
                         await message.answer(f"ℹ️ «{html.escape(f.name)}» خالی (۰ بایت) است و رد شد.", parse_mode="HTML")
         elif action in ("merge", "convert"):
             if not all(service.is_archive(f) for f in files):
                 raise service.Unsupported("not archive")
             out_name = "merged" if action == "merge" else service._clean_stem(files[0])
-            out = await run_limited(service.merge_or_convert, files, workdir, fmt, out_name, user_id=uid)
+            out = await run_limited(service.merge_or_convert, files, workdir, fmt, out_name, user_id=uid, status_msg=status)
             sz = human_size(out.stat().st_size)
-            cap = f"🧩 {len(files)} آرشیو در یک فایل {fmt.upper()} ادغام شد ({sz})" if action == "merge" else f"🔁 تبدیل به {fmt.upper()} انجام شد ({sz})"
-            fid, ftype = await send_path(message, out, caption=cap)
-            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-            await message.answer(
-                "✨ اقدام پیشنهادی:",
-                reply_markup=related_actions_kb([("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}")]),
+            cap = bidi_safe(
+                f"🧩 {len(files)} آرشیو در یک فایل {fmt.upper()} ادغام شد ({sz})"
+                if action == "merge"
+                else f"🔁 تبدیل به {fmt.upper()} انجام شد ({sz})"
             )
+            fid, ftype = await send_path(message, out, caption=cap)
+            if fid:
+                ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+                await message.answer(
+                    "✨ <b>اقدام پیشنهادی:</b>",
+                    reply_markup=related_actions_kb([("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}")]),
+                    parse_mode="HTML",
+                )
         elif action == "compress":
-            out, note = await run_limited(service.smart_compress, files[0], workdir / "out", compress_level, user_id=uid)
+            out, note = await run_limited(service.smart_compress, files[0], workdir / "out", compress_level, user_id=uid, status_msg=status)
             orig_sz, out_sz = files[0].stat().st_size, out.stat().st_size
             if orig_sz > 0 and out_sz < orig_sz:
                 pct = round((1 - out_sz / orig_sz) * 100, 1)
@@ -605,38 +742,65 @@ async def _process(
                 delta = f"<b>{pct}% کاهش حجم</b> ({saved} صرفه‌جویی)"
             else:
                 delta = "فایل از قبل بهینه بوده است"
-            cap = f"📉 <b>کاهش حجم هوشمند</b>\n📦 {human_size(orig_sz)} ← {human_size(out_sz)}\n⚡ {html.escape(note)}"
+            cap = step_card(
+                "📉",
+                "کاهش حجم هوشمند",
+                [
+                    f"◈ {ltr(human_size(orig_sz))} ← {ltr(human_size(out_sz))}",
+                    f"◉ {html.escape(note)}",
+                ],
+            )
             fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="document")
-            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+            next_btns: list[tuple[str, str]] = []
+            if fid:
+                ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+                next_btns.append(("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}"))
+            next_btns.append(("🌐 بهینه‌سازی تخصصی وب", "ctx:goto:web_optimizer"))
             await message.answer(
-                "✨ <b>گزارش کاهش حجم هوشمند:</b>\n\n"
-                + glass_box([
-                    f"📦 <b>فایل نهایی:</b> <code>{html.escape(out.name)}</code>",
-                    f"📊 <b>نتیجه:</b> {human_size(orig_sz)} ← {human_size(out_sz)} ({delta})",
-                    f"⚙️ <b>روش هوشمند:</b> {html.escape(note)}",
-                    "🔗 برای دریافت <b>لینک دانلود اختصاصی چنته</b> روی دکمه زیر بزنید.",
-                ]),
-                reply_markup=related_actions_kb([
-                    ("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}"),
-                    ("🌐 بهینه‌سازی تخصصی وب", "ctx:goto:web_optimizer"),
-                ]),
+                step_card(
+                    "✨",
+                    "گزارش کاهش حجم هوشمند",
+                    [
+                        f"◈ <b>فایل نهایی:</b> <code>{html.escape(out.name)}</code>",
+                        f"◉ <b>نتیجه:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(out_sz))} ({delta})",
+                        f"○ <b>روش هوشمند:</b> {html.escape(note)}",
+                    ],
+                    "برای دریافت لینک دانلود اختصاصی چنته روی دکمه زیر بزنید:" if fid else "",
+                ),
+                reply_markup=related_actions_kb(next_btns),
                 parse_mode="HTML",
             )
     except service.EncryptedArchive:
-        await message.answer(f"{emoji('error')} این آرشیو رمزدار است و قابل استخراج نیست.", parse_mode="HTML")
+        await message.answer(step_card(emoji("error"), "آرشیو رمزدار است", ["◈ این آرشیو رمزدار است و قابل استخراج نیست."]), parse_mode="HTML")
     except service.ArchiveTooLarge:
-        await message.answer(f"{emoji('error')} حجم یا تعداد فایل‌های داخل این آرشیو بیش از سقف امن است و قابل استخراج نیست.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "آرشیو بیش از سقف امن است", ["◈ حجم یا تعداد فایل‌های داخل این آرشیو بیش از سقف امن است."]),
+            parse_mode="HTML",
+        )
     except service.SplitArchiveIncomplete:
         await message.answer(
-            f"{emoji('error')} این فایل بخشی از یک آرشیو چندپارتی (Split) است و سایر پارت‌ها موجود نیستند.",
+            step_card(
+                emoji("error"),
+                "آرشیو چندپارتی ناقص است",
+                ["◈ این فایل بخشی از یک آرشیو چندپارتی (Split) است و سایر پارت‌ها موجود نیستند."],
+            ),
             parse_mode="HTML",
         )
     except service.Unsupported:
-        await message.answer(f"{emoji('error')} نوع فایل برای این عملیات مناسب نیست یا آرشیو خالی است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "فایل نامناسب است", ["◈ نوع فایل برای این عملیات مناسب نیست یا آرشیو خالی است."]),
+            parse_mode="HTML",
+        )
     except FileTooBig:
-        await message.answer(f"{emoji('error')} خروجی از سقف ارسال تلگرام بزرگ‌تر است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم خروجی بیش از سقف مجاز است", ["◈ حجم خروجی از سقف مجاز ارسال (۵۰۰MB) بیشتر است."]),
+            parse_mode="HTML",
+        )
     except ToolMissing as exc:
-        await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "کار با فایل فشرده فعلاً ممکن نیست", ["کمی بعد دوباره تلاش کنید؛ اگر مشکل ادامه داشت از بخش پشتیبانی پیام بدهید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("archiver failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "عملیات آرشیو ناموفق بود", exc), parse_mode="HTML")

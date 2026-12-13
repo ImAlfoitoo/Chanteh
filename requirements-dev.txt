@@ -1,0 +1,2 @@
+# Parallel verification only; runtime dependencies stay in requirements.txt.
+pytest-xdist>=3.6,<4

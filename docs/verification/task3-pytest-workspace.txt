@@ -1,0 +1,16 @@
+bringing up nodes...
+bringing up nodes...
+
+........................................................................ [ 18%]
+........................................................................ [ 37%]
+........................................................................ [ 56%]
+........................................................................ [ 75%]
+........................................................................ [ 93%]
+........................                                                 [100%]
+============================== warnings summary ===============================
+tests/test_batch1_modules.py::test_office_roundtrip_via_libreoffice_and_pdf2docx
+  C:\Projects\Chanteh\venv\Lib\site-packages\fitz\__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+384 passed, 1 warning in 121.49s (0:02:01)

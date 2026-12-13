@@ -1,0 +1,22 @@
+2026-12-11 10:30:11,671 INFO chanteh: tool ffmpeg    /usr/bin/ffmpeg
+2026-12-11 10:30:11,671 INFO chanteh: tool 7z        /usr/bin/7z
+2026-12-11 10:30:11,672 INFO chanteh: tool soffice   /usr/bin/soffice
+2026-12-11 10:30:11,672 INFO chanteh: tool tesseract /usr/bin/tesseract
+2026-12-11 10:30:11,673 INFO chanteh: tool clamscan  /usr/bin/clamscan
+2026-12-11 10:30:11,674 INFO chanteh: tool freshclam /usr/bin/freshclam
+2026-12-11 10:30:11,713 INFO chanteh: Database backend: sqlite
+2026-12-11 10:30:11,717 INFO chanteh: Health server listening on 0.0.0.0:7860 (/health)
+2026-12-11 10:30:12,058 INFO chanteh: Chanteh starting (proxy=none, ui_preview_mode=False)
+2026-12-11 10:30:12,059 INFO aiogram.dispatcher: Start polling
+2026-12-11 10:30:14,294 WARNING chanteh.movies: Movie source unavailable (zarinfilm.com): ConnectionTimeoutError: Connection timeout to host https://www.zarinfilm.com
+2026-12-11 10:30:14,297 WARNING chanteh.movies: Movie source unavailable (uptvs.com): ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com
+2026-12-11 10:30:14,301 WARNING chanteh.movies: Movie source unavailable (uptvs.com): ConnectionTimeoutError: Connection timeout to host https://www.uptvs.com/page/2
+2026-12-11 10:30:14,303 WARNING chanteh.movies: Movie source unavailable (film2movie.asia): ConnectionTimeoutError: Connection timeout to host https://www.film2movie.asia
+2026-12-11 10:30:14,594 WARNING chanteh.movies: Movie source unavailable (api.jikan.moe): ConnectionTimeoutError: Connection timeout to host https://api.jikan.moe/v4/seasons/now?limit=25
+2026-12-11 10:30:14,691 WARNING chanteh.movies: Movie source unavailable (kitsu.io): TimeoutError: 
+2026-12-11 10:30:14,694 WARNING chanteh.movies: Movie source unavailable (api.tvmaze.com): TimeoutError: 
+2026-12-11 10:30:14,696 WARNING chanteh.movies: Movie source unavailable (v3-cinemeta.strem.io): TimeoutError: 
+2026-12-11 10:30:14,752 INFO aiogram.dispatcher: Run polling for bot @ChantehTools_bot id=9221289296 - 'Chanteh | چنته'
+2026-12-11 10:30:14,892 WARNING chanteh.movies: Movie source unavailable (zarfilm.com): TimeoutError: 
+2026-12-11 10:30:14,894 WARNING chanteh.movies: Movie source unavailable (digimoviez.com): TimeoutError: 
+2026-12-11 10:30:14,897 WARNING chanteh.movies: Movie source unavailable (aniplus.my): TimeoutError: 

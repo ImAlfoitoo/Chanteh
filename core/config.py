@@ -8,7 +8,7 @@ from __future__ import annotations
 import glob
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -175,6 +175,7 @@ class Settings:
     bot_token: str
     admin_id: int
     support_username: str
+    admin_ids: tuple[int, ...] = ()
     max_concurrent_jobs: int = 2
     temp_max_age_seconds: int = 900
     model_idle_timeout_seconds: int = 900
@@ -191,6 +192,17 @@ class Settings:
     turso_database_url: str = ""
     turso_auth_token: str = ""
     port: int = 0
+    mini_app_url: str = ""
+    github_token: str = field(default="", repr=False)
+    github_username: str = ""
+    github_pages_repo: str = ""
+    storage_max_temp_mb: int = 2048
+    storage_max_disk_percent: float = 80.0
+    storage_min_free_gb: float = 10.0
+    file_cache_ttl_days: int = 30
+    file_cache_max_rows: int = 20000
+    tracker_poll_interval_seconds: int = 180
+    tracker_item_ttl_days: int = 30
 
 
 def _int(value: str | None, default: int = 0) -> int:
@@ -224,13 +236,29 @@ def _detect_cookies_file() -> str:
     return str(default.resolve()) if default.is_file() else ""
 
 
+def _parse_admin_ids(single_id: int, raw_list: str | None) -> tuple[int, ...]:
+    ids: list[int] = []
+    if single_id > 0:
+        ids.append(single_id)
+    for part in (raw_list or "").replace(";", ",").replace(" ", ",").split(","):
+        p = part.strip()
+        if p.isdigit():
+            val = int(p)
+            if val > 0 and val not in ids:
+                ids.append(val)
+    return tuple(ids)
+
+
 def load_settings() -> Settings:
     support = (os.getenv("SUPPORT_USERNAME") or "").strip()
     if support and not support.startswith("@"):
         support = "@" + support
+    primary_admin = _int(os.getenv("ADMIN_ID"))
+    all_admins = _parse_admin_ids(primary_admin, os.getenv("ADMIN_IDS"))
     return Settings(
         bot_token=(os.getenv("BOT_TOKEN") or "").strip(),
-        admin_id=_int(os.getenv("ADMIN_ID")),
+        admin_id=primary_admin or (all_admins[0] if all_admins else 0),
+        admin_ids=all_admins,
         support_username=support,
         max_concurrent_jobs=max(1, _int(os.getenv("MAX_CONCURRENT_JOBS"), 2)),
         temp_max_age_seconds=max(120, _int(os.getenv("TEMP_MAX_AGE_SECONDS"), 900)),
@@ -248,6 +276,17 @@ def load_settings() -> Settings:
         turso_database_url=(os.getenv("TURSO_DATABASE_URL") or "").strip(),
         turso_auth_token=(os.getenv("TURSO_AUTH_TOKEN") or "").strip(),
         port=max(0, _int(os.getenv("PORT"), 0)),
+        mini_app_url=(os.getenv("MINI_APP_URL") or "").strip(),
+        github_token=(os.getenv("GITHUB_TOKEN") or "").strip(),
+        github_username=(os.getenv("GITHUB_USERNAME") or "").strip(),
+        github_pages_repo=(os.getenv("GITHUB_PAGES_REPO") or "").strip(),
+        storage_max_temp_mb=max(128, min(32768, _int(os.getenv("STORAGE_MAX_TEMP_MB"), 2048))),
+        storage_max_disk_percent=max(50.0, min(95.0, float(os.getenv("STORAGE_MAX_DISK_PERCENT") or 80.0))),
+        storage_min_free_gb=max(1.0, min(100.0, float(os.getenv("STORAGE_MIN_FREE_GB") or 10.0))),
+        file_cache_ttl_days=max(1, min(365, _int(os.getenv("FILE_CACHE_TTL_DAYS"), 30))),
+        file_cache_max_rows=max(500, min(200000, _int(os.getenv("FILE_CACHE_MAX_ROWS"), 20000))),
+        tracker_poll_interval_seconds=max(30, min(3600, _int(os.getenv("TRACKER_POLL_INTERVAL_SECONDS"), 180))),
+        tracker_item_ttl_days=max(1, min(180, _int(os.getenv("TRACKER_ITEM_TTL_DAYS"), 30))),
     )
 
 

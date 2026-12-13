@@ -17,10 +17,10 @@ AUDIO_EXTS = {".mp3", ".ogg", ".oga", ".opus", ".wav", ".m4a", ".flac", ".aac", 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".3gp"}
 SUPPORTED_EXTS = AUDIO_EXTS | VIDEO_EXTS
 
-Q_STUDIO = "✨ پاک‌سازی و وضوح صدا / Studio Voice"
-Q_DENOISE = "🔇 حذف نویز قوی / Deep Denoise"
-Q_LOUD = "🔊 افزایش صدا و شفافیت / Loud & Clear"
-Q_MUSIC = "🎵 مسترینگ موسیقی / Music Clarity"
+Q_STUDIO = "✨ گفتار واضح (پیشنهادی)"
+Q_DENOISE = "🔇 حذف نویز قوی"
+Q_LOUD = "🔊 بلندتر کردن صدا"
+Q_MUSIC = "🎵 شفاف‌تر کردن موسیقی"
 
 PRESETS: dict[str, str] = {
     Q_STUDIO: "studio",

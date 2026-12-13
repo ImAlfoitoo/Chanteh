@@ -1,0 +1,253 @@
+{
+  "checked_at": "2026-12-11T14:06:26Z",
+  "database": "isolated temporary SQLite",
+  "telegram": "no messages sent",
+  "checks": [
+    {
+      "name": "http_endpoints",
+      "status": "pass",
+      "result": {
+        "/health": {
+          "http": 200,
+          "content_type": "application/json",
+          "status": "ok"
+        },
+        "/miniapp": {
+          "http": 200,
+          "content_type": "text/html"
+        },
+        "/api/market": {
+          "http": 200,
+          "content_type": "application/json",
+          "status": "partial",
+          "coins": 10,
+          "everyday": 4
+        }
+      },
+      "ms": 4309.9
+    },
+    {
+      "name": "crypto_live_chart_generation",
+      "status": "pass",
+      "result": {
+        "quote": {
+          "symbol": "BTC",
+          "name_fa": "بیت‌کوین",
+          "price_usd": 46511.0,
+          "change_24h": -3.54839,
+          "change_7d": null,
+          "change_30d": null,
+          "high_24h": null,
+          "low_24h": null,
+          "market_cap": null,
+          "volume_24h": null,
+          "source": "CoinGecko",
+          "toman_per_usd": 296637.93664053787,
+          "fetched_at": "2026-12-11T14:06:28+00:00"
+        },
+        "chart_source": "CoinGecko",
+        "chart_currency": "USD",
+        "chart_points": 168,
+        "history_first": [
+          1796396400000,
+          51469.483648037494
+        ],
+        "history_last": [
+          1796997860000,
+          46517.377775386645
+        ],
+        "chat_history_source": "KuCoin",
+        "chat_history_points": 42,
+        "files": [
+          {
+            "file": "btc_history.png",
+            "size": [
+              480,
+              920
+            ],
+            "bytes": 88087,
+            "sha256": "9a8ade102e916be5ad79ed2329f293ce8719a5131c60aecb6a16ed85b0fdbb85"
+          },
+          {
+            "file": "btc_quote.png",
+            "size": [
+              920,
+              430
+            ],
+            "bytes": 65478,
+            "sha256": "c172da853441ab9dfd7ea6d71d97be9512a0797472dd148485333f6a0c6f6c3f"
+          },
+          {
+            "file": "market_overview.png",
+            "size": [
+              1280,
+              900
+            ],
+            "bytes": 65945,
+            "sha256": "2112b63fffe3286647001cf00ae329b4c2efb3c74d8e783c53607b71359b4d4b"
+          }
+        ]
+      },
+      "ms": 3731.2
+    },
+    {
+      "name": "movies_live_identity",
+      "status": "pass",
+      "result": {
+        "query": "Interstellar",
+        "search_titles": [
+          "Interstellar",
+          "Interstellar: Nolan's Odyssey",
+          "Interstellar Ella",
+          "Interstellar Civil War: Shadows of the Empire",
+          "Lolita from Interstellar Space",
+          "The Science of Interstellar"
+        ],
+        "selected": {
+          "censored": {
+            "title": "Interstellar",
+            "year": "2014",
+            "imdb_id": "tt0816692",
+            "kind": "فیلم",
+            "sources": [
+              {
+                "url": "https://cdn.uptvs.com/?s=11&f=film/Interstellar_2014_720p_UPTV.co.mp4",
+                "quality": "720p",
+                "audio_tag": "دوبله فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "2.6 GB",
+                "size_bytes": 2791728742,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "720p · دوبله فارسی · 2.6 GB",
+                "censorship": "censored",
+                "title_key": "imdb:tt0816692"
+              },
+              {
+                "url": "https://cdn.uptvs.com/?s=11&f=film/Interstellar_2014_1080p_UPTV.co.mp4",
+                "quality": "1080p",
+                "audio_tag": "دوبله فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "2.6 GB",
+                "size_bytes": 2791728742,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "1080p · دوبله فارسی · 2.6 GB",
+                "censorship": "censored",
+                "title_key": "imdb:tt0816692"
+              },
+              {
+                "url": "https://upera.uptv.ir/2767491-11-720.mp4?ref=7xk",
+                "quality": "720p",
+                "audio_tag": "زیرنویس فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "3.1 GB",
+                "size_bytes": 3328599654,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "720p · زیرنویس فارسی · 3.1 GB",
+                "censorship": "censored",
+                "title_key": "imdb:tt0816692"
+              },
+              {
+                "url": "https://upera.uptv.ir/2767491-11-1080.mp4?ref=7xk",
+                "quality": "1080p",
+                "audio_tag": "زیرنویس فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "3.1 GB",
+                "size_bytes": 3328599654,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "1080p · زیرنویس فارسی · 3.1 GB",
+                "censorship": "censored",
+                "title_key": "imdb:tt0816692"
+              },
+              {
+                "url": "https://upera.uptv.ir/2767491-11-480.mp4?ref=7xk",
+                "quality": "480p",
+                "audio_tag": "زیرنویس فارسی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "3.1 GB",
+                "size_bytes": 3328599654,
+                "mirror": "www.uptvs.com",
+                "page_url": "https://www.uptvs.com/contents/%d8%af%d8%a7%d9%86%d9%84%d9%88%d8%af-%d9%81%db%8c%d9%84%d9%85-the-interstellar-2014-%d9%85%db%8c%d8%a7%d9%86-%d8%b3%d8%aa%d8%a7%d8%b1%d9%87%e2%80%8c%d8%a7%db%8c.html",
+                "label": "480p · زیرنویس فارسی · 3.1 GB",
+                "censorship": "censored",
+                "title_key": "imdb:tt0816692"
+              }
+            ]
+          },
+          "uncensored": {
+            "title": "Interstellar",
+            "year": "2014",
+            "imdb_id": "tt0816692",
+            "kind": "فیلم",
+            "sources": [
+              {
+                "url": "",
+                "quality": "",
+                "audio_tag": "زبان اصلی",
+                "season": 0,
+                "episode": 0,
+                "size_label": "",
+                "size_bytes": 0,
+                "mirror": "www.zarinfilm.com",
+                "page_url": "https://www.zarinfilm.com/film/tt0816692",
+                "label": "صفحه منبع (www.zarinfilm.com)",
+                "censorship": "uncensored",
+                "title_key": "imdb:tt0816692"
+              }
+            ]
+          }
+        },
+        "gundam_live_titles": [
+          "Mobile Suit Gundam 00",
+          "Gundam Build Fighters",
+          "Mobile Suit Gundam 00 The Movie: A Wakening of the Trailblazer",
+          "Mobile Suit Gundam 0083: Stardust Memory",
+          "Gundam Build Fighters Try",
+          "Gundam Reconguista in G"
+        ],
+        "interstellar_gundam_mismatches": 0,
+        "provider_failures": {
+          "zarfilm.com": {
+            "reason": "HTTP 200 metadata page; no public direct media links exposed",
+            "time_utc": "2026-12-11T14:06:49.198452+00:00"
+          },
+          "digimoviez.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T14:06:36.374167+00:00"
+          },
+          "zarinfilm.com": {
+            "reason": "HTTP 200 metadata page; no public direct media links exposed",
+            "time_utc": "2026-12-11T14:06:45.031104+00:00"
+          },
+          "uptvs.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T14:06:36.374696+00:00"
+          },
+          "doostihaa.com": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T14:06:36.390880+00:00"
+          },
+          "zarinfilm.ir": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T14:06:37.975141+00:00"
+          },
+          "fa.wikipedia.org": {
+            "reason": "TimeoutError: ",
+            "time_utc": "2026-12-11T14:06:39.376566+00:00"
+          }
+        }
+      },
+      "ms": 15429.0
+    }
+  ],
+  "passed": 3,
+  "failed": 0
+}

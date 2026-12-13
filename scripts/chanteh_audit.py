@@ -48,6 +48,7 @@ def main(check_temp: bool = True) -> int:
     style_violations: list[str] = []
     raw_copy_hits: list[str] = []
     missing_placeholder: list[str] = []
+    dead_stubs: list[str] = []
 
     for p in py_files:
         rel = p.relative_to(ROOT).as_posix()
@@ -65,6 +66,9 @@ def main(check_temp: bool = True) -> int:
         except SyntaxError as exc:
             errors.append(f"SyntaxError in {rel}: {exc}")
             continue
+
+        if any(marker in txt for marker in ("به زودی", "به‌زودی", "تماشای آنلاین", "raise NotImplementedError")):
+            dead_stubs.append(rel)
 
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -122,6 +126,8 @@ def main(check_temp: bool = True) -> int:
         errors.append(f"callback_data > 64 bytes: {literal_over_64}")
     if hollow:
         errors.append(f"Hollow callbacks ({len(hollow)}): {hollow}")
+    if dead_stubs:
+        errors.append(f"Display-only feature stubs: {dead_stubs}")
 
     temp_dir = ROOT / "temp"
     temp_stray = [p.name for p in temp_dir.iterdir() if p.name != ".gitkeep"] if temp_dir.is_dir() else []

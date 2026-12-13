@@ -22,13 +22,13 @@ NAME = "image_quality"
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".jfif", ".avif"}
 
-Q_ENHANCE = "🔍 بهبود وضوح / AI Super-Res 2x"
-Q_ULTRA = "🚀 ارتقای حداکثری ۴ برابر / Real-ESRGAN 4x"
-Q_FACE = "👤 ترمیم چهره و جزئیات / GFPGAN Face"
-Q_HIGH = "✨ کیفیت بالا / High (92%)"
-Q_MEDIUM = "⚖️ کیفیت متوسط / Medium (75%)"
-Q_LOW = "📉 کم‌حجم / Low (50%)"
-Q_COMPACT = "🪶 خیلی کم‌حجم / Compact (32%)"
+Q_ENHANCE = "🔍 بزرگ‌نمایی ۲ برابر"
+Q_ULTRA = "🚀 بزرگ‌نمایی ۴ برابر"
+Q_FACE = "👤 واضح‌تر کردن چهره"
+Q_HIGH = "✨ حفظ جزئیات بیشتر"
+Q_MEDIUM = "⚖️ حجم و کیفیت متعادل"
+Q_LOW = "📉 فایل کم‌حجم"
+Q_COMPACT = "🪶 کمترین حجم فایل"
 
 PRESETS: dict[str, str] = {
     Q_ENHANCE: "enhance",

@@ -98,7 +98,7 @@ async def test_universal_send_path_auto_splits_autodeletes_and_wipes_temp(tmp_pa
 
     msg = _sim_message(uid=401)
     fid, ftype = await tg_files.send_path(msg, big_file, display_name="video_hd.mp4", caption="ویدیو تست")
-    assert fid and ftype == "document"
+    assert fid == "" and ftype == "document"  # never cache part 1 as the complete file
 
     # 3 document chunks sent sequentially, each auto-deleted after timer expiry!
     doc_entries = [e for e in msg._sent_log if e[0] == "document"]

@@ -19,8 +19,10 @@ from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
 from modules.downloader import service as dl_service
 from modules.voice_to_text import service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
     glass_box,
+    ltr,
     pop_pending_job,
     pre_action_kb,
     register_ctx_payload,
@@ -104,10 +106,11 @@ def _transcript_kb(
     text: str,
     *,
     has_srt: bool = True,
+    has_ts: bool = False,
     lb_tok: str = "",
     file_ctx_tok: str = "",
 ) -> InlineKeyboardMarkup:
-    """Clean neutral Inline export bar: متن چت, .txt, .srt, .docx, .pdf + Translate & Link."""
+    """Clean neutral Inline export bar: .txt, متن چت, .srt, زمان‌بندی, .docx, .pdf + Translate & Link."""
     rows: list[list[InlineKeyboardButton]] = []
     if lb_tok:
         rows.append([
@@ -120,37 +123,43 @@ def _transcript_kb(
             InlineKeyboardButton(text="💬 متن چت", callback_data="vt:chat"),
         ])
 
-    row_docs = [
-        InlineKeyboardButton(text="🎬 زیرنویس .srt", callback_data="vt:srt"),
+    row_timed: list[InlineKeyboardButton] = []
+    if has_srt:
+        row_timed.append(InlineKeyboardButton(text="🎬 زیرنویس .srt", callback_data="vt:srt"))
+    if has_ts:
+        row_timed.append(InlineKeyboardButton(text="⏱ زمان‌بندی‌شده", callback_data="vt:ts"))
+    if row_timed:
+        rows.append(row_timed)
+
+    rows.append([
         InlineKeyboardButton(text="📘 Word (.docx)", callback_data="vt:docx"),
         InlineKeyboardButton(text="📕 PDF (.pdf)", callback_data="vt:pdf"),
-    ]
-    if not has_srt:
-        row_docs = row_docs[1:]
-    rows.append(row_docs)
+    ])
 
     txt_tok = register_ctx_payload(uid, {"item_type": "text", "text_content": text[:3800]})
     link_tok = file_ctx_tok or txt_tok
     rows.append([
-        InlineKeyboardButton(text="🌐 ترجمه سریع", callback_data=f"ctx:tr:{txt_tok}"),
+        InlineKeyboardButton(text="🌐 ترجمه متن", callback_data=f"ctx:tr:{txt_tok}"),
         InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{link_tok}"),
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _welcome_text(active_lang: str | None = None) -> str:
-    lang_fa = "تشخیص خودکار (فارسی / انگلیسی)" if active_lang is None else service.format_lang(active_lang)
     return tool_card(
         emoji("voice"),
-        "صوت به متن هوشمند / Speech to Text",
-        "تبدیل دقیق ویس، فایل صوتی، ویدیو مسیج، ویدیو یا هر لینک عمومی به متن فارسی و انگلیسی با موتور سبک محلی (faster-whisper + GTCRN).",
+        "نوشتن متن ویس و ویدیو",
+        "حرف‌های داخل ویس یا ویدیو را به متن تبدیل کنید تا بتوانید بخوانید، کپی کنید یا ترجمه کنید.",
         [
-            f"<b>زبان فعلی:</b> <code>{html.escape(lang_fa)}</code> (قابل تغییر از دکمه‌های شیشه‌ای زیر)",
             "<b>پشتیبانی کامل ورودی:</b> ویس تلگرام (<code>voice</code>)، فایل صوتی (<code>audio</code>)، ویدیو مسیج گرد (<code>video_note</code>)، ویدیو و لینک عمومی",
             "<b>خروجی‌های حرفه‌ای:</b> نمایش در چت (با عبور خودکار از محدودیت طول پیام)، فایل <code>.txt</code>، زیرنویس <code>.srt</code>، سند Word <code>.docx</code> و <code>.pdf</code> فارسی/انگلیسی",
         ],
-        "سقف فایل ورودی ۲۰MB و مدت تا ۲۰ دقیقه؛ نیازی به انتخاب مرحله اضافه نیست و همین الان می‌توانید فایل را بفرستید.",
-        "زبان را تنظیم کنید یا همین الان ویس، ویدیو یا لینک را ارسال کنید:",
+        "سقف فایل ورودی 20 MB و مدت تا ۲۰ دقیقه.",
+        "زبان را از پنل شیشه‌ای زیر تنظیم کنید یا همین الان ویس، ویدیو یا لینک را بفرستید:",
+        breadcrumb="🏠 منو › 🧰 ابزارها › 🎙 صوت به متن",
+        send_now="ویس تلگرام، فایل صوتی، ویدیو مسیج، ویدیو یا لینک عمومی صوتی/ویدیویی بفرستید",
+        example="ویس/صوت مستقیم یا <code>https://youtube.com/...</code>",
+        output="متن دقیق در چت + فایل‌های <code>.txt</code>، زیرنویس <code>.srt</code>، <code>.docx</code>، <code>.pdf</code> و دکمه‌های ترجمه و لینک اشتراکی",
     )
 
 
@@ -174,7 +183,7 @@ async def _show_entry(message: Message, state: FSMContext) -> None:
     # Message 1: Main glass tool_card sets Back/Home-only Reply keyboard
     await message.answer(
         _welcome_text(None),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="ویس، فایل صوتی، ویدیو یا لینک ارسال کنید…"),
         parse_mode="HTML",
     )
     # Message 2: Clean neutral Inline language & voice-to-audio controls
@@ -221,7 +230,7 @@ async def _enter_audio_mode(message: Message, state: FSMContext, code: str, fmt_
             f"خروجی فایل صوتی: {html.escape(fmt_label)}",
             [
                 "◈ ویس، ویدیو مسیج یا ویدیوی خود را بفرستید تا فایل صوتی استاندارد آماده شود.",
-                "○ ورودی ≤ ۲۰MB، خروجی ≤ ۵۰MB و مدت ≤ ۲۰ دقیقه.",
+                "○ ورودی ≤ ۲۰MB و مدت ≤ ۲۰ دقیقه (خروجی‌های بالای ۴۹MB تا ۵۰۰MB خودکار بخش‌بندی می‌شوند).",
             ],
             "حالا ویس یا فایل خود را ارسال کنید:",
         ),
@@ -312,9 +321,9 @@ async def _run_transcription(
     source_url: str = "",
 ) -> None:
     wait_msg = (
-        f"{emoji('wait')} در حال پاکسازی صدا (GTCRN) و تبدیل گفتار به متن…"
+        f"{emoji('wait')} در حال پاک‌سازی صدا و تبدیل گفتار به متن…"
         if service.is_model_loaded()
-        else f"{emoji('wait')} در حال بارگذاری مدل سبک محلی و تبدیل گفتار به متن…"
+        else f"{emoji('wait')} در حال آماده‌سازی و نوشتن متن صدا…"
     )
     status = await message.answer(wait_msg, parse_mode="HTML")
     try:
@@ -322,18 +331,18 @@ async def _run_transcription(
         detailed_patched = getattr(service.transcribe_detailed, "__module__", "") != service.__name__
         if detailed_patched:
             text, detected, ts_text, dur = await run_limited(
-                service.transcribe_detailed, src, workdir / "wav", language, user_id=uid
+                service.transcribe_detailed, src, workdir / "wav", language, user_id=uid, status_msg=status
             )
             srt_text = service.format_srt_segments([], persian=service._has_persian(text), fallback_text=text)
         elif not transcribe_patched and hasattr(service, "transcribe_rich"):
-            rich = await run_limited(service.transcribe_rich, src, workdir / "wav", language, user_id=uid)
+            rich = await run_limited(service.transcribe_rich, src, workdir / "wav", language, user_id=uid, status_msg=status)
             text = rich.get("text") or ""
             detected = rich.get("language") or (language or "unknown")
             ts_text = rich.get("ts_text") or ""
             srt_text = rich.get("srt_text") or ""
             dur = float(rich.get("duration") or 0.0)
         else:
-            text, detected = await run_limited(service.transcribe, src, workdir / "wav", language, user_id=uid)
+            text, detected = await run_limited(service.transcribe, src, workdir / "wav", language, user_id=uid, status_msg=status)
             ts_text = ""
             srt_text = service.format_srt_segments([], persian=service._has_persian(text), fallback_text=text)
             dur = 0.0
@@ -359,7 +368,7 @@ async def _run_transcription(
         )
 
         body = (
-            f"{emoji('voice')} <b>متن استخراج‌شده ({html.escape(lang_label)}{dur_part} | {word_count} کلمه)</b>"
+            f"{emoji('voice')}  <b>{bidi_safe(f'متن استخراج‌شده ({html.escape(lang_label)}{dur_part} | {word_count} کلمه)')}</b>"
             f"{src_line}\n\n"
             + glass_box([html.escape(text)])
         )
@@ -369,48 +378,61 @@ async def _run_transcription(
             from utils import limit_bypass
 
             txt_path = workdir / f"{src.stem}.txt"
-            txt_path.write_text(text, encoding="utf-8-sig")
+            await asyncio.to_thread(txt_path.write_text, text, encoding="utf-8-sig")
             fid, ftype = await send_path(
                 message,
                 txt_path,
                 display_name=txt_path.name,
-                caption=f"📝 متن کامل استخراج‌شده (زبان: {lang_label}{dur_part} | {word_count} کلمه)",
+                caption=bidi_safe(f"📝 متن کامل استخراج‌شده (زبان: {lang_label}{dur_part} | {word_count} کلمه)"),
             )
-            file_ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": txt_path.name})
+            file_ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": txt_path.name}) if fid else ""
             lb_tok = limit_bypass.register_long_text(uid, text, title=f"متن استخراج‌شده ({lang_label})")
             preview = html.escape(text[:420].rstrip()) + "…"
             await message.answer(
-                "✨ <b>متن طولانی است و فایل <code>.txt</code> ارسال شد.</b>\n\n"
-                + glass_box([
-                    f"📌 <b>پیش‌نمایش:</b> {preview}",
-                    f"📊 <b>آمار:</b> {word_count} کلمه | زبان: {html.escape(lang_label)}{dur_part}",
-                ])
-                + "\n\n▸ فرمت خروجی یا خواندن بخش‌بندی‌شده در چت را انتخاب کنید:",
-                reply_markup=_transcript_kb(uid, text, has_srt=bool(srt_text), lb_tok=lb_tok, file_ctx_tok=file_ctx_tok),
+                step_card(
+                    "✨",
+                    "متن طولانی است و فایل .txt ارسال شد",
+                    [
+                        f"📌 <b>پیش‌نمایش:</b> {preview}",
+                        f"📊 <b>آمار:</b> {word_count} کلمه | زبان: {html.escape(lang_label)}{dur_part}",
+                    ],
+                    "فرمت خروجی یا خواندن بخش‌بندی‌شده در چت را انتخاب کنید:",
+                ),
+                reply_markup=_transcript_kb(
+                    uid,
+                    text,
+                    has_srt=bool(srt_text),
+                    has_ts=bool(ts_text),
+                    lb_tok=lb_tok,
+                    file_ctx_tok=file_ctx_tok,
+                ),
                 parse_mode="HTML",
             )
         else:
             await message.answer(
                 signed,
-                reply_markup=_transcript_kb(uid, text, has_srt=bool(srt_text)),
+                reply_markup=_transcript_kb(uid, text, has_srt=bool(srt_text), has_ts=bool(ts_text)),
                 parse_mode="HTML",
             )
     except ValueError as exc:
         msg_str = str(exc)
         if "no_audio_stream" in msg_str:
             await message.answer(
-                f"{emoji('error')} این فایل ویدیویی هیچ تراک صوتی قابل استخراجی ندارد.",
+                step_card(emoji("error"), "تراک صوتی پیدا نشد", ["◈ این فایل ویدیویی هیچ تراک صوتی قابل استخراجی ندارد."]),
                 parse_mode="HTML",
             )
         elif "audio_too_long" in msg_str:
             await message.answer(
-                f"{emoji('error')} مدت زمان فایل بیش از ۲۰ دقیقه است. لطفاً فایل کوتاه‌تر بفرستید.",
+                step_card(emoji("error"), "مدت فایل طولانی است", ["◈ مدت زمان فایل بیش از ۲۰ دقیقه است. لطفاً فایل کوتاه‌تر بفرستید."]),
                 parse_mode="HTML",
             )
         else:
             await message.answer(format_error_reply(emoji("error"), "پردازش صدا ناموفق بود", exc), parse_mode="HTML")
     except ToolMissing as exc:
-        await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "نوشتن متن صدا فعلاً آماده نیست", ["کمی بعد ویس را دوباره بفرستید؛ اگر مشکل ادامه داشت از بخش پشتیبانی پیام بدهید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("voice_to_text failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "پردازش صدا ناموفق بود", exc), parse_mode="HTML")
@@ -423,29 +445,38 @@ async def _handle_link_transcription(message: Message, state: FSMContext, url: s
     uid = message.from_user.id if message.from_user else 0
     dl_status = await message.answer(f"{emoji('wait')} در حال دریافت صدا از لینک…", parse_mode="HTML")
     workdir = new_workdir(uid)
+    src: Path | None = None
     try:
-        src = await run_limited(service.download_audio_from_link, url, workdir, user_id=uid)
+        src = await run_limited(service.download_audio_from_link, url, workdir, user_id=uid, status_msg=dl_status)
     except ValueError as exc:
         cleanup(workdir)
-        await safe_delete(dl_status)
         if "private_or_invalid_url" in str(exc):
-            await message.answer(f"{emoji('error')} فقط لینک‌های عمومی و معتبر (http/https) پشتیبانی می‌شوند.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "لینک نامعتبر است", ["◈ فقط لینک‌های عمومی و معتبر (http / https) پشتیبانی می‌شوند."]),
+                parse_mode="HTML",
+            )
         else:
             await message.answer(format_error_reply(emoji("error"), "دریافت صدا از لینک ناموفق بود", exc, context="download"), parse_mode="HTML")
         return
     except FileTooBig:
         cleanup(workdir)
-        await safe_delete(dl_status)
-        await message.answer(f"{emoji('error')} حجم فایل این لینک بیشتر از سقف مجاز است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حجم فایل این لینک بیشتر از سقف مجاز است."]),
+            parse_mode="HTML",
+        )
         return
     except Exception as exc:
         cleanup(workdir)
-        await safe_delete(dl_status)
         log.warning("voice_to_text link download failed (%s): %s", url, exc)
         await message.answer(format_error_reply(emoji("error"), "دریافت صدا از این لینک ناموفق بود", exc, context="download"), parse_mode="HTML")
         return
-    await safe_delete(dl_status)
-    await _run_transcription(message, state, src, workdir, language, uid, source_url=url)
+    except BaseException:
+        cleanup(workdir)
+        raise
+    finally:
+        await safe_delete(dl_status)
+    if src is not None:
+        await _run_transcription(message, state, src, workdir, language, uid, source_url=url)
 
 
 @router.message(VoiceSG.lang, MEDIA_FILTER)
@@ -474,12 +505,18 @@ async def handle_media(message: Message, state: FSMContext) -> None:
         src = await save_incoming(message.bot, message, workdir / "in")
     except FileTooBig:
         cleanup(workdir)
-        await message.answer(f"{emoji('error')} حداکثر حجم فایل ورودی ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم فایل ورودی 20 MB است."]),
+            parse_mode="HTML",
+        )
         return
     except Exception as exc:
         cleanup(workdir)
         await message.answer(format_error_reply(emoji("error"), "دریافت فایل ناموفق بود", exc), parse_mode="HTML")
         return
+    except BaseException:
+        cleanup(workdir)
+        raise
 
     size_bytes = src.stat().st_size if src.exists() else 0
     if size_bytes >= HEAVY_CONFIRM_BYTES:
@@ -522,20 +559,29 @@ async def handle_voice_pending(call: CallbackQuery, state: FSMContext) -> None:
     _, action, tok = call.data.split(":", 2)
     uid = call.from_user.id if call.from_user else 0
     job = pop_pending_job(tok, uid)
-    await safe_clear_markup(call)
     if not job:
         await call.answer("این عملیات قبلاً اجرا یا لغو شده است.")
+        await safe_clear_markup(call)
         return
     workdir = Path(job["workdir"])
     if action == "no":
+        await call.answer("عملیات لغو شد ❌")
+        await safe_clear_markup(call)
         cleanup(workdir)
         await state.update_data(workdir=None)
-        await call.answer("عملیات لغو شد ❌")
-        await call.message.answer("❌ عملیات تبدیل گفتار به متن لغو شد و فایل موقت پاک گردید.")
+        if call.message:
+            await call.message.answer(
+                step_card("❌", "عملیات لغو شد", ["◈ تبدیل گفتار به متن لغو شد و فایل موقت پاک گردید."]),
+                parse_mode="HTML",
+            )
         return
     await call.answer("شروع پردازش…")
+    await safe_clear_markup(call)
     await state.update_data(workdir=None)
-    await _run_transcription(call.message, state, Path(job["src"]), workdir, job.get("language"), uid)
+    if call.message:
+        await _run_transcription(call.message, state, Path(job["src"]), workdir, job.get("language"), uid)
+    else:
+        cleanup(workdir)
 
 
 @router.message(VoiceSG.audio_media, MEDIA_FILTER)
@@ -556,30 +602,48 @@ async def handle_voice_to_audio(message: Message, state: FSMContext) -> None:
     t0 = time.perf_counter()
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
-        out, dur = await run_limited(service.convert_voice_to_audio, src, workdir / "out", fmt, user_id=uid)
+        out, dur = await run_limited(service.convert_voice_to_audio, src, workdir / "out", fmt, user_id=uid, status_msg=status)
         elapsed = time.perf_counter() - t0
-        dur_txt = f" | {service.format_mmss(dur)}" if dur > 0 else ""
-        cap = f"🎵 <b>فایل صوتی ({fmt.upper()})</b>\n📦 {human_size(out.stat().st_size)}{dur_txt} | ⏱ {elapsed:.1f}s"
+        dur_txt = f"  |  {ltr(service.format_mmss(dur))}" if dur > 0 else ""
+        cap = step_card(
+            "🎵",
+            f"فایل صوتی ({fmt.upper()})",
+            [f"◉ {ltr(human_size(out.stat().st_size))}{dur_txt}  |  ⏱ {ltr(f'{elapsed:.1f}s')}"],
+        )
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="audio")
-        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+        next_btns: list[tuple[str, str]] = []
+        if fid:
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
+            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
+        next_btns.append(("🎙 تبدیل به متن", "ctx:goto:voice_to_text"))
         await message.answer(
-            "✨ اقدام پیشنهادی:",
-            reply_markup=related_actions_kb([
-                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                ("🎙 تبدیل به متن", "ctx:goto:voice_to_text"),
-            ]),
+            "✨ <b>اقدام پیشنهادی:</b>",
+            reply_markup=related_actions_kb(next_btns),
+            parse_mode="HTML",
         )
     except FileTooBig:
-        await message.answer(f"{emoji('error')} حجم فایل بیش از سقف مجاز است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ فایل ورودی یا خروجی بیش از سقف مجاز است."]),
+            parse_mode="HTML",
+        )
     except ValueError as exc:
         if "no_audio_stream" in str(exc):
-            await message.answer(f"{emoji('error')} این ویدیو صدای قابل استخراج ندارد.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "تراک صوتی پیدا نشد", ["◈ این ویدیو صدای قابل استخراج ندارد."]),
+                parse_mode="HTML",
+            )
         elif "audio_too_long" in str(exc):
-            await message.answer(f"{emoji('error')} مدت زمان فایل بیش از ۲۰ دقیقه است.", parse_mode="HTML")
+            await message.answer(
+                step_card(emoji("error"), "مدت فایل طولانی است", ["◈ مدت زمان فایل بیش از ۲۰ دقیقه است."]),
+                parse_mode="HTML",
+            )
         else:
             await message.answer(format_error_reply(emoji("error"), "تبدیل به فایل صوتی ناموفق بود", exc), parse_mode="HTML")
     except ToolMissing as exc:
-        await message.answer(f"{emoji('error')} ابزار لازم نصب نیست: {exc}", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "تبدیل صدا فعلاً آماده نیست", ["نوع خروجی دیگری را امتحان کنید یا کمی بعد فایل را دوباره بفرستید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("voice_to_audio failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "تبدیل ویس به فایل صوتی ناموفق بود", exc), parse_mode="HTML")
@@ -601,38 +665,42 @@ async def export_transcript_chat(call: CallbackQuery, state: FSMContext) -> None
     await call.answer("ارسال متن در چت ✅")
     if not call.message:
         return
-    if len(text) > MAX_CHAT_CHARS:
+    signed = with_signature(step_card("💬", f"متن خالص ({html.escape(lang_label)})", [html.escape(text)]))
+    if len(text) > MAX_CHAT_CHARS or len(signed) > 4096:
         from utils import limit_bypass
 
         await limit_bypass.send_long_text_sequenced(call.message, text, title=f"متن استخراج‌شده ({lang_label})")
     else:
-        await call.message.answer(
-            with_signature(f"💬 <b>متن خالص ({html.escape(lang_label)}):</b>\n\n{html.escape(text)}"),
-            parse_mode="HTML",
-        )
+        await call.message.answer(signed, parse_mode="HTML")
 
 
 @router.callback_query(F.data == "vt:txt")
 async def export_transcript_txt(call: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     text = data.get("last_transcript")
-    await call.answer()
     if not text:
-        await call.message.answer(f"{emoji('error')} متن قبلی منقضی شده است؛ لطفاً دوباره فایل صوتی بفرستید.", parse_mode="HTML")
+        await call.answer("متن قبلی منقضی شده؛ دوباره فایل صوتی بفرستید.", show_alert=True)
         return
+    await call.answer("ارسال فایل متنی (.txt)…")
+    if not call.message:
+        return
+    uid = call.from_user.id if call.from_user else 0
     lang_label = data.get("last_lang", "نامشخص")
     stem = data.get("last_stem") or "transcript"
-    workdir = new_workdir(call.from_user.id)
+    workdir = new_workdir(uid)
     try:
         txt_path = workdir / f"{stem}.txt"
-        txt_path.write_text(text, encoding="utf-8-sig")
+        await asyncio.to_thread(txt_path.write_text, text, encoding="utf-8-sig")
         word_count = len(text.split())
         await send_path(
             call.message,
             txt_path,
             display_name=txt_path.name,
-            caption=f"📄 فایل متنی (.txt) | زبان: {lang_label} | {word_count} کلمه",
+            caption=bidi_safe(f"📄 فایل متنی (.txt) | زبان: {lang_label} | {word_count} کلمه"),
         )
+    except Exception as exc:
+        log.warning("voice_to_text txt export failed: %s", exc)
+        await call.message.answer(format_error_reply(emoji("error"), "ساخت فایل متنی ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
 
@@ -642,24 +710,30 @@ async def export_transcript_srt(call: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     srt_text = data.get("last_srt_transcript")
     plain_text = data.get("last_transcript") or ""
-    await call.answer()
     if not srt_text and not plain_text:
-        await call.message.answer(f"{emoji('error')} زیرنویس در دسترس نیست؛ لطفاً دوباره فایل صوتی بفرستید.", parse_mode="HTML")
+        await call.answer("زیرنویس در دسترس نیست؛ دوباره فایل صوتی بفرستید.", show_alert=True)
+        return
+    await call.answer("ارسال زیرنویس (.srt)…")
+    if not call.message:
         return
     if not srt_text:
         srt_text = service.format_srt_segments([], persian=service._has_persian(plain_text), fallback_text=plain_text)
+    uid = call.from_user.id if call.from_user else 0
     lang_label = data.get("last_lang", "نامشخص")
     stem = data.get("last_stem") or "transcript"
-    workdir = new_workdir(call.from_user.id)
+    workdir = new_workdir(uid)
     try:
         srt_path = workdir / f"{stem}.srt"
-        srt_path.write_text(srt_text, encoding="utf-8-sig")
+        await asyncio.to_thread(srt_path.write_text, srt_text, encoding="utf-8-sig")
         await send_path(
             call.message,
             srt_path,
             display_name=srt_path.name,
-            caption=f"🎬 فایل زیرنویس استاندارد (.srt) | زبان: {lang_label}",
+            caption=bidi_safe(f"🎬 فایل زیرنویس استاندارد (.srt) | زبان: {lang_label}"),
         )
+    except Exception as exc:
+        log.warning("voice_to_text srt export failed: %s", exc)
+        await call.message.answer(format_error_reply(emoji("error"), "ساخت فایل زیرنویس ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
 
@@ -668,22 +742,28 @@ async def export_transcript_srt(call: CallbackQuery, state: FSMContext) -> None:
 async def export_timestamped_txt(call: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     ts_text = data.get("last_ts_transcript")
-    await call.answer()
     if not ts_text:
-        await call.message.answer(f"{emoji('error')} نسخه زمان‌بندی‌شده در دسترس نیست؛ لطفاً دوباره ارسال کنید.", parse_mode="HTML")
+        await call.answer("نسخه زمان‌بندی‌شده در دسترس نیست؛ لطفاً دوباره ارسال کنید.", show_alert=True)
         return
+    await call.answer("ارسال نسخه زمان‌بندی‌شده…")
+    if not call.message:
+        return
+    uid = call.from_user.id if call.from_user else 0
     lang_label = data.get("last_lang", "نامشخص")
     stem = data.get("last_stem") or "transcript"
-    workdir = new_workdir(call.from_user.id)
+    workdir = new_workdir(uid)
     try:
         txt_path = workdir / f"{stem}_timestamps.txt"
-        txt_path.write_text(ts_text, encoding="utf-8-sig")
+        await asyncio.to_thread(txt_path.write_text, ts_text, encoding="utf-8-sig")
         await send_path(
             call.message,
             txt_path,
             display_name=txt_path.name,
-            caption=f"⏱ متن زمان‌بندی‌شده | زبان: {lang_label}",
+            caption=bidi_safe(f"⏱ متن زمان‌بندی‌شده | زبان: {lang_label}"),
         )
+    except Exception as exc:
+        log.warning("voice_to_text timestamped export failed: %s", exc)
+        await call.message.answer(format_error_reply(emoji("error"), "ساخت فایل زمان‌بندی‌شده ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
 
@@ -696,9 +776,12 @@ async def export_transcript_docx(call: CallbackQuery, state: FSMContext) -> None
         await call.answer("متن قبلی منقضی شده؛ دوباره فایل صوتی بفرستید.", show_alert=True)
         return
     await call.answer("در حال ساخت سند Word…")
+    if not call.message:
+        return
+    uid = call.from_user.id if call.from_user else 0
     lang_label = data.get("last_lang", "نامشخص")
     stem = data.get("last_stem") or "transcript"
-    workdir = new_workdir(call.from_user.id)
+    workdir = new_workdir(uid)
     try:
         out_path = await asyncio.to_thread(
             service.export_docx,
@@ -711,7 +794,7 @@ async def export_transcript_docx(call: CallbackQuery, state: FSMContext) -> None
             call.message,
             out_path,
             display_name=out_path.name,
-            caption=f"📘 سند Word (.docx) | زبان: {lang_label} | {human_size(out_path.stat().st_size)}",
+            caption=bidi_safe(f"📘 سند Word (.docx) | زبان: {lang_label} | {human_size(out_path.stat().st_size)}"),
         )
     except Exception as exc:
         log.warning("voice_to_text docx export failed: %s", exc)
@@ -728,9 +811,12 @@ async def export_transcript_pdf(call: CallbackQuery, state: FSMContext) -> None:
         await call.answer("متن قبلی منقضی شده؛ دوباره فایل صوتی بفرستید.", show_alert=True)
         return
     await call.answer("در حال ساخت فایل PDF…")
+    if not call.message:
+        return
+    uid = call.from_user.id if call.from_user else 0
     lang_label = data.get("last_lang", "نامشخص")
     stem = data.get("last_stem") or "transcript"
-    workdir = new_workdir(call.from_user.id)
+    workdir = new_workdir(uid)
     try:
         out_path = await asyncio.to_thread(
             service.export_pdf,
@@ -743,7 +829,7 @@ async def export_transcript_pdf(call: CallbackQuery, state: FSMContext) -> None:
             call.message,
             out_path,
             display_name=out_path.name,
-            caption=f"📕 فایل PDF (.pdf) | زبان: {lang_label} | {human_size(out_path.stat().st_size)}",
+            caption=bidi_safe(f"📕 فایل PDF (.pdf) | زبان: {lang_label} | {human_size(out_path.stat().st_size)}"),
         )
     except Exception as exc:
         log.warning("voice_to_text pdf export failed: %s", exc)

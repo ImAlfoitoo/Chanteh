@@ -82,28 +82,23 @@ def _assert_neutral_inline(inline_markup) -> None:
             assert btn.style is None, f"Unexpected color on inline button {btn.text!r}: {btn.style}"
 
 
-async def test_phase1_six_button_main_menu_and_coming_soon_handlers():
+async def test_phase1_five_button_main_menu_and_coming_soon_handlers():
     mm = keyboards.main_menu()
     _assert_strict_reply_colors(mm)
     flat = [b.text for row in mm.keyboard for b in row]
-    assert len(flat) == 6
+    assert len(flat) == 5
     assert flat == [
         keyboards.BTN_TOOLS,
         keyboards.BTN_CRYPTO,
         keyboards.BTN_SUPPORT,
         keyboards.BTN_MOVIES,
-        keyboards.BTN_GIFT,
         keyboards.BTN_TRACKER,
     ]
-    # All 6 main-menu sections are now active; verify coming-soon helper still works cleanly
+    assert not hasattr(keyboards, "BTN_GIFT")
+    # Every main-menu section is active.
     assert keyboards.BTN_CHANNEL == keyboards.BTN_TRACKER
     assert len(keyboards.COMING_SOON_MAIN_BTNS) == 0
-    for btn_text in ("🔮 بخش آزمایشی",):
-        m = _sim_msg(btn_text, uid=701)
-        await core_h.main_menu_coming_soon(m, SimState())
-        txt = m.answer.await_args.args[0]
-        assert "به زودی" in txt and "<blockquote>" in txt and "</blockquote>" in txt
-        _assert_strict_reply_colors(m.answer.await_args.kwargs["reply_markup"])
+    assert not hasattr(core_h, "main_menu_coming_soon")
 
 
 async def test_phase2_web_optimization_general_compression_and_download_link_delivery(tmp_path: Path, monkeypatch):
@@ -194,7 +189,7 @@ async def test_phase2_web_optimization_general_compression_and_download_link_del
     assert "https://t.me/ChantehTools_bot?start=lm_" in card_txt
 
 
-async def test_phase3_link_maker_host_site_coming_soon_and_stub():
+async def test_link_maker_offers_only_implemented_actions():
     st = SimState()
     m_open = _sim_msg(lm_h.LABEL, uid=703)
     await lm_h.open_tool(m_open, st)
@@ -202,15 +197,6 @@ async def test_phase3_link_maker_host_site_coming_soon_and_stub():
     menu_kb = m_open.answer.await_args_list[-1].kwargs["reply_markup"]
     _assert_neutral_inline(menu_kb)
     btn_texts = [b.text for row in menu_kb.inline_keyboard for b in row]
-    assert lm_h.BTN_HOST_SITE in btn_texts
-
-    m_host = _sim_msg(lm_h.BTN_HOST_SITE, uid=703)
-    await lm_h.pick_host_site_coming_soon(m_host, st)
-    reply_txt = m_host.answer.await_args.args[0]
-    assert "به زودی" in reply_txt and "<blockquote>" in reply_txt and "</blockquote>" in reply_txt
-    _assert_neutral_inline(m_host.answer.await_args.kwargs["reply_markup"])
-
-    assert lm_h.HOST_SITE_ENABLED is False
-    assert lm_h.HOST_SITE_MAX_RAM_MB == 1024
-    with pytest.raises(NotImplementedError):
-        await lm_h._planned_site_hosting_stub(703, "site.zip")
+    assert all("پیش‌نمایش آنلاین" not in text for text in btn_texts)
+    assert not hasattr(lm_h, "_planned_site_hosting_stub")
+    assert not any(b.callback_data == "lm:menu:host" for row in menu_kb.inline_keyboard for b in row)

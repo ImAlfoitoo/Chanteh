@@ -7,7 +7,6 @@ BTN_TOOLS = "🧰 ابزارها"
 BTN_CRYPTO = "💎 ارز دیجیتال / Crypto"
 BTN_SUPPORT = "💬 پشتیبانی"
 BTN_MOVIES = "🎬 فیلم و سریال"
-BTN_GIFT = "🎁 هدیه"
 BTN_TRACKER = "🔔 رصدگر هوشمند"
 BTN_CHANNEL = BTN_TRACKER  # backwards-compatible alias for legacy imports
 BTN_BACK = "🏠 منوی اصلی"  # back to main menu (red)
@@ -17,16 +16,18 @@ COMING_SOON_MAIN_BTNS: frozenset[str] = frozenset()
 
 # module key -> button label (order = menu order, 2 columns x 5 exact balanced rows, 10 unique leading emojis)
 TOOL_LABELS: dict[str, str] = {
-    "downloader": "⬇️ دانلودر / Downloader",
-    "file_fetcher": "📦 دریافت فایل / File Fetcher",
-    "converter": "🔄 تبدیل فرمت / Converter",
-    "archiver": "🗜 آرشیو و فشرده‌سازی / Archive",
-    "quality": "✨ کیفیت / Quality",
-    "music_finder": "🎧 موزیک‌یاب / Music Finder",
-    "qrcode_tool": "🔳 QR Code",
+    "downloader": "⬇️ دانلود عکس و ویدیو",
+    "file_fetcher": "📦 دریافت فایل از لینک",
+    "converter": "🔄 تبدیل نوع فایل",
+    "archiver": "🗜 کاهش حجم و فایل فشرده",
+    "quality": "✨ بهبود عکس و صدا و ویدیو",
+    "music_finder": "🎧 پیدا کردن آهنگ",
+    "qrcode_tool": "🔳 ساخت و خواندن کد QR",
     "voice_to_text": "🎙 صوت به متن",
-    "translator": "🌐 ترجمه هوشمند / Translator",
-    "link_maker": "🔗 لینکسازی / Link Maker",
+    "translator": "🌐 ترجمه متن و فایل",
+    "link_maker": "🔗 ساخت لینک اشتراک‌گذاری",
+    "sticker_maker": "🎭 ساخت استیکر",
+    "website_host": "🌍 میزبانی وب‌سایت",
 }
 
 # Sub-tools & main-menu feature modules mounted alongside TOOL_LABELS
@@ -39,13 +40,12 @@ EXTRA_MODULE_ROUTERS: tuple[str, ...] = (
     "crypto",
     "support",
     "movies",
-    "gift",
     "tracker",
 )
 
 # texts that must always reach the core/menu handlers, never be eaten as user input
 MENU_TEXTS: frozenset[str] = frozenset(
-    {BTN_TOOLS, BTN_SUPPORT, BTN_CRYPTO, BTN_MOVIES, BTN_GIFT, BTN_TRACKER, BTN_BACK, BTN_PREV, *COMING_SOON_MAIN_BTNS, *TOOL_LABELS.values()}
+    {BTN_TOOLS, BTN_SUPPORT, BTN_CRYPTO, BTN_MOVIES, BTN_TRACKER, BTN_BACK, BTN_PREV, *COMING_SOON_MAIN_BTNS, *TOOL_LABELS.values()}
 )
 
 
@@ -83,12 +83,12 @@ def grid(
 
 
 def main_menu() -> ReplyKeyboardMarkup:
-    """6-button main menu (3x2 balanced grid, all neutral — strict color rule: color ONLY on Back/Home)."""
+    """5-button main menu (2+2+1 balanced grid, all neutral — strict color rule: color ONLY on Back/Home)."""
     return ReplyKeyboardMarkup(
         keyboard=[
             [_btn(BTN_TOOLS), _btn(BTN_CRYPTO)],
             [_btn(BTN_SUPPORT), _btn(BTN_MOVIES)],
-            [_btn(BTN_GIFT), _btn(BTN_TRACKER)],
+            [_btn(BTN_TRACKER)],
         ],
         resize_keyboard=True,
         is_persistent=True,

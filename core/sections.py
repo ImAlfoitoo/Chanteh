@@ -7,15 +7,14 @@ so no section ever shares a generic/broken menu with another one:
              music_finder, qrcode_tool, voice_to_text, translator, link_maker, noise_cancelling)
 * crypto  -> `crypto` (live prices, metals, gainers, 34 coins)
 * support -> `support` (tickets stored in SQLite, admin replies, FAQ)
-* movies  -> `movies` (interactive UI prototype: search, seasons, trailers, follow tracker, watch history)
-* gift    -> `gift` (interactive UI prototype: gift codes, HTML mini-site templates, SMS & voice greeting)
-* tracker -> `tracker` (frontend-only UI prototype: smart multi-platform source tracker & feed)
+ * movies  -> `movies` (live discovery, combined filters, version choice, seasons and Telegram delivery)
+* tracker -> `tracker` (live SQLite WAL + FTS5 source tracker: t.me/s/, RSS/Atom, websites, public TG search & alerts)
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.keyboards import BTN_CRYPTO, BTN_GIFT, BTN_MOVIES, BTN_SUPPORT, BTN_TOOLS, BTN_TRACKER, EXTRA_MODULE_ROUTERS, TOOL_LABELS
+from core.keyboards import BTN_CRYPTO, BTN_MOVIES, BTN_SUPPORT, BTN_TOOLS, BTN_TRACKER, EXTRA_MODULE_ROUTERS, TOOL_LABELS
 
 
 @dataclass(frozen=True)
@@ -26,15 +25,14 @@ class SectionAgent:
     summary: str
 
 
-_TOOL_SUBMODULES = tuple(m for m in EXTRA_MODULE_ROUTERS if m not in ("crypto", "support", "movies", "gift", "tracker"))
+_TOOL_SUBMODULES = tuple(m for m in EXTRA_MODULE_ROUTERS if m not in ("crypto", "support", "movies", "tracker"))
 
 SECTIONS: tuple[SectionAgent, ...] = (
     SectionAgent("tools", BTN_TOOLS, tuple(TOOL_LABELS) + _TOOL_SUBMODULES, "ابزارهای رسانه، فایل و متن"),
     SectionAgent("crypto", BTN_CRYPTO, ("crypto",), "قیمت لحظه‌ای ارز دیجیتال، فلزات و بازار"),
     SectionAgent("support", BTN_SUPPORT, ("support",), "ثبت و پیگیری درخواست پشتیبانی"),
     SectionAgent("movies", BTN_MOVIES, ("movies",), "جستجو، دنبال کردن و آرشیو فیلم، سریال و انیمه"),
-    SectionAgent("gift", BTN_GIFT, ("gift",), "ساخت و ثبت کد هدیه، مینی‌سایت اختصاصی، اس‌ام‌اس و تماس سخنگو"),
-    SectionAgent("tracker", BTN_TRACKER, ("tracker",), "رصد هوشمند شبکه‌های اجتماعی، تلگرام و وب‌سایت‌ها"),
+    SectionAgent("tracker", BTN_TRACKER, ("tracker",), "رصد هوشمند کانال‌های تلگرام، فیدهای RSS و وب‌سایت‌ها با جستجوی دقیق"),
 )
 
 

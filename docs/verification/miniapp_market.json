@@ -1,0 +1,138 @@
+{
+  "origin": "http://127.0.0.1:7860",
+  "checked_at": "2026-12-11T13:58:07Z",
+  "miniapp": {
+    "http": 200,
+    "type": "text/html",
+    "ms": 7.8
+  },
+  "market": {
+    "http": 200,
+    "type": "application/json",
+    "ms": 7.0,
+    "status": "ok",
+    "coins": 10,
+    "everyday": {
+      "USD": {
+        "code": "USD",
+        "name": "دلار آزاد",
+        "price": 291000.0,
+        "source": "TGJU",
+        "updated_at": "2026-12-10T00:00:00+03:30",
+        "source_timestamp": "2026-12-10 00:00:00",
+        "fetched_at": "2026-12-11T13:58:06+00:00",
+        "change_24h": 0.0,
+        "stale": false,
+        "currency": "TOMAN"
+      },
+      "USDT": {
+        "code": "USDT",
+        "name": "تتر",
+        "price": 296512.0,
+        "source": "Nobitex",
+        "updated_at": "2026-12-11T13:58:06+00:00",
+        "source_timestamp": "1796997486718",
+        "fetched_at": "2026-12-11T13:58:06+00:00",
+        "change_24h": null,
+        "stale": false,
+        "currency": "TOMAN"
+      },
+      "GOLD18": {
+        "code": "GOLD18",
+        "name": "هر گرم طلای ۱۸ عیار",
+        "price": 26339200.0,
+        "source": "TGJU",
+        "updated_at": "2026-12-10T00:00:00+03:30",
+        "source_timestamp": "2026-12-10 00:00:00",
+        "fetched_at": "2026-12-11T13:58:06+00:00",
+        "change_24h": 0.0,
+        "stale": false,
+        "currency": "TOMAN"
+      },
+      "EMAMI": {
+        "code": "EMAMI",
+        "name": "سکه امامی",
+        "price": 263320000.0,
+        "source": "TGJU",
+        "updated_at": "2026-12-10T00:00:00+03:30",
+        "source_timestamp": "2026-12-10 00:00:00",
+        "fetched_at": "2026-12-11T13:58:06+00:00",
+        "change_24h": 0.0,
+        "stale": false,
+        "currency": "TOMAN"
+      }
+    },
+    "coin_sources": [
+      "CoinGecko"
+    ],
+    "sentiment": {
+      "value": 5.0,
+      "updated_at": "2026-12-11T00:00:00+00:00",
+      "source": "Alternative.me",
+      "cache_age_seconds": 0,
+      "served_at": "2026-12-11T13:58:06+00:00"
+    }
+  },
+  "assets": {
+    "app.js": {
+      "http": 200,
+      "bytes": 777
+    },
+    "api.js": {
+      "http": 200,
+      "bytes": 615
+    },
+    "ui.js": {
+      "http": 200,
+      "bytes": 2374
+    },
+    "styles.css": {
+      "http": 200,
+      "bytes": 4111
+    },
+    "market/index.js": {
+      "http": 200,
+      "bytes": 11462
+    },
+    "market/market.css": {
+      "http": 200,
+      "bytes": 7536
+    },
+    "market/chart.js": {
+      "http": 200,
+      "bytes": 9543
+    },
+    "market/converter.js": {
+      "http": 200,
+      "bytes": 6034
+    },
+    "fonts/Vazirmatn.woff2": {
+      "http": 200,
+      "bytes": 111152
+    }
+  },
+  "cached_market": {
+    "http": 200,
+    "type": "application/json",
+    "ms": 3.9,
+    "age_seconds": 0.4
+  },
+  "history": {
+    "http": 200,
+    "type": "application/json",
+    "ms": 250.2,
+    "source": "CoinGecko",
+    "currency": "USD",
+    "points": 169,
+    "first": [
+      1796392800000,
+      51907.74212764771
+    ],
+    "last": [
+      1796997380000,
+      46584.90605014167
+    ]
+  },
+  "invalid_history_http": 400,
+  "result": "PASS"
+}

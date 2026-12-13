@@ -1,0 +1,102 @@
+bringing up nodes...
+bringing up nodes...
+
+..........................F............................                  [100%]
+================================== FAILURES ===================================
+________ test_two_delivery_options_video_file_and_over_500mb_fallback _________
+[gw0] win32 -- Python 3.12.10 C:\Projects\Chanteh\venv\Scripts\python.exe
+
+isolated_db = WindowsPath('C:/Users/mahdi/AppData/Local/Temp/pytest-of-mahdi/pytest-199/popen-gw0/test_two_delivery_options_vide0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000027F4F14B200>
+
+    @pytest.mark.asyncio
+    async def test_two_delivery_options_video_file_and_over_500mb_fallback(isolated_db, monkeypatch):
+        uid = 8201
+        await db.pref_set(uid, "movie_version", "censored")
+        movie = mv_s.TitleItem(
+            slug="tt_0816692",
+            imdb_id="tt0816692",
+            title_en="Interstellar",
+            title_fa="میان‌ستاره‌ای",
+            kind="فیلم",
+            year="2014",
+            imdb_rating="8.7/10",
+            genres="علمی‌تخیلی · درام",
+            poster_url="https://m.media-amazon.com/images/M/interstellar.jpg",
+            plot_fa="سفر فضانوردان از طریق کرم‌چاله برای نجات بشریت.",
+            seasons=(),
+            sources=(
+                mv_s.MediaSource(
+                    url="https://dl.uptvs.com/movies/Interstellar.720p.FarsiDub.mp4",
+                    quality="720p",
+                    audio_tag=mv_s.AUDIO_DUB,
+                    size_label="120 MB",
+                    size_bytes=120 * 1024 * 1024,
+                    mirror="uptvs.com",
+                    page_url="https://www.uptvs.com/contents/interstellar.html",
+                ),
+                mv_s.MediaSource(
+                    url="https://dl.uptvs.com/movies/Interstellar.1080p.FarsiDub.mkv",
+                    quality="1080p",
+                    audio_tag=mv_s.AUDIO_DUB,
+                    size_label="1.8 GB",
+                    size_bytes=int(1.8 * 1024 * 1024 * 1024),
+                    mirror="uptvs.com",
+                    page_url="https://www.uptvs.com/contents/interstellar.html",
+                ),
+            ),
+        )
+        await db.movie_cache_upsert(movie.to_cache_dict())
+    
+        # 1. Episode/Movie delivery screen shows BOTH options: Video (mv:pv:) & File (mv:pf:)
+        msg_deliv = _sim_msg(uid=uid)
+        await mv_h.cb_episode_delivery(_sim_call("mv:e:tt_0816692:0:0", uid=uid, msg=msg_deliv))
+        dkb = msg_deliv.edit_text.await_args.kwargs["reply_markup"]
+        _assert_neutral_inline(dkb)
+        cbs = {b.callback_data for r in dkb.inline_keyboard for b in r if b.callback_data}
+        token = mv_h._source_token(movie.sources[0])
+        assert f"mv:pv:tt_0816692:0:0:{token}" in cbs
+        assert f"mv:pf:tt_0816692:0:0:{token}" in cbs
+        assert "mv:wt:tt_0816692:0:0" in cbs
+    
+        # 2. Option 1: Video delivery (`mv:pv:`) -> sends as kind="video" & auto-marks watched!
+        async def fake_download(url, dest_dir: Path, **kw):
+            f = dest_dir / "Interstellar_720p.mp4"
+            f.write_bytes(b"fake-mp4-bytes")
+            return f, 14, "ok"
+    
+        send_spy = AsyncMock(return_value=("vid_fid", "video"))
+        monkeypatch.setattr(mv_s, "probe_and_download_media", fake_download)
+        monkeypatch.setattr(mv_h, "send_path", send_spy)
+    
+        msg_v = _sim_msg(uid=uid)
+        await mv_h.cb_deliver_video(_sim_call("mv:pv:tt_0816692:0:0:0", uid=uid, msg=msg_v))
+        assert send_spy.await_count == 1
+        assert send_spy.await_args.kwargs["kind"] == "video"
+        assert (0, 0) in await db.movie_watched_set(uid, "tt_0816692")
+    
+        # 3. Option 2: File delivery (`mv:pf:`) -> sends as kind="document"!
+        await db.movie_unmark_watched(uid, "tt_0816692", 0, 0)
+        send_spy.reset_mock()
+        msg_f = _sim_msg(uid=uid)
+        await mv_h.cb_deliver_file(_sim_call("mv:pf:tt_0816692:0:0:0", uid=uid, msg=msg_f))
+        assert send_spy.await_count == 1
+        assert send_spy.await_args.kwargs["kind"] == "document"
+        assert (0, 0) in await db.movie_watched_set(uid, "tt_0816692")
+    
+        # 4. >500 MB file (`idx=1`, 1.8 GB) -> direct link fallback card + CopyTextButton + auto-marks watched!
+        await db.movie_unmark_watched(uid, "tt_0816692", 0, 0)
+        msg_big = _sim_msg(uid=uid)
+        await mv_h.cb_deliver_file(_sim_call("mv:pf:tt_0816692:0:0:1", uid=uid, msg=msg_big))
+        big_txt = msg_big.answer.await_args.args[0]
+        big_kb = msg_big.answer.await_args.kwargs["reply_markup"]
+        _assert_neutral_inline(big_kb)
+>       assert "بزرگ است" in big_txt
+E       AssertionError: assert 'بزرگ است' in '⚠️  <b>لینک دانلود قابل بررسی نبود</b>\n\n<blockquote>منبع در حال حاضر فایل و حجم دقیق آن را تحویل نمی\u200cدهد؛ لینک تأییدشده\u200cای برای این نسخه ندارم.</blockquote>\n\n▸ «انتخاب کیفیت یا منبع دیگر» را بزنید:\n\n📥 @ChantehTools_bot'
+
+tests\test_movies_ui.py:560: AssertionError
+------------------------------ Captured log call ------------------------------
+[33mWARNING [0m chanteh.movies:service.py:257 Movie source unavailable (dl.uptvs.com): TimeoutError:
+=========================== short test summary info ===========================
+FAILED tests/test_movies_ui.py::test_two_delivery_options_video_file_and_over_500mb_fallback
+1 failed, 54 passed in 27.11s

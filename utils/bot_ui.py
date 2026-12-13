@@ -19,7 +19,10 @@ from utils.tg_files import cleanup, new_workdir
 _LRI = "\u2066"  # Left-to-Right Isolate
 _PDI = "\u2069"  # Pop Directional Isolate
 _COPY_TEXT_MAX_LEN = 256  # Official Telegram Bot API CopyTextButton.text ceiling (1-256 chars)
-_PROTECTED_SEG_RE = re.compile(r"(<[^>]+>|\u2066[^\u2069]*\u2069|&(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z0-9]+);)")
+_PROTECTED_SEG_RE = re.compile(
+    r"(<code\b[^>]*>.*?</code>|<pre\b[^>]*>.*?</pre>|<[^>]+>|\u2066[^\u2069]*\u2069|&(?:#\d+|#x[0-9A-Fa-f]+|[A-Za-z0-9]+);)",
+    re.I | re.S,
+)
 _INNER_BQ_RE = re.compile(r"</?blockquote(?:\s+expandable)?\s*>", re.I)
 # W3C Inline BiDi: isolate URLs, @handles, .extensions, digit/plus-leading tech tokens (1080p, 48kHz, 4G/3G, 7-Zip, +98...),
 # 2-char acronyms (AI, QR, MB), and multi-word Latin runs embedded inside Persian RTL prose.
@@ -108,12 +111,25 @@ def tool_card(
     features: list[str],
     limits: str,
     prompt: str,
+    *,
+    breadcrumb: str | None = None,
+    send_now: str | None = None,
+    output: str | None = None,
+    example: str | None = None,
 ) -> str:
-    """Modern frosted-glass intro card with airy spacing, clean punctuation, and BiDi isolation."""
+    """Modern frosted-glass intro card with optional breadcrumb, 3-line clarity header, and BiDi isolation."""
     from utils.typography import tidy_text
 
     body_lines: list[str] = [f"◈ <b>کاربرد:</b> {ensure_period(purpose)}"]
-    if features:
+    if send_now:
+        body_lines.append(f"📥 <b>الان چه بفرستید:</b> {ensure_period(send_now)}")
+    if example:
+        body_lines.append(f"💡 <b>مثال:</b> {bidi_safe(example)}")
+    if output:
+        body_lines.append(f"🎁 <b>خروجی:</b> {ensure_period(output)}")
+    # Entry cards use the three clarity lines; older callers without them retain
+    # their feature list until migrated. Repeating both makes the next step hard to find.
+    if features and not (send_now and output):
         body_lines.append("")
         body_lines.append("◉ <b>امکانات:</b>")
         for feat in features:
@@ -122,11 +138,16 @@ def tool_card(
         body_lines.append("")
         body_lines.append(f"○ <b>محدودیت:</b> {ensure_period(limits)}")
 
-    parts = [
-        f"{icon}  <b>{bidi_safe(title)}</b>",
-        "",
-        glass_box(body_lines),
-    ]
+    parts: list[str] = []
+    if breadcrumb:
+        parts.append(f"📍 <i>{bidi_safe(breadcrumb)}</i>")
+    parts.extend(
+        [
+            f"{icon}  <b>{bidi_safe(title)}</b>",
+            "",
+            glass_box(body_lines),
+        ]
+    )
     if prompt:
         parts.extend(["", f"▸ {bidi_safe(prompt)}"])
     return tidy_text("\n".join(parts))
@@ -186,12 +207,10 @@ def get_ctx_payload(token: str, user_id: int) -> dict | None:
 
 
 def related_actions_kb(buttons: list[tuple[str, str]]) -> InlineKeyboardMarkup:
-    """Build a compact 1-row neutral inline keyboard of at most 2 contextual follow-up actions."""
-    row = [
-        InlineKeyboardButton(text=label, callback_data=cb)
-        for label, cb in buttons[:2]
-    ]
-    return InlineKeyboardMarkup(inline_keyboard=[row] if row else [])
+    """Build balanced neutral inline follow-up action rows (2 buttons per row, up to 4 actions)."""
+    items = [InlineKeyboardButton(text=label, callback_data=cb) for label, cb in buttons[:4]]
+    rows = [items[i : i + 2] for i in range(0, len(items), 2)]
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 # ---------- Safe message lifecycle helpers ----------
@@ -234,13 +253,17 @@ async def job_workdir(
     wait_text: str,
     user_id: int | str | None = None,
 ) -> AsyncIterator[tuple[Path, object]]:
-    """Create a per-job temp workdir + status message; always clean both on exit."""
+    """Create a per-job temp workdir + status message; bind live queue-position context; always clean both on exit."""
+    from utils.queue_manager import reset_active_status_context, set_active_status_context
+
     uid = user_id if user_id is not None else (message.from_user.id if message.from_user else 0)
     status = await message.answer(wait_text, parse_mode="HTML")
+    ctx_token = set_active_status_context(status, wait_text)
     workdir = new_workdir(uid)
     try:
         yield workdir, status
     finally:
+        reset_active_status_context(ctx_token)
         cleanup(workdir)
         await safe_delete(status)
 
@@ -249,24 +272,25 @@ def ui_preview_notice_html() -> str:
     """Clean glassmorphic notice shown when UI_PREVIEW_MODE=1 intercepts any processing or download step."""
     return step_card(
         "👁",
-        "حالت پیش‌نمایش رابط کاربری (UI Preview)",
+        "نمایش آزمایشی ربات",
         [
-            "◈ این بخش در حالت <b>پیش‌نمایش رابط کاربری</b> قرار دارد و پردازش‌های سنگین (هوش مصنوعی، FFmpeg و دانلود فایل) روی سیستم محلی غیرفعال نگه داشته شده‌اند.",
-            "",
-            "◉ رابط کاربری، دکمه‌ها و ساختار کامل آماده انتقال و اجرای کامل روی سرور اصلی هستند.",
+            "◈ در این نمایش آزمایشی می‌توانید بخش‌ها و دکمه‌ها را ببینید؛ دریافت و پردازش فایل فعلاً فعال نیست.",
+            "◉ برای انجام کار با فایل، پس از فعال‌شدن نسخه اصلی دوباره به همین بخش برگردید.",
         ],
         "برای بررسی بخش‌های دیگر از «بازگشت» یا «منوی اصلی» استفاده کنید:",
     )
 
 
 def format_error_reply(prefix_emoji: str, fallback_title: str, exc: Exception, context: str = "") -> str:
-    """Build a BiDi-safe glassmorphic Persian error message using friendly_error with concise technical fallback."""
+    """Explain a failure and the next step without exposing backend exceptions or secrets."""
     if "ui_preview_mode_active" in str(exc).lower():
         return ui_preview_notice_html()
     hint = friendly_error(exc, context=context)
     if hint:
         return f"{prefix_emoji}  <b>{bidi_safe(fallback_title)}</b>\n\n{glass_box([f'◈ {hint}'])}"
-    detail = html.escape(str(exc)[-220:])
-    if detail:
-        return f"{prefix_emoji}  <b>{bidi_safe(fallback_title)}</b>\n\n{glass_box([f'<code>{detail}</code>'])}"
-    return f"{prefix_emoji}  <b>{bidi_safe(fallback_title)}</b>"
+    return step_card(
+        prefix_emoji,
+        fallback_title,
+        ["◈ انجام این کار کامل نشد؛ فایل یا لینک را بررسی کنید و یک بار دیگر بفرستید."],
+        "دوباره تلاش کنید یا برای انتخاب کار دیگری «بازگشت» را بزنید:",
+    )

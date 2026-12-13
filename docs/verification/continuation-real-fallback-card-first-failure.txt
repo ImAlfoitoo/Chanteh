@@ -1,0 +1,14 @@
+Movie source unavailable (cdn.uptvs.com): TimeoutError: 
+Traceback (most recent call last):
+  File "<stdin>", line 31, in <module>
+  File "/usr/local/lib/python3.12/asyncio/runners.py", line 195, in run
+    return runner.run(main)
+           ^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/asyncio/runners.py", line 118, in run
+    return self._loop.run_until_complete(task)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/asyncio/base_events.py", line 691, in run_until_complete
+    return future.result()
+           ^^^^^^^^^^^^^^^
+  File "<stdin>", line 23, in main
+AssertionError: {'text': '⚠️  <b>لینک دانلود قابل بررسی نبود</b>\n\n<blockquote>منبع در حال حاضر فایل و حجم دقیق آن را تحویل نمی\u200cدهد؛ لینک تأییدشده\u200cای برای این نسخه ندارم.</blockquote>\n\n▸ «انتخاب کیفیت یا منبع دیگر» را بزنید:\n\n📥 @ChantehTools_bot', 'reply_markup': {'inline_keyboard': [[{'text': '📺 انتخاب کیفیت یا منبع دیگر', 'callback_data': 'mv:e:tt_0816692:0:0'}], [{'text': '👁️ دیده\u200cشده\u200cها', 'callback_data': 'mv:wh'}, {'text': '🔙 بازگشت', 'callback_data': 'mv:e:tt_0816692:0:0'}]]}}

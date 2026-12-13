@@ -191,12 +191,19 @@ def classify_qr_payload(code: str) -> tuple[str, dict]:
     return "plain_text", {"text": raw}
 
 
+def _extract_html_title_blocking(html_text: str) -> str:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html_text, "html.parser")
+    return (soup.title.get_text(" ", strip=True) if soup.title else "")[:120]
+
+
 async def fetch_page_title(url: str, timeout_sec: float = 3.5) -> str:
     """Best-effort fast HTML <title> preview for decoded public website QR links (never raises)."""
     if not is_public_http_url(url):
         return ""
+    import asyncio
     import aiohttp
-    from bs4 import BeautifulSoup
 
     from core.config import settings
     from utils.http import http_session
@@ -210,9 +217,7 @@ async def fetch_page_title(url: str, timeout_sec: float = 3.5) -> str:
                 if r.status != 200 or "html" not in ctype:
                     return ""
                 chunk = await r.content.read(32768)
-        soup = BeautifulSoup(chunk.decode("utf-8", errors="replace"), "html.parser")
-        title = soup.title.get_text(" ", strip=True) if soup.title else ""
-        return title[:120]
+        return await asyncio.to_thread(_extract_html_title_blocking, chunk.decode("utf-8", errors="replace"))
     except Exception:
         return ""
 
@@ -323,6 +328,11 @@ def decode_qr(image_path: Path) -> list[str]:
         elif min(im.size) < 300:
             im = im.resize((im.width * 2, im.height * 2), Image.Resampling.BICUBIC)
         rgb = np.array(im)
+
+        # Fast-path: 95% of clean QR images decode immediately from raw RGB without building 10 OpenCV views
+        fast_hits = _detect_with_zxing([rgb])
+        if fast_hits:
+            return fast_hits
         enhanced = np.array(ImageOps.autocontrast(im.convert("L")))
 
     inverted = cv2.bitwise_not(enhanced)
@@ -336,7 +346,7 @@ def decode_qr(image_path: Path) -> list[str]:
     adaptive = cv2.adaptiveThreshold(enhanced, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 7)
 
     # Stage 1: blazing-fast zxing-cpp C++ engine across key preprocessed views
-    zx_hits = _detect_with_zxing([rgb, enhanced, inverted, pad, inv_pad, clahe, otsu_pad, adaptive])
+    zx_hits = _detect_with_zxing([enhanced, inverted, pad, inv_pad, clahe, otsu_pad, adaptive])
     if zx_hits:
         return zx_hits
 

@@ -191,18 +191,7 @@ _IG_HAS_VIDEO_RE = re.compile(r'"video_url"\s*:\s*"https?:|EmbeddedMediaVideo', 
 _IG_HAS_IMAGE_RE = re.compile(r'"display_url"\s*:\s*"https?:|EmbeddedMediaImage', re.I)
 
 
-async def probe_instagram(url: str) -> LinkInfo:
-    """Inspect an Instagram reel/post via public embed HTML to detect video vs image & extract caption/thumb."""
-    path = (urlparse(url).path or "").lower()
-    is_reel = any(seg in path for seg in ("/reel/", "/reels/", "/tv/"))
-    m = _IG_SHORTCODE_RE.search(urlparse(url).path or "")
-    if not m:
-        return LinkInfo(url, "instagram", "video" if is_reel else "post")
-    sc = m.group(1)
-    emb_kind = "reel" if is_reel else "p"
-    _, html_text = await _get_text(f"https://www.instagram.com/{emb_kind}/{sc}/embed/captioned/", limit=350_000)
-    if not html_text:
-        return LinkInfo(url, "instagram", "video" if is_reel else "post", note="metadata_unavailable")
+def _parse_ig_embed_blocking(url: str, html_text: str, is_reel: bool) -> LinkInfo:
     soup = BeautifulSoup(html_text, "html.parser")
     title = _og(soup, "og:title")
     thumb = _og(soup, "og:image")
@@ -220,11 +209,22 @@ async def probe_instagram(url: str) -> LinkInfo:
     return LinkInfo(url, "instagram", "post", title=title, thumb=thumb)
 
 
-async def probe_pinterest(url: str) -> LinkInfo:
-    """Decide whether a pin is an image or a video from its public page metadata."""
-    final_url, html_text = await _get_text(url)
+async def probe_instagram(url: str) -> LinkInfo:
+    """Inspect an Instagram reel/post via public embed HTML to detect video vs image & extract caption/thumb."""
+    path = (urlparse(url).path or "").lower()
+    is_reel = any(seg in path for seg in ("/reel/", "/reels/", "/tv/"))
+    m = _IG_SHORTCODE_RE.search(urlparse(url).path or "")
+    if not m:
+        return LinkInfo(url, "instagram", "video" if is_reel else "post")
+    sc = m.group(1)
+    emb_kind = "reel" if is_reel else "p"
+    _, html_text = await _get_text(f"https://www.instagram.com/{emb_kind}/{sc}/embed/captioned/", limit=350_000)
     if not html_text:
-        return LinkInfo(final_url, "pinterest", "unknown", note="metadata_unavailable")
+        return LinkInfo(url, "instagram", "video" if is_reel else "post", note="metadata_unavailable")
+    return await asyncio.to_thread(_parse_ig_embed_blocking, url, html_text, is_reel)
+
+
+def _parse_pinterest_blocking(final_url: str, html_text: str) -> LinkInfo:
     soup = BeautifulSoup(html_text, "html.parser")
     title = _og(soup, "og:title")
     video = _og(soup, "og:video") or _og(soup, "og:video:secure_url")
@@ -237,6 +237,14 @@ async def probe_pinterest(url: str) -> LinkInfo:
     if image:
         return LinkInfo(final_url, "pinterest", "image", title=title, thumb=image, media_url=image)
     return LinkInfo(final_url, "pinterest", "unknown", title=title)
+
+
+async def probe_pinterest(url: str) -> LinkInfo:
+    """Decide whether a pin is an image or a video from its public page metadata."""
+    final_url, html_text = await _get_text(url)
+    if not html_text:
+        return LinkInfo(final_url, "pinterest", "unknown", note="metadata_unavailable")
+    return await asyncio.to_thread(_parse_pinterest_blocking, final_url, html_text)
 
 
 def _apple_country(url: str) -> str:
@@ -372,6 +380,11 @@ async def probe_youtube(url: str) -> LinkInfo:
         return LinkInfo(url, "youtube", "video", note="metadata_unavailable")
 
 
+def _extract_title_blocking(page_html: str) -> str:
+    soup = BeautifulSoup(page_html, "html.parser")
+    return (soup.title.get_text(" ", strip=True) if soup.title else "")[:120]
+
+
 async def probe_direct(url: str) -> LinkInfo:
     from modules.file_fetcher import service as ff
 
@@ -382,11 +395,12 @@ async def probe_direct(url: str) -> LinkInfo:
     if info["is_file"]:
         return LinkInfo(info["url"], "direct", "direct", title=info["name"], file_name=info["name"], size=info["size"])
     title = ""
-    try:
-        soup = BeautifulSoup(info.get("html") or "", "html.parser")
-        title = (soup.title.get_text(" ", strip=True) if soup.title else "")[:120]
-    except Exception:
-        pass
+    raw_html = info.get("html") or ""
+    if raw_html:
+        try:
+            title = await asyncio.to_thread(_extract_title_blocking, raw_html)
+        except Exception:
+            pass
     return LinkInfo(info["url"], "web", "web", title=title)
 
 
@@ -418,15 +432,19 @@ async def analyze(url: str) -> LinkInfo:
 # ---------- direct media downloads used by non-yt-dlp actions ----------
 
 
-async def download_binary(url: str, dest: Path, *, max_bytes: int = 60 * 1024 * 1024) -> Path:
-    """Stream a public media URL (Apple preview, Pinterest image) to `dest` with a size guard."""
+async def download_binary(url: str, dest: Path, *, max_bytes: int | None = None) -> Path:
+    """Stream a public media URL (Apple preview, Pinterest image, direct media) to `dest` with Limit Bypass ceiling."""
+    if max_bytes is None:
+        from utils.file_utils import get_max_bypass_bytes
+
+        max_bytes = get_max_bypass_bytes()
     dest.parent.mkdir(parents=True, exist_ok=True)
     total = 0
-    async with http_session(url, settings.proxy_url, headers=_BROWSER_HEADERS, timeout=_timeout(60)) as (s, req_proxy):
+    async with http_session(url, settings.proxy_url, headers=_BROWSER_HEADERS, timeout=_timeout(120)) as (s, req_proxy):
         async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
             r.raise_for_status()
             with open(dest, "wb") as fh:
-                async for chunk in r.content.iter_chunked(64 * 1024):
+                async for chunk in r.content.iter_chunked(262144):
                     total += len(chunk)
                     if total > max_bytes:
                         fh.close()

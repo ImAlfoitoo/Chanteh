@@ -4,7 +4,7 @@ from __future__ import annotations
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import Message
+from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from core.emoji_helper import emoji
 from core.handlers import clear_state, register_back
@@ -28,23 +28,44 @@ class QualitySG(StatesGroup):
 async def _show_hub(message: Message, state: FSMContext) -> None:
     await clear_state(state)
     await state.set_state(QualitySG.hub)
+    await message.answer("✨ راهنمای بهبود فایل در کارت زیر است.", reply_markup=grid([]))
     await message.answer(
         tool_card(
             emoji("quality"),
-            "بخش کیفیت و نویز کنسلینگ / Quality",
-            "افزایش وضوح حداکثری عکس، ویدیو و صوت + حذف نویز عصبی حرفه‌ای (Noise Cancelling) با مدل‌های محلی رایگان.",
+            "بهبود عکس، ویدیو و صدا",
+            "عکس یا ویدیو را واضح‌تر کنید، صدای ضعیف را تقویت کنید یا صدای مزاحم را کمتر کنید.",
             [
-                "<b>افزایش کیفیت عکس:</b> ارتقای ۲ و ۴ برابری <code>Real-ESRGAN</code> + ترمیم هوشمند چهره با <code>GFPGAN v1.4</code>",
-                "<b>افزایش کیفیت ویدیو:</b> ارتقای هوشمند <code>AI Enhance 1080p / 720p</code> + تغییر رزولوشن <code>1080p</code> تا <code>240p</code>",
-                "<b>افزایش کیفیت صوت:</b> شفاف‌سازی، رفع بم و مسترینگ دوگذره استاندارد EBU R128",
-                "<b>نویز کنسلینگ (جدید):</b> حذف عصبی باد، فن و شلوغی محیط در <code>48kHz</code> با <code>DPDFNet</code> برای ویس، صوت و ویدیو",
+                "<b>افزایش کیفیت عکس:</b> ارتقای ۲ و ۴ برابری با هوش مصنوعی + بهبود وضوح چهره",
+                "<b>بهبود ویدیو:</b> کاهش نویز و واضح‌تر کردن تصویر؛ خروجی <code>1080p</code> تا <code>240p</code>. جزئیات از‌دست‌رفته تضمینی بازسازی نمی‌شود.",
+                "<b>افزایش کیفیت صوت:</b> شفاف‌سازی، رفع صدای بم و یکسان‌سازی بلندی صدا",
+                "<b>نویز کنسلینگ (جدید):</b> حذف هوشمند باد، فن و شلوغی محیط از ویس، صوت و ویدیو",
             ],
-            "سقف فایل ورودی ۲۰MB و خروجی ۵۰MB (ویدیو تا ۱۰ دقیقه / AI Enhance تا ۳ دقیقه؛ صوت و نویز کنسلینگ تا ۲۰ دقیقه).",
+            "هر فایل ورودی تا ۲۰ مگابایت؛ مدت مجاز در ابزار انتخابی توضیح داده می‌شود.",
             "بخش مورد نظر را انتخاب کنید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت",
+            send_now="ابتدا یکی از ۴ ابزار عکس، ویدیو، صدا یا حذف صدای مزاحم را از دکمه‌های زیر انتخاب کنید",
+            example="برای پاک‌کردن صدای باد از ویس، «حذف صدای مزاحم» را انتخاب کنید",
+            output="رسانه ارتقایافته با وضوح بالاتر یا صدای پاک‌سازی‌شده (با پشتیبانی خودکار تا ۵۰۰MB)",
         ),
-        reply_markup=grid(_HUB_BTNS, cols=2),
+        reply_markup=_hub_inline_kb(),
         parse_mode="HTML",
     )
+
+
+def _hub_inline_kb() -> InlineKeyboardMarkup:
+    return InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text=label, callback_data=f"ql:open:{module}")]
+        for label, module in service.SUBTOOLS.items()
+    ])
+
+
+@router.callback_query(F.data.startswith("ql:open:"))
+async def cb_open_subtool(call: CallbackQuery, state: FSMContext) -> None:
+    module = (call.data or "").split(":", 2)[2]
+    handlers = {"image_quality": iq_h, "video_quality": vq_h, "audio_quality": aq_h, "noise_cancelling": nc_h}
+    await call.answer()
+    if module in handlers and call.message:
+        await handlers[module].open_tool(call.message, state)
 
 
 # Register clean 1-step-back from each quality sub-tool's waiting state back to the unified Quality hub
@@ -82,7 +103,7 @@ async def choose_noise_cancelling(message: Message, state: FSMContext) -> None:
 @router.message(QualitySG.hub, ~F.text.in_(MENU_TEXTS))
 async def invalid_hub_choice(message: Message) -> None:
     await message.answer(
-        f"{emoji('error')}  لطفاً یکی از گزینه‌های عکس، ویدیو، صوت یا نویز کنسلینگ را از کیبورد انتخاب کنید.",
-        reply_markup=grid(_HUB_BTNS, cols=2),
+        f"{emoji('error')} لطفاً یکی از گزینه‌های عکس، ویدیو، صوت یا نویز کنسلینگ را از کیبورد انتخاب کنید.",
+        reply_markup=_hub_inline_kb(),
         parse_mode="HTML",
     )

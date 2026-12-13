@@ -1,0 +1,2 @@
+NAMES         STATUS                   PORTS
+chanteh-bot   Up 5 minutes (healthy)   127.0.0.1:7860->7860/tcp

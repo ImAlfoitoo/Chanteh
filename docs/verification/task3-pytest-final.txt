@@ -1,0 +1,89 @@
+bringing up nodes...
+bringing up nodes...
+
+...................................F.F.................................. [ 18%]
+.........................F.............................................. [ 37%]
+....................................................
+=================================== FAILURES ===================================
+_____________________ test_apply_environment_sets_tessdata _____________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x74254b181b20>
+
+    def test_apply_environment_sets_tessdata(monkeypatch):
+        monkeypatch.delenv("TESSDATA_PREFIX", raising=False)
+        config.apply_environment()
+>       assert Path(os.environ["TESSDATA_PREFIX"]) == ROOT / "tessdata"
+E       AssertionError: assert PosixPath('/usr/share/tesseract-ocr/5/tessdata') == (PosixPath('/app') / 'tessdata')
+E        +  where PosixPath('/usr/share/tesseract-ocr/5/tessdata') = Path('/usr/share/tesseract-ocr/5/tessdata')
+
+tests/test_batch1_modules.py:44: AssertionError
+________________________ test_start_bat_and_env_example ________________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_start_bat_and_env_example():
+        bat = (ROOT / "Start_Chanteh.bat").read_text()
+        assert r"venv\Scripts\python.exe main.py" in bat and "pause" in bat
+>       assert "PROXY_URL" in (ROOT / ".env.example").read_text()
+                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests/test_batch1_modules.py:58: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+/usr/local/lib/python3.12/pathlib.py:1027: in read_text
+    with self.open(mode='r', encoding=encoding, errors=errors) as f:
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+
+self = PosixPath('/app/.env.example'), mode = 'r', buffering = -1
+encoding = 'utf-8', errors = None, newline = None
+
+    def open(self, mode='r', buffering=-1, encoding=None,
+             errors=None, newline=None):
+        """
+        Open the file pointed to by this path and return a file object, as
+        the built-in open() function does.
+        """
+        if "b" not in mode:
+            encoding = io.text_encoding(encoding)
+>       return io.open(self, mode, buffering, encoding, errors, newline)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       FileNotFoundError: [Errno 2] No such file or directory: '/app/.env.example'
+
+/usr/local/lib/python3.12/pathlib.py:1013: FileNotFoundError
+________________ test_github_skills_installed_and_temp_cleaned _________________
+[gw0] linux -- Python 3.12.16 /usr/local/bin/python
+
+    def test_github_skills_installed_and_temp_cleaned():
+        assert not (ROOT / "temp_skills_repo").exists()
+        skills_dir = ROOT / ".agent" / "skills"
+        for expected in (
+            "async-python-patterns", "python-testing-patterns", "telegram-bot-builder",
+            "systematic-debugging", "docx", "video-downloader",
+            "brainstorming", "marketing-mindset", "startup-analyst", "decision-navigator", "growth-loops",
+        ):
+>           assert (skills_dir / expected / "SKILL.md").exists(), expected
+E           AssertionError: async-python-patterns
+E           assert False
+E            +  where False = exists()
+E            +    where exists = ((PosixPath('/app/.agent/skills') / 'async-python-patterns') / 'SKILL.md').exists
+
+tests/test_batch2_modules.py:77: AssertionError
+=============================== warnings summary ===============================
+../usr/local/lib/python3.12/site-packages/uvloop/__init__.py:151
+../usr/local/lib/python3.12/site-packages/uvloop/__init__.py:151
+  /usr/local/lib/python3.12/site-packages/uvloop/__init__.py:151: DeprecationWarning: uvloop.install() is deprecated in favor of uvloop.run() starting with Python 3.12.
+    _warnings.warn(
+
+tests/test_batch1_modules.py::test_office_roundtrip_via_libreoffice_and_pdf2docx
+  /usr/local/lib/python3.12/site-packages/fitz/__init__.py:17: FutureWarning: The `fitz` API is deprecated and will be removed in future. Use `import pymupdf` instead.
+    warnings.warn(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ============================
+FAILED tests/test_batch1_modules.py::test_apply_environment_sets_tessdata - A...
+FAILED tests/test_batch1_modules.py::test_start_bat_and_env_example - FileNot...
+FAILED tests/test_batch2_modules.py::test_github_skills_installed_and_temp_cleaned
+!!!!!!!!!!!!!!!!!!!!!!!!!!!!!! KeyboardInterrupt !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+/usr/local/lib/python3.12/threading.py:359: KeyboardInterrupt
+(to show a full traceback on KeyboardInterrupt use --full-trace)
+3 failed, 193 passed, 3 warnings in 53.06s

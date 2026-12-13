@@ -1,0 +1,73 @@
+ Image chanteh-chanteh Building 
+#1 [internal] load local bake definitions
+#1 reading from stdin 499B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from Dockerfile
+#2 transferring dockerfile: 1.33kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/python:3.12-slim-bookworm
+#3 ...
+
+#4 [auth] library/python:pull token for registry-1.docker.io
+#4 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/library/python:3.12-slim-bookworm
+#3 DONE 3.5s
+
+#5 [internal] load .dockerignore
+#5 transferring context: 340B done
+#5 DONE 0.0s
+
+#6 [1/9] FROM docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64
+#6 resolve docker.io/library/python:3.12-slim-bookworm@sha256:44cf1793efa7c7a476bb0f2cff81443f4a072c90c1cb127e2924933daa3e8c64 0.0s done
+#6 DONE 0.0s
+
+#7 [internal] load build context
+#7 transferring context: 615.81kB 0.1s done
+#7 DONE 0.1s
+
+#8 [4/9] COPY requirements.txt ./
+#8 CACHED
+
+#9 [5/9] RUN pip install --no-cache-dir -r requirements.txt
+#9 CACHED
+
+#10 [6/9] COPY requirements-perf.txt ./
+#10 CACHED
+
+#11 [2/9] RUN apt-get update && apt-get install -y --no-install-recommends         ffmpeg         p7zip-full         tesseract-ocr         tesseract-ocr-fas         tesseract-ocr-eng         libreoffice         clamav         fonts-dejavu-core         curl         ca-certificates         libgl1         libglib2.0-0     && rm -rf /var/lib/apt/lists/*
+#11 CACHED
+
+#12 [3/9] WORKDIR /app
+#12 CACHED
+
+#13 [7/9] RUN pip install --no-cache-dir -r requirements-perf.txt
+#13 CACHED
+
+#14 [8/9] COPY . .
+#14 DONE 0.1s
+
+#15 [9/9] RUN mkdir -p logs temp database clamdb models/whisper models/sr models/denoise models/hf
+#15 DONE 0.2s
+
+#16 exporting to image
+#16 exporting layers
+#16 exporting layers 0.6s done
+#16 exporting manifest sha256:701179067ac3cf4579488eea408458910f228152318c6093bad857f320222aad 0.0s done
+#16 exporting config sha256:aae4d42d0a9cae73e8f1725d8aa6b055f36123665b1156f64184426c4dd32bb6 0.0s done
+#16 exporting attestation manifest sha256:c19e39ddf92af32e20c96b18241433151b81edd4de589f25b8de9138a0ec8a87 0.0s done
+#16 exporting manifest list sha256:d3c9dcebdad2eee0551cc00b140b52f6c991e63afd066d2e94cc595dbde1894a 0.0s done
+#16 naming to docker.io/library/chanteh-chanteh:latest
+#16 naming to docker.io/library/chanteh-chanteh:latest done
+#16 unpacking to docker.io/library/chanteh-chanteh:latest 0.1s done
+#16 DONE 0.9s
+
+#17 resolving provenance for metadata file
+#17 DONE 0.0s
+ Image chanteh-chanteh Built 
+ Container chanteh-bot Recreate 
+ Container chanteh-bot Recreated 
+ Container chanteh-bot Starting 
+ Container chanteh-bot Started 

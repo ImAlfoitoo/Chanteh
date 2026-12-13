@@ -28,10 +28,10 @@ VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".3gp"}
 SUPPORTED_EXTS = AUDIO_EXTS | VIDEO_EXTS
 MAX_MEDIA_SECONDS = 1200  # 20 minutes
 
-NC_FAST = "⚡ پاک‌سازی فوق‌سریع / GTCRN Fast"
-NC_NATURAL = "🌿 پاک‌سازی طبیعی / Natural 48kHz"
-NC_STRONG = "🔇 حذف نویز قوی / Deep Neural 48kHz"
-NC_EXTREME = "🛡 حذف نویز حداکثری / Extreme"
+NC_FAST = "⚡ پاک‌سازی سریع"
+NC_NATURAL = "🌿 حفظ صدای طبیعی (پیشنهادی)"
+NC_STRONG = "🔇 حذف نویز قوی"
+NC_EXTREME = "🛡 پاک‌سازی محیط خیلی شلوغ"
 
 PRESETS: dict[str, str] = {
     NC_FAST: "fast",
@@ -49,19 +49,19 @@ GTCRN_NAME = "gtcrn_simple.onnx"
 LEVEL_SPECS: dict[str, tuple[str, int, float, float, str]] = {
     "fast": (
         GTCRN_NAME, 16000, 0.0, 0.0,
-        "پاک‌سازی فوق‌سریع و کم‌مصرف با مدل GTCRN (فقط ۵۲۳KB، حدود ۱۴ برابر سریع‌تر از زمان واقعی؛ ایده‌آل برای ویس)",
+        "پاک‌سازی سریع، مناسب ویس‌های روزمره",
     ),
     "natural": (
         DPDF_48K_NAME, 48000, 18.0, 0.12,
-        "حذف نویز ملایم با حفظ بافت طبیعی صدا و پهنای باند کامل 48kHz (مناسب ویس، پادکست و مصاحبه)",
+        "کاهش ملایم صدای مزاحم با حفظ صدای طبیعی گوینده",
     ),
     "strong": (
         DPDF_48K_NAME, 48000, 0.0, 0.0,
-        "حذف نویز عصبی قوی در 48kHz برای باد، فن، کولر و خش‌خش میکروفون",
+        "کاهش قوی صدای باد، فن، کولر و خش‌خش میکروفون",
     ),
     "extreme": (
         DPDF_8_NAME, 16000, 0.0, 0.0,
-        "حداکثر حذف نویز عصبی با مدل عمیق DPDFNet8 برای محیط‌های بسیار شلوغ، خیابان و کافه",
+        "پاک‌سازی بیشتر برای خیابان و کافه؛ ممکن است کمی از صدای گوینده هم تغییر کند",
     ),
 }
 
@@ -317,79 +317,84 @@ async def cancel_noise(
     raw_wav = outdir / "in_mono.wav"
     clean_wav = outdir / "clean_mono.wav"
 
-    # Step 1: Extract clean mono PCM WAV at exact model sample rate with gentle rumble high-pass
-    pre_hp = "highpass=f=65" if level == "natural" else "highpass=f=85"
-    await run_cmd(
-        [
-            tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
-            "-i", str(src), "-vn", "-sn", "-af", pre_hp,
-            "-ac", "1", "-ar", str(target_sr), "-c:a", "pcm_s16le", str(raw_wav),
-        ],
-        timeout=180,
-    )
-
-    # Step 2: Run neural DPDFNet / GTCRN speech enhancement (fallback cleanly to FFmpeg afftdn)
-    nr_db = 0.0
+    # Step 1-3 wrapped in finally so intermediate uncompressed WAVs are always deleted promptly
     try:
-        engine, nr_db = await asyncio.to_thread(_run_neural_denoise_blocking, raw_wav, clean_wav, level)
-    except Exception as exc:
-        log.warning("Neural noise cancelling fallback to FFmpeg afftdn: %s", exc)
-        engine = "FFmpeg Spectral (afftdn)"
-        nr = 14 if level == "natural" else (20 if level == "strong" else 28)
+        # Step 1: Extract clean mono PCM WAV at exact model sample rate with gentle rumble high-pass
+        pre_hp = "highpass=f=65" if level == "natural" else "highpass=f=85"
         await run_cmd(
             [
                 tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
-                "-i", str(raw_wav), "-af", f"afftdn=nf=-28:nr={nr}:tn=1",
-                "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(clean_wav),
+                "-i", str(src), "-vn", "-sn", "-af", pre_hp,
+                "-ac", "1", "-ar", str(target_sr), "-c:a", "pcm_s16le", str(raw_wav),
             ],
             timeout=180,
         )
 
-    # Step 3: Mastering polish (gentle presence + EBU R128 loudness normalization) & encode / lossless video re-mux
-    post_af = (
-        "equalizer=f=3200:t=q:w=1.2:g=1.5,loudnorm=I=-16:TP=-1.5:LRA=11"
-        if level != "natural"
-        else "loudnorm=I=-16:TP=-1.5:LRA=11"
-    )
-    src_is_video = keep_video and info.has_video and is_video_file(src)
-
-    if src_is_video:
-        out_path = outdir / f"{src.stem}_denoised.mp4"
+        # Step 2: Run neural DPDFNet / GTCRN speech enhancement (fallback cleanly to FFmpeg afftdn)
+        nr_db = 0.0
         try:
-            # Losslessly copy original video stream (-c:v copy) and replace ONLY audio with denoised track!
+            engine, nr_db = await asyncio.to_thread(_run_neural_denoise_blocking, raw_wav, clean_wav, level)
+        except Exception as exc:
+            log.warning("Neural noise cancelling fallback to FFmpeg afftdn: %s", exc)
+            engine = "FFmpeg Spectral (afftdn)"
+            nr = 14 if level == "natural" else (20 if level == "strong" else 28)
             await run_cmd(
                 [
                     tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
-                    "-i", str(src), "-i", str(clean_wav),
-                    "-map", "0:v:0", "-map", "1:a:0",
-                    "-c:v", "copy", "-af", post_af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                    "-movflags", "+faststart", "-shortest", str(out_path),
+                    "-i", str(raw_wav), "-af", f"afftdn=nf=-28:nr={nr}:tn=1",
+                    "-ac", "1", "-ar", "44100", "-c:a", "pcm_s16le", str(clean_wav),
                 ],
-                timeout=300,
+                timeout=180,
             )
-        except CommandError:
-            # If source container codec wasn't MP4-compatible for stream copy, fall back to clean H.264 re-encode
-            await run_cmd(
-                [
-                    tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
-                    "-i", str(src), "-i", str(clean_wav),
-                    "-map", "0:v:0", "-map", "1:a:0",
-                    "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
-                    "-af", post_af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-                    "-movflags", "+faststart", "-shortest", str(out_path),
-                ],
-                timeout=360,
-            )
-    else:
-        out_path = outdir / f"{src.stem}_clean.mp3"
-        await run_cmd(
-            [
-                tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
-                "-i", str(clean_wav), "-af", post_af,
-                "-ac", "1", "-ar", "48000", "-codec:a", "libmp3lame", "-b:a", "192k", str(out_path),
-            ],
-            timeout=180,
+
+        # Step 3: Mastering polish (gentle presence + EBU R128 loudness normalization) & encode / lossless video re-mux
+        post_af = (
+            "equalizer=f=3200:t=q:w=1.2:g=1.5,loudnorm=I=-16:TP=-1.5:LRA=11"
+            if level != "natural"
+            else "loudnorm=I=-16:TP=-1.5:LRA=11"
         )
+        src_is_video = keep_video and info.has_video and is_video_file(src)
+
+        if src_is_video:
+            out_path = outdir / f"{src.stem}_denoised.mp4"
+            try:
+                # Losslessly copy original video stream (-c:v copy) and replace ONLY audio with denoised track!
+                await run_cmd(
+                    [
+                        tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
+                        "-i", str(src), "-i", str(clean_wav),
+                        "-map", "0:v:0", "-map", "1:a:0",
+                        "-c:v", "copy", "-af", post_af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                        "-movflags", "+faststart", "-shortest", str(out_path),
+                    ],
+                    timeout=300,
+                )
+            except CommandError:
+                # If source container codec wasn't MP4-compatible for stream copy, fall back to clean H.264 re-encode
+                await run_cmd(
+                    [
+                        tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
+                        "-i", str(src), "-i", str(clean_wav),
+                        "-map", "0:v:0", "-map", "1:a:0",
+                        "-c:v", "libx264", "-preset", "fast", "-crf", "22", "-pix_fmt", "yuv420p",
+                        "-af", post_af, "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
+                        "-movflags", "+faststart", "-shortest", str(out_path),
+                    ],
+                    timeout=360,
+                )
+        else:
+            out_path = outdir / f"{src.stem}_clean.mp3"
+            await run_cmd(
+                [
+                    tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", threads,
+                    "-i", str(clean_wav), "-af", post_af,
+                    "-ac", "1", "-ar", "48000", "-codec:a", "libmp3lame", "-b:a", "192k", str(out_path),
+                ],
+                timeout=180,
+            )
+    finally:
+        raw_wav.unlink(missing_ok=True)
+        clean_wav.unlink(missing_ok=True)
 
     if not out_path.exists() or out_path.stat().st_size == 0:
         raise RuntimeError("empty_output")

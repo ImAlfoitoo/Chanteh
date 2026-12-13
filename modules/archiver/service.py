@@ -139,14 +139,14 @@ async def extract(archive: Path, dest: Path) -> list[Path]:
         if "missing volume" in low or "unexpected end of archive" in low or "cannot find volume" in low:
             raise SplitArchiveIncomplete("missing split archive parts") from exc
         raise
-    files = list_files(dest)
+    files = await asyncio.to_thread(list_files, dest)
     # Unwrap single inner .tar layer automatically for .tar.gz / .tgz / .tar.xz / .tar.bz2
     if len(files) == 1 and files[0].suffix.lower() == ".tar" and archive.suffix.lower() in (".gz", ".tgz", ".bz2", ".xz"):
         inner_tar = files[0]
         await inspect_archive(inner_tar)
         await run_cmd([tool("7z"), "x", "-y", "-p", f"-o{dest}", str(inner_tar)], timeout=900)
         inner_tar.unlink(missing_ok=True)
-        files = list_files(dest)
+        files = await asyncio.to_thread(list_files, dest)
     if not files:
         raise Unsupported("empty archive")
     return files
@@ -168,7 +168,7 @@ async def merge_or_convert(archives: list[Path], workdir: Path, fmt: str, out_na
                 sub = f"{base}_{idx}"
             used.add(sub.lower())
             await extract(a, tree / sub)
-    return await make_archive(list_files(tree), workdir / "out" / out_name, fmt, base=tree)
+    return await make_archive(await asyncio.to_thread(list_files, tree), workdir / "out" / out_name, fmt, base=tree)
 
 
 # ---------- Universal Smart Compression Engine ----------
@@ -397,7 +397,7 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
             timeout=900,
         )
         if out.exists() and out.stat().st_size >= orig_size and ext == ".mp4":
-            shutil.copy2(src, out)
+            await asyncio.to_thread(shutil.copy2, src, out)
             return out, "ویدیو از قبل بهینه بوده است (حفظ نسخه اصلی بدون افت کیفیت)"
         return out, f"فشرده‌سازی هوشمند ویدیو (H.264 CRF {crf} + FastStart)"
 
@@ -408,7 +408,7 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
         ff = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(settings.ffmpeg_threads), "-i", str(src)]
         await run_cmd([*ff, "-vn", "-codec:a", "libmp3lame", "-b:a", ab, str(out)], timeout=600)
         if out.exists() and out.stat().st_size >= orig_size and ext == ".mp3":
-            shutil.copy2(src, out)
+            await asyncio.to_thread(shutil.copy2, src, out)
             return out, "فایل صوتی از قبل فشرده و بهینه بوده است"
         return out, f"فشرده‌سازی هوشمند صوت (MP3 {ab})"
 
@@ -425,18 +425,19 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
                     cwd=tree,
                     timeout=600,
                 )
-                shutil.rmtree(tree, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, tree, ignore_errors=True)
                 if out_7z.exists() and 0 < out_7z.stat().st_size < orig_size:
                     return out_7z, "بازفشرده‌سازی آرشیو با الگوریتم فوق‌فشرده LZMA2 (7z)"
             except (EncryptedArchive, ArchiveTooLarge, SplitArchiveIncomplete):
-                shutil.rmtree(tree, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, tree, ignore_errors=True)
                 raise
             except Exception:
-                shutil.rmtree(tree, ignore_errors=True)
+                await asyncio.to_thread(shutil.rmtree, tree, ignore_errors=True)
             out_7z.unlink(missing_ok=True)
         # Already compact or 7z -> return intact copy with honest note
         keep = outdir / src.name
-        shutil.copy2(src, keep)
+        if keep.resolve() != src.resolve():
+            await asyncio.to_thread(shutil.copy2, src, keep)
         return keep, "این آرشیو از قبل حداکثر فشرده‌سازی را دارد (بدون تغییر)"
 
     # 7. General / Text / Code / Binary files -> compare level-9 ZIP vs LZMA2 7z

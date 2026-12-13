@@ -210,26 +210,23 @@ async def test_2_smart_translator_auto_detect_pdf_retranslate_and_limit_bypass(t
 
 
 # ---------------------------------------------------------------------------
-# 3. Link Maker Overhaul (Pure Inline Flow + Signed Forwardable Post + Coming Soon)
+# 3. Link Maker (Pure Inline Flow + Signed Forwardable Post)
 # ---------------------------------------------------------------------------
 
-async def test_3_link_maker_inline_bundle_signed_post_and_coming_soon(tmp_path: Path):
+async def test_3_link_maker_inline_bundle_signed_post_without_stubs(tmp_path: Path):
     db.set_path(tmp_path / "lm3.db")
     await db.init_db()
     uid = 903
     st = SimState()
 
-    # Open Link Maker: Reply = ONLY Back/Home, Inline = full neutral menu including Host Site ("به زودی")
+    # Open Link Maker: Reply = ONLY Back/Home, Inline = implemented neutral actions.
     m_open = _sim_msg(lm_h.LABEL, uid=uid)
     await lm_h.open_tool(m_open, st)
     assert len(m_open.answer.await_args_list[0].kwargs["reply_markup"].keyboard) == 1
     menu_kb = m_open.answer.await_args_list[-1].kwargs["reply_markup"]
     _assert_neutral_inline(menu_kb)
 
-    # Click «پیش‌نمایش آنلاین سایت» via Inline -> clean glassmorphic "به زودی"
-    m_host = _sim_msg(uid=uid)
-    await lm_h.cb_menu_action(SimpleNamespace(data="lm:menu:host", from_user=SimpleNamespace(id=uid), message=m_host, answer=AsyncMock()), st)
-    assert "به زودی" in m_host.answer.await_args.args[0] and "<blockquote>" in m_host.answer.await_args.args[0]
+    assert all(b.callback_data != "lm:menu:host" for row in menu_kb.inline_keyboard for b in row)
 
     # Create bundle & finish via Inline lm:bundle:done
     m_b = _sim_msg(uid=uid)
@@ -344,7 +341,7 @@ async def test_5_full_bot_audit_zero_hollow_callbacks_and_strict_ui_colors():
         m = _sim_msg(getattr(mod, "LABEL", mod_name), uid=990)
         await mod.open_tool(m, SimState())
         assert m.answer.await_count >= 1
-        first_txt = m.answer.await_args_list[0].args[0]
+        first_txt = next(item.args[0] for item in m.answer.await_args_list if "<blockquote>" in item.args[0])
         assert "<blockquote>" in first_txt and first_txt.count("<blockquote>") == first_txt.count("</blockquote>"), mod_name
         for call in m.answer.await_args_list:
             rm = call.kwargs.get("reply_markup")

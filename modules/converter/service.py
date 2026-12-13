@@ -55,6 +55,7 @@ TARGETS: dict[str, str] = {
     "ico": "🔹 ICO",
     "avif": "⚡ AVIF",
     "svg": "📐 SVG",
+    "video_sticker": "🎭 استیکر ویدیویی",
 }
 LABEL_TO_TARGET = {v: k for k, v in TARGETS.items()}
 
@@ -129,7 +130,9 @@ def target_hint(target: str) -> str:
     if target == "pptx":
         return "PPT، ODP یا PDF"
     if target == "sticker":
-        return "عکس (PNG/JPG/WEBP/BMP/TIFF/AVIF)، استیکر ثابت، PDF یا فریم اول ویدیو ← خروجی ۵۱۲px WEBP شفاف"
+        return "عکس یا فریم اول ویدیو؛ استیکر ثابت شفاف ۵۱۲×۵۱۲"
+    if target == "video_sticker":
+        return "ویدیو، گیف یا استیکر ویدیویی؛ حداکثر ۳ ثانیه اول، بدون صدا و کمتر از ۲۵۶ کیلوبایت"
     if target == "svg":
         return "PDF (برداری تا ۱۰ صفحه) یا هر تصویر (PNG/JPG/WEBP/BMP…)"
     if target in IMAGE_TARGETS:
@@ -137,7 +140,7 @@ def target_hint(target: str) -> str:
     if target in AUDIO_TARGETS:
         return "هر فایل صوتی (MP3/WAV/OGG/M4A/FLAC/AAC/OPUS/AMR)، ویس یا ویدیو"
     if target == "gif":
-        return "ویدیو یا استیکر ویدیویی (حداکثر ۱۰ ثانیه اول با پالت رنگ بهینه)"
+        return "عکس، گیف، ویدیو یا استیکر ویدیویی؛ حداکثر ۱۰ ثانیه اول"
     if target in VIDEO_TARGETS:
         return "ویدیو، گیف یا استیکر ویدیویی (MP4/MKV/WEBM/MOV/AVI/GIF…)"
     return "فایل سازگار با فرمت انتخابی"
@@ -317,7 +320,7 @@ async def compress_pdf(src: Path, out: Path) -> tuple[Path, int, int]:
 
     py_out, _, _ = await asyncio.to_thread(_compress_pdf_blocking, src, out)
     if gs_out.exists() and 0 < gs_out.stat().st_size < py_out.stat().st_size:
-        shutil.move(str(gs_out), str(out))
+        await asyncio.to_thread(shutil.move, str(gs_out), str(out))
     else:
         gs_out.unlink(missing_ok=True)
     return out, orig_size, out.stat().st_size
@@ -335,8 +338,14 @@ def _save_pil_to_format(im, src_stem: str, outdir: Path, fmt: str) -> Path:
             scale = 512 / max(w, h)
             rgba = rgba.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)
         out = outdir / f"{src_stem}_sticker.webp"
-        rgba.save(out, "WEBP", quality=90, method=6)
-        return out
+        canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+        canvas.alpha_composite(rgba, ((512 - rgba.width) // 2, (512 - rgba.height) // 2))
+        for quality in (90, 75, 60, 40, 20):
+            canvas.save(out, "WEBP", quality=quality, method=6)
+            if out.stat().st_size <= 256 * 1024:
+                return out
+        out.unlink(missing_ok=True)
+        raise ValueError("حجم استیکر مناسب نشد؛ عکس ساده‌تری بفرستید.")
     if choice == "webp":
         out = outdir / f"{src_stem}.webp"
         im.save(out, "WEBP", quality=90)
@@ -943,6 +952,24 @@ async def to_gif(src: Path, outdir: Path) -> Path:
     return out
 
 
+async def to_video_sticker(src: Path, outdir: Path) -> Path:
+    """Produce a real silent VP9 sticker, then verify Telegram's physical limits."""
+    out = outdir / f"{src.stem}_sticker.webm"
+    for fps, bitrate, crf in ((30, 480, 34), (24, 350, 40), (20, 240, 46), (15, 150, 52)):
+        await _ffmpeg([
+            "-i", str(src), "-t", "2.9", "-an", "-sn", "-map_metadata", "-1",
+            "-vf", f"fps={fps},scale=512:512:force_original_aspect_ratio=decrease:force_divisible_by=2,pad=512:512:(ow-iw)/2:(oh-ih)/2:color=black,setsar=1",
+            "-c:v", "libvpx-vp9", "-b:v", f"{bitrate}k", "-crf", str(crf),
+            "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-pix_fmt", "yuv420p", str(out),
+        ])
+        info = await asyncio.to_thread(probe_media, out)
+        if (out.stat().st_size <= 256 * 1024 and info and info.video_codec == "vp9"
+                and not info.has_audio and 0 < info.duration <= 3 and (info.width, info.height) == (512, 512)):
+            return out
+    out.unlink(missing_ok=True)
+    raise ValueError("حجم استیکر مناسب نشد؛ ویدیوی کوتاه‌تر و ساده‌تری بفرستید.")
+
+
 async def video_frame(src: Path, outdir: Path, fmt: str | None = None) -> Path:
     raw_png = outdir / f"{src.stem}.png"
     await _ffmpeg(["-i", str(src), "-frames:v", "1", str(raw_png)])
@@ -1022,7 +1049,8 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
             return [txt]
         if kind == "text":
             out = outdir / f"{src.stem}.md"
-            out.write_text(_read_text_auto(src), encoding="utf-8")
+            text_data = await t(_read_text_auto, src)
+            await t(out.write_text, text_data, encoding="utf-8")
             return [out]
 
     # 5. HTML target
@@ -1070,8 +1098,12 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
 
     # 9. GIF target
     elif eff == "gif":
-        if kind == "video" and src.suffix.lower() != ".gif":
+        if kind in ("image", "video"):
             return [await to_gif(src, outdir)]
+
+    elif eff == "video_sticker":
+        if kind == "video":
+            return [await to_video_sticker(src, outdir)]
 
     # 10. Individual Video targets
     elif eff in VIDEO_TARGETS:
@@ -1083,6 +1115,10 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
 
 def output_kind(path: Path) -> str:
     ext = path.suffix.lower()
+    if path.stem.endswith("_sticker") and ext in (".webp", ".webm"):
+        return "sticker"
+    if ext == ".gif":
+        return "animation"
     if ext == ".ogg":
         return "voice"
     if ext in (".mp3", ".m4a", ".wav", ".flac", ".aac", ".opus"):

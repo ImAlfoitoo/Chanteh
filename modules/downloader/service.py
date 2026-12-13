@@ -16,7 +16,7 @@ from utils.errors import friendly_error as _ui_friendly_error
 from utils.http import extract_og_images, http_session, is_public_http_url
 from utils.media_probe import canonicalize_url
 from utils.proc import run_cmd
-from utils.tg_files import UPLOAD_LIMIT, FileTooBig
+from utils.file_utils import UPLOAD_LIMIT, FileTooBig
 
 NAME = "downloader"
 
@@ -79,22 +79,6 @@ def qualities_for(platform: str) -> list[str]:
     if platform in MUSIC_BRIDGE_PLATFORMS:
         return [Q_BEST, Q_720, Q_480, Q_360, Q_MP3, Q_FIND_MUSIC]
     return [Q_BEST, Q_720, Q_480, Q_360, Q_MP3]
-
-
-def platform_tip(platform: str) -> str:
-    """Tailored Persian capability tip shown when selecting a specific platform."""
-    tips = {
-        "instagram": "ریلز، پست ویدیویی، آلبوم ترکیبی (تفکیک عکس/ویدیو)، استخراج MP3 و <b>پیدا کردن آهنگ پس‌زمینه ویدیو</b>.",
-        "tiktok": "دانلود ویدیو بدون واترمارک، استخراج MP3 و <b>پیدا کردن آهنگ ویدیو</b>.",
-        "twitter": "دانلود ویدیو و عکس از توییت‌ها (X / Twitter)، استخراج صوت MP3 و <b>پیدا کردن آهنگ ویدیو</b>.",
-        "threads": "دانلود پست‌های ویدیویی/تصویری Threads، استخراج صوت MP3 و <b>پیدا کردن آهنگ ویدیو</b>.",
-        "youtube": "دانلود ویدیو و Shorts با کیفیت دلخواه (1080p تا 360p)، استخراج MP3 و <b>پیدا کردن آهنگ ویدیو</b>.",
-        "spotify": "تبدیل لینک آهنگ Spotify به فایل صوتی مستقیم MP3 (192kbps).",
-        "applemusic": "تبدیل لینک آهنگ Apple Music به فایل صوتی مستقیم MP3 (192kbps).",
-        "soundcloud": "دانلود مستقیم ترک صوتی از SoundCloud با فرمت MP3.",
-        "pinterest": "دانلود ویدیوها و تصاویر باکیفیت از Pinterest.",
-    }
-    return tips.get(platform, "دانلود مستقیم رسانه با انتخاب کیفیت دلخواه یا استخراج صوت MP3.")
 
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+", re.I)
@@ -201,6 +185,17 @@ def _extract_apple_track_id(url: str) -> str | None:
     return None
 
 
+def _parse_music_og_blocking(page_html: str, platform: str) -> str:
+    soup = BeautifulSoup(page_html, "html.parser")
+
+    def og(prop: str) -> str:
+        tag = soup.find("meta", attrs={"property": prop})
+        return tag.get("content", "") if tag else ""
+
+    page_title = soup.title.get_text(strip=True) if soup.title else ""
+    return parse_music_meta(platform, og("og:title") or page_title, og("og:description"))
+
+
 async def resolve_music_query(url: str, platform: str) -> str:
     import aiohttp
 
@@ -242,14 +237,7 @@ async def resolve_music_query(url: str, platform: str) -> str:
         async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
             r.raise_for_status()
             page_html = await r.text(errors="replace")
-    soup = BeautifulSoup(page_html, "html.parser")
-
-    def og(prop: str) -> str:
-        tag = soup.find("meta", attrs={"property": prop})
-        return tag.get("content", "") if tag else ""
-
-    page_title = soup.title.get_text(strip=True) if soup.title else ""
-    query = parse_music_meta(platform, og("og:title") or page_title, og("og:description"))
+    query = await asyncio.to_thread(_parse_music_og_blocking, page_html, platform)
     if not query:
         raise ValueError("track name not found")
     return query
@@ -274,9 +262,9 @@ def friendly_error(exc: Exception) -> str:
 def _size_limit(code: str, big: bool = False) -> int:
     """Hard byte ceiling for one download: Limit Bypass ceiling when `big`, Telegram upload cap otherwise."""
     if big:
-        from utils import limit_bypass
+        from utils.file_utils import get_max_bypass_bytes
 
-        return limit_bypass.get_max_bypass_bytes()
+        return get_max_bypass_bytes()
     return MAX_AUDIO_SRC_BYTES if code in AUDIO_CODES else MAX_VIDEO_BYTES
 
 
@@ -438,7 +426,10 @@ async def _download_pytubefix_fallback(url: str, code: str, workdir: Path) -> li
             stream = prog[0] if prog else yt.streams.filter(progressive=True, file_extension="mp4").order_by("resolution").desc().first()
         if not stream:
             return None
-        if getattr(stream, "filesize", 0) and stream.filesize > (MAX_AUDIO_SRC_BYTES if code == "mp3" else MAX_VIDEO_BYTES):
+        from utils.file_utils import get_max_bypass_bytes
+
+        cap_bytes = max(MAX_AUDIO_SRC_BYTES if code == "mp3" else MAX_VIDEO_BYTES, get_max_bypass_bytes())
+        if getattr(stream, "filesize", 0) and stream.filesize > cap_bytes:
             raise FileTooBig(stream.filesize)
         out_str = stream.download(output_path=str(fb_dir))
         return Path(out_str) if out_str else None
@@ -505,23 +496,26 @@ async def _download_fxtwitter_fallback(url: str, code: str, workdir: Path) -> li
         return []
     if code == "mp3":
         media_urls = [item for item in media_urls if item[0] == "video"][:1]
+    from utils.file_utils import get_max_bypass_bytes
+
+    max_bytes = max(UPLOAD_LIMIT, get_max_bypass_bytes())
     outs: list[Path] = []
     try:
-        async with http_session(media_urls[0][1], settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=aiohttp.ClientTimeout(total=60, connect=10)) as (s, req_proxy):
+        async with http_session(media_urls[0][1], settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=aiohttp.ClientTimeout(total=180, connect=10)) as (s, req_proxy):
             for idx, (kind, murl) in enumerate(media_urls[:8], 1):
                 async with s.get(murl, proxy=req_proxy, allow_redirects=True) as mr:
                     if mr.status != 200:
                         continue
                     clen = int(mr.headers.get("Content-Length") or 0)
-                    if clen > UPLOAD_LIMIT:
+                    if clen > max_bytes:
                         raise FileTooBig(clen)
                     ext = ".mp4" if kind == "video" else ".jpg"
                     dest = fx_dir / f"tweet_{tid}_{idx}{ext}"
                     written = 0
                     with open(dest, "wb") as fh:
-                        async for chunk in mr.content.iter_chunked(65536):
+                        async for chunk in mr.content.iter_chunked(262144):
                             written += len(chunk)
-                            if written > UPLOAD_LIMIT:
+                            if written > max_bytes:
                                 fh.close()
                                 dest.unlink(missing_ok=True)
                                 raise FileTooBig(written)
@@ -542,6 +536,32 @@ async def _download_fxtwitter_fallback(url: str, code: str, workdir: Path) -> li
 _IG_SHORTCODE_RE = re.compile(r"/(?:p|reel|reels|tv)/([A-Za-z0-9_-]+)")
 _IG_VIDEO_URL_RE = re.compile(r'"video_url"\s*:\s*"(https?:[^"]+)"')
 _IG_DISPLAY_URL_RE = re.compile(r'"display_url"\s*:\s*"(https?:[^"]+)"')
+
+
+def _extract_ig_embed_candidates_blocking(page_html: str, purl: str, code: str) -> list[tuple[str, str]]:
+    candidates: list[tuple[str, str]] = []
+    for vm in _IG_VIDEO_URL_RE.findall(page_html):
+        clean = vm.replace("\\u0026", "&").replace("\\/", "/")
+        if clean not in [u for _, u in candidates]:
+            candidates.append(("video", clean))
+    soup = BeautifulSoup(page_html, "html.parser")
+    for tag in soup.find_all("meta", attrs={"property": ("og:video", "og:video:secure_url")}):
+        v = (tag.get("content") or "").strip()
+        if v.startswith("http") and v not in [u for _, u in candidates]:
+            candidates.append(("video", v))
+    for vtag in soup.find_all("video"):
+        src_v = (vtag.get("src") or "").strip()
+        if src_v.startswith("http") and src_v not in [u for _, u in candidates]:
+            candidates.append(("video", src_v))
+    if not candidates and code != "mp3":
+        for dm in _IG_DISPLAY_URL_RE.findall(page_html):
+            clean = dm.replace("\\u0026", "&").replace("\\/", "/")
+            if clean not in [u for _, u in candidates]:
+                candidates.append(("photo", clean))
+        for og_img in extract_og_images(page_html, purl):
+            if "static.cdninstagram.com" not in og_img and og_img not in [u for _, u in candidates]:
+                candidates.append(("photo", og_img))
+    return candidates
 
 
 async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path) -> list[Path]:
@@ -579,28 +599,10 @@ async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path)
                         media_candidates.append(("photo", str(r.url)))
                         break
                     page_html = await r.text(errors="replace")
-            # 1. Check JSON video_url / display_url inside embed script
-            for vm in _IG_VIDEO_URL_RE.findall(page_html):
-                clean = vm.replace("\\u0026", "&").replace("\\/", "/")
-                if clean not in [u for _, u in media_candidates]:
-                    media_candidates.append(("video", clean))
-            soup = BeautifulSoup(page_html, "html.parser")
-            for tag in soup.find_all("meta", attrs={"property": ("og:video", "og:video:secure_url")}):
-                v = (tag.get("content") or "").strip()
-                if v.startswith("http") and v not in [u for _, u in media_candidates]:
-                    media_candidates.append(("video", v))
-            for vtag in soup.find_all("video"):
-                src_v = (vtag.get("src") or "").strip()
-                if src_v.startswith("http") and src_v not in [u for _, u in media_candidates]:
-                    media_candidates.append(("video", src_v))
-            if not media_candidates and code != "mp3":
-                for dm in _IG_DISPLAY_URL_RE.findall(page_html):
-                    clean = dm.replace("\\u0026", "&").replace("\\/", "/")
-                    if clean not in [u for _, u in media_candidates]:
-                        media_candidates.append(("photo", clean))
-                for og_img in extract_og_images(page_html, purl):
-                    if "static.cdninstagram.com" not in og_img and og_img not in [u for _, u in media_candidates]:
-                        media_candidates.append(("photo", og_img))
+            found = await asyncio.to_thread(_extract_ig_embed_candidates_blocking, page_html, purl, code)
+            for item in found:
+                if item[1] not in [u for _, u in media_candidates]:
+                    media_candidates.append(item)
             if media_candidates:
                 break
         except Exception:
@@ -613,23 +615,26 @@ async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path)
         if not media_candidates:
             return []
 
+    from utils.file_utils import get_max_bypass_bytes
+
+    max_bytes = max(UPLOAD_LIMIT, get_max_bypass_bytes())
     outs: list[Path] = []
     try:
-        async with http_session(media_candidates[0][1], settings.proxy_url, headers=headers, timeout=aiohttp.ClientTimeout(total=60, connect=10)) as (s, req_proxy):
+        async with http_session(media_candidates[0][1], settings.proxy_url, headers=headers, timeout=aiohttp.ClientTimeout(total=180, connect=10)) as (s, req_proxy):
             for idx, (kind, murl) in enumerate(media_candidates[:5], 1):
                 async with s.get(murl, proxy=req_proxy, allow_redirects=True) as mr:
                     if mr.status != 200:
                         continue
                     clen = int(mr.headers.get("Content-Length") or 0)
-                    if clen > UPLOAD_LIMIT:
+                    if clen > max_bytes:
                         raise FileTooBig(clen)
                     ext = ".mp4" if kind == "video" else ".jpg"
                     dest = emb_dir / f"ig_{shortcode}_{idx}{ext}"
                     written = 0
                     with open(dest, "wb") as fh:
-                        async for chunk in mr.content.iter_chunked(65536):
+                        async for chunk in mr.content.iter_chunked(262144):
                             written += len(chunk)
-                            if written > UPLOAD_LIMIT:
+                            if written > max_bytes:
                                 fh.close()
                                 dest.unlink(missing_ok=True)
                                 raise FileTooBig(written)
@@ -647,7 +652,7 @@ async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path)
         raise
     except Exception:
         return outs
-    return _dedupe_files(outs)
+    return await asyncio.to_thread(_dedupe_files, outs)
 
 
 async def _download_instaloader_fallback(url: str, code: str, workdir: Path) -> list[Path]:
@@ -699,12 +704,16 @@ async def _download_instaloader_fallback(url: str, code: str, workdir: Path) -> 
 
 
 def _dedupe_files(paths: list[Path]) -> list[Path]:
-    """Drop byte-identical duplicate images/files while preserving order."""
+    """Drop byte-identical duplicate images/files using streaming 256 KB hashes (zero RAM spikes)."""
     seen: set[str] = set()
     unique: list[Path] = []
     for p in paths:
         try:
-            digest = hashlib.sha256(p.read_bytes()).hexdigest()
+            h = hashlib.sha256()
+            with p.open("rb") as fh:
+                while chunk := fh.read(262144):
+                    h.update(chunk)
+            digest = h.hexdigest()
         except OSError:
             continue
         if digest not in seen:
@@ -728,7 +737,7 @@ async def _download_gallery_fallback(url: str, workdir: Path) -> list[Path]:
         await run_cmd(args, timeout=45)
         found = sorted(p for p in gal_dir.rglob("*") if p.is_file() and p.suffix.lower() not in TEMP_EXTS and p.stat().st_size > 0)
         if found:
-            return _dedupe_files(found)[:10]
+            return (await asyncio.to_thread(_dedupe_files, found))[:10]
     except Exception:
         pass
 
@@ -742,7 +751,7 @@ async def _download_gallery_fallback(url: str, workdir: Path) -> list[Path]:
                 if r.status != 200:
                     return []
                 page_html = await r.text(errors="replace")
-                img_urls = extract_og_images(page_html, str(r.url))
+                img_urls = await asyncio.to_thread(extract_og_images, page_html, str(r.url))
             outs: list[Path] = []
             for idx, img_url in enumerate(img_urls[:5], 1):
                 async with s.get(img_url, proxy=req_proxy, allow_redirects=True) as ir:
@@ -756,7 +765,7 @@ async def _download_gallery_fallback(url: str, workdir: Path) -> list[Path]:
                         continue
                     ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
                     dest = gal_dir / f"photo_{idx}{ext}"
-                    dest.write_bytes(data)
+                    await asyncio.to_thread(dest.write_bytes, data)
                     outs.append(dest)
             return outs
     except Exception:

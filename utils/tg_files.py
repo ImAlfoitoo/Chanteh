@@ -12,38 +12,9 @@ from aiogram.exceptions import TelegramRetryAfter
 from aiogram.types import FSInputFile, Message
 
 from core.config import BOT_SIGNATURE, TEMP_DIR
-
-DOWNLOAD_LIMIT = 20 * 1024 * 1024  # Bot API getFile limit
-UPLOAD_LIMIT = 49 * 1024 * 1024  # Bot API upload limit (~50MB)
-PHOTO_LIMIT = 10 * 1024 * 1024  # Bot API photo upload limit (~10MB)
+from utils.file_utils import DOWNLOAD_LIMIT, PHOTO_LIMIT, UPLOAD_LIMIT, FileTooBig, safe_name
 
 MEDIA_FILTER = F.document | F.photo | F.video | F.audio | F.voice | F.animation | F.video_note | F.sticker
-
-_WINDOWS_RESERVED = {
-    "CON", "PRN", "AUX", "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-}
-
-
-class FileTooBig(RuntimeError):
-    pass
-
-
-def safe_name(name: str, default: str = "file", max_len: int = 140) -> str:
-    """Strip Windows-forbidden characters, guard reserved names, and cap length."""
-    name = Path(name.replace("\\", "/")).name
-    name = re.sub(r'[<>:"|?*\x00-\x1f]', "_", name).strip(" .")
-    if not name:
-        return default
-    p = Path(name)
-    stem, suffix = p.stem, p.suffix
-    if stem.upper() in _WINDOWS_RESERVED:
-        stem = f"_{stem}"
-    if len(stem) + len(suffix) > max_len:
-        keep = max(1, max_len - len(suffix))
-        stem = stem[:keep].rstrip(" .") or default
-    return f"{stem}{suffix}" or default
 
 
 def new_workdir(user_id: int | str, base: Path = TEMP_DIR) -> Path:
@@ -130,10 +101,15 @@ async def save_incoming(bot, message: Message, dest: Path) -> Path:
     return target
 
 
+_HTML_TAG_RE = re.compile(r"<(/?)(b|i|u|s|code|pre|blockquote|a)(?:\s[^>]*)?>", re.I)
+
+
 def _safe_truncate(text: str, keep: int) -> str:
-    """Truncate text without cutting inside an HTML tag or entity."""
+    """Truncate HTML text strictly within `keep` chars without cutting tags/entities or leaving unclosed tags."""
     if len(text) <= keep:
         return text
+    if keep <= 0:
+        return ""
     cut = text[:keep]
     last_open = cut.rfind("<")
     if last_open > cut.rfind(">"):
@@ -141,7 +117,27 @@ def _safe_truncate(text: str, keep: int) -> str:
     last_amp = cut.rfind("&")
     if last_amp > cut.rfind(";"):
         cut = cut[:last_amp]
-    return cut.rstrip()
+    cut = cut.rstrip()
+
+    # Track unclosed Telegram HTML formatting tags and close them in LIFO order
+    stack: list[str] = []
+    for m in _HTML_TAG_RE.finditer(cut):
+        is_close, tag = bool(m.group(1)), m.group(2).lower()
+        if not is_close:
+            stack.append(tag)
+        elif stack:
+            for idx in range(len(stack) - 1, -1, -1):
+                if stack[idx] == tag:
+                    del stack[idx]
+                    break
+    if not stack:
+        return cut
+    closing = "".join(f"</{t}>" for t in reversed(stack))
+    if len(cut) + len(closing) <= keep:
+        return cut + closing
+    # Trim further to make room for closing tags, then recompute tags cleanly
+    budget = max(0, keep - len(closing))
+    return _safe_truncate(text, budget) if budget < keep else cut[:budget]
 
 
 def with_signature(text: str | None = None, max_len: int | None = None) -> str:
@@ -150,7 +146,7 @@ def with_signature(text: str | None = None, max_len: int | None = None) -> str:
     if not body:
         return BOT_SIGNATURE
     if BOT_SIGNATURE in body:
-        return body[:max_len] if max_len else body
+        return _safe_truncate(body, max_len) if max_len and len(body) > max_len else body
     sep = "\n\n"
     if max_len and len(body) + len(sep) + len(BOT_SIGNATURE) > max_len:
         keep = max(0, max_len - len(sep) - len(BOT_SIGNATURE) - 1)
@@ -216,6 +212,12 @@ async def send_path(message: Message, path: Path, display_name: str | None = Non
     f = FSInputFile(path, filename=display_name or path.name)
     extra: dict = {"reply_markup": reply_markup} if reply_markup is not None else {}
     await send_chat_action(message, _KIND_TO_ACTION.get(kind, "upload_document"))
+    if kind == "sticker":
+        m = await _with_flood_retry(lambda: message.answer_sticker(f, **extra))
+        return m.sticker.file_id, "sticker"
+    if kind == "animation":
+        m = await _with_flood_retry(lambda: message.answer_animation(f, caption=cap, **extra))
+        return m.animation.file_id, "animation"
     if kind == "video":
         vid_extra = dict(extra)
         if thumbnail is not None and thumbnail.is_file():
@@ -260,6 +262,12 @@ async def send_path(message: Message, path: Path, display_name: str | None = Non
 async def send_cached(message: Message, file_id: str, file_type: str,
                       caption: str | None = None, sign: bool = True) -> None:
     cap = with_signature(caption, max_len=1024) if sign else caption
+    if file_type == "sticker":
+        await _with_flood_retry(lambda: message.answer_sticker(file_id))
+        return
+    if file_type == "animation":
+        await _with_flood_retry(lambda: message.answer_animation(file_id, caption=cap))
+        return
     method = {"video": "answer_video", "audio": "answer_audio", "voice": "answer_voice", "photo": "answer_photo"}.get(file_type, "answer_document")
     await _with_flood_retry(lambda: getattr(message, method)(file_id, caption=cap))
 

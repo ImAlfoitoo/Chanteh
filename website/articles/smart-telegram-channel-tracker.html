@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>رصد هوشمند کانال‌های تلگرام و جستجوی فارسی FTS5 | چنته</title>
+  <meta name="description" content="آموزش رصد خودکار کانال‌های تلگرام، فیدهای RSS و وب‌سایت‌ها با جستجوی دقیق فارسی (FTS5) و دریافت کامل متن و رسانه در ربات چنته؛ بدون نیاز به اکانت شخصی تلگرام.">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="theme-color" content="#091712">
+  <link rel="canonical" href="https://chanteh.ir/articles/smart-telegram-channel-tracker.html">
+  <link rel="alternate" hreflang="fa-IR" href="https://chanteh.ir/articles/smart-telegram-channel-tracker.html">
+  <link rel="icon" href="../assets/chanteh-logo.jpg" type="image/jpeg">
+
+  <!-- OpenGraph -->
+  <meta property="og:type" content="article">
+  <meta property="og:locale" content="fa_IR">
+  <meta property="og:site_name" content="چنته — Chanteh">
+  <meta property="og:title" content="رصد هوشمند کانال‌های تلگرام و جستجوی دقیق فارسی (FTS5) با دریافت کامل رسانه">
+  <meta property="og:description" content="پایش هوشمند تا ۳۰ کانال تلگرام، RSS و وب‌سایت با جستجوی تمام‌متن فارسی FTS5 و دریافت عکس و ویدیو در @ChantehTools_bot.">
+  <meta property="og:url" content="https://chanteh.ir/articles/smart-telegram-channel-tracker.html">
+  <meta property="og:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
+
+  <!-- Twitter Card -->
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="رصد هوشمند کانال‌های تلگرام و جستجوی فارسی FTS5 | چنته">
+  <meta name="twitter:description" content="اتاق خبر شخصی در تلگرام بدون اکانت اضافه: رصد کانال، RSS و وب‌سایت با جستجوی دقیق فارسی و ارسال رسانه کامل.">
+  <meta name="twitter:image" content="https://chanteh.ir/assets/chanteh-logo.jpg">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../assets/styles.css">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@graph": [
+      {
+        "@type": "Article",
+        "headline": "رصد هوشمند کانال‌های تلگرام و جستجوی دقیق فارسی (FTS5) با دریافت کامل رسانه",
+        "description": "آموزش رصد خودکار کانال‌های تلگرام، فیدهای RSS و وب‌سایت‌ها با جستجوی دقیق فارسی (FTS5) و دریافت کامل متن و رسانه در ربات چنته؛ بدون نیاز به اکانت شخصی تلگرام.",
+        "inLanguage": "fa-IR",
+        "datePublished": "2026-12-09",
+        "dateModified": "2026-12-09",
+        "image": "https://chanteh.ir/assets/chanteh-logo.jpg",
+        "mainEntityOfPage": {
+          "@type": "WebPage",
+          "@id": "https://chanteh.ir/articles/smart-telegram-channel-tracker.html"
+        },
+        "author": {
+          "@type": "Organization",
+          "name": "تیم فنی چنته",
+          "url": "https://chanteh.ir/"
+        },
+        "publisher": {
+          "@type": "Organization",
+          "name": "چنته (Chanteh)",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://chanteh.ir/assets/chanteh-logo.jpg"
+          }
+        }
+      },
+      {
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "صفحه اصلی چنته",
+            "item": "https://chanteh.ir/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 2,
+            "name": "مقالات",
+            "item": "https://chanteh.ir/articles/"
+          },
+          {
+            "@type": "ListItem",
+            "position": 3,
+            "name": "رصد هوشمند کانال‌های تلگرام و جستجوی فارسی FTS5",
+            "item": "https://chanteh.ir/articles/smart-telegram-channel-tracker.html"
+          }
+        ]
+      }
+    ]
+  }
+  </script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">پرش به محتوای اصلی</a>
+
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand-link" href="../index.html">
+        <span class="brand-avatar">
+          <img src="../assets/chanteh-logo.jpg" alt="لوگوی ربات تلگرام چنته" width="44" height="44">
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">چنته</span>
+          <span class="brand-sub ltr-inline" dir="ltr">@ChantehTools_bot</span>
+        </span>
+      </a>
+      <nav aria-label="ناوبری اصلی">
+        <ul class="nav-links">
+          <li><a href="../index.html#capabilities">امکانات (۱۹)</a></li>
+          <li><a href="../index.html#architecture">معماری و امنیت</a></li>
+          <li><a href="index.html" aria-current="page">مقالات</a></li>
+          <li><a href="../index.html#faq">سوالات متداول</a></li>
+        </ul>
+      </nav>
+      <div class="nav-actions">
+        <a class="btn btn-primary btn-sm nav-cta-desktop" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">شروع رایگان در تلگرام</a>
+        <button class="menu-toggle" type="button" data-menu-toggle aria-expanded="false" aria-controls="mobile-drawer" aria-label="باز کردن منوی موبایل">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 7h16M4 12h16M4 17h16"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav id="mobile-drawer" class="mobile-drawer" aria-label="منوی موبایل">
+    <ul>
+      <li><a href="../index.html">صفحه اصلی چنته</a></li>
+      <li><a href="index.html">آرشیو مقالات</a></li>
+      <li><a href="../index.html#capabilities">۱۹ قابلیت فعال</a></li>
+    </ul>
+    <a class="btn btn-primary" style="width: 100%;" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">شروع رایگان در تلگرام</a>
+  </nav>
+
+  <main id="main-content" class="section">
+    <div class="container">
+      <nav class="breadcrumb" aria-label="مسیر صفحه">
+        <a href="../index.html">صفحه اصلی</a>
+        <span aria-hidden="true">/</span>
+        <a href="index.html">مقالات</a>
+        <span aria-hidden="true">/</span>
+        <span aria-current="page">رصد هوشمند کانال‌های تلگرام و FTS5</span>
+      </nav>
+
+      <div class="article-layout">
+        <article class="glass-panel article-shell">
+          <header class="article-header">
+            <div class="article-meta">
+              <span class="article-cat">رصد و جستجو</span>
+              <span>زمان مطالعه: ۶ دقیقه</span>
+              <span>به‌روزرسانی: آذر ۱۴۰۵</span>
+            </div>
+            <h1>رصد هوشمند کانال‌های تلگرام و جستجوی دقیق فارسی (FTS5) با دریافت کامل رسانه</h1>
+            <p class="lead">
+              اگر هر روز مجبورید ده‌ها کانال خبری، بورسی، استخدامی یا فناوری را چک کنید تا یک اطلاعیه یا فرصت مهم را از دست ندهید، بخش <strong>🔔 رصدگر هوشمند</strong> در <span class="ltr-inline" dir="ltr">@ChantehTools_bot</span> یک اتاق خبر خودکار و دقیق برایتان می‌سازد.
+            </p>
+          </header>
+
+          <div class="article-prose">
+            <h2 id="zero-account">رصد کاملاً مستقل و بدون نیاز به اکانت شخصی تلگرام</h2>
+            <p>
+              بسیاری از ابزارهای رصد تلگرامی از شما می‌خواهند شماره تلفن، کد ورود یا کلیدهای <span class="ltr-inline" dir="ltr">API_ID / API_HASH</span> اکانت شخصی خود را در اختیارشان بگذارید که ریسک امنیتی و خطر محدودیت اکانت دارد. رصدگر هوشمند چنته به‌طور کامل این مشکل را حل کرده است: پایش کانال‌های عمومی تلگرام از طریق پیش‌نمایش عمومی (<span class="ltr-inline" dir="ltr">t.me/s/</span>) به همراه خوانش مستقیم فیدهای <strong>RSS / Atom</strong> و <strong>وب‌سایت‌ها</strong> بدون هیچ‌گونه ورود به حساب کاربری شما انجام می‌شود.
+            </p>
+
+            <h2 id="fts5-persian">موتور جستجوی تمام‌متن فارسی (SQLite WAL + FTS5)</h2>
+            <p>
+              چالش بزرگ جستجو در متون فارسی، تفاوت حروف عربی و فارسی (مانند «ي» و «ی»، «ك» و «ک»)، نیم‌فاصله‌ها و اعراب‌گذاری است. رصدگر چنته تمام پست‌های جمع‌آوری‌شده را پیش از نمایه‌سازی با لایه <strong>نرمال‌سازی دقیق فارسی</strong> یکدست می‌کند و در شاخص تمام‌متن <strong>SQLite FTS5</strong> ذخیره می‌نماید. نتیجه این معماری چیست؟
+            </p>
+            <ul>
+              <li>جستجو در هزاران پست ذخیره‌شده تنها در کسری از میلی‌ثانیه انجام می‌شود.</li>
+              <li>چه بنویسید «هوش مصنوعی» و چه «هوش‌مصنوعی» یا با کاراکتر عربی، پست‌های مرتبط را بدون خطا پیدا می‌کند.</li>
+              <li>پشتیبانی هم‌زمان از پایش تا <strong>۳۰ منبع متنوع</strong> برای هر کاربر (ترکیبی از کانال‌های تلگرام، فیدهای RSS و صفحات وب).</li>
+            </ul>
+
+            <h2 id="full-media">دریافت کامل متن و رسانه (نه فقط یک لینک خشک!)</h2>
+            <p>
+              تفاوت کلیدی رصدگر چنته با ربات‌های ساده خبرخوان این است که هنگام شکار یک پست جدید مطابق کلیدواژه‌های شما، تنها به ارسال یک لینک کوتاه اکتفا نمی‌کند؛ بلکه <strong>متن کامل پست به همراه تصاویر و ویدیوهای پیوست‌شده</strong> را مستقیماً در چت برایتان ارسال می‌کند تا در همان لحظه همه جزئیات را ببینید.
+            </p>
+
+            <h2 id="setup-steps">چگونه اتاق خبر هوشمند خود را در ۴ قدم بسازیم؟</h2>
+            <ol>
+              <li>در ربات <a href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer"><span class="ltr-inline" dir="ltr">@ChantehTools_bot</span></a> از منوی اصلی روی <strong>🔔 رصدگر هوشمند</strong> بزنید.</li>
+              <li>گزینه <strong>افزودن منبع</strong> را انتخاب کنید و آیدی کانال عمومی تلگرام (مثلاً <span class="ltr-inline" dir="ltr">@channelname</span>)، آدرس فید RSS یا نشانی وب‌سایت خبری را بفرستید.</li>
+              <li>کلیدواژه‌های حساس خود را ثبت کنید (مثلاً «استخدام پایتون»، «تخفیف پرواز»، «قیمت سکه» یا نام برند خودتان) تا به محض انتشار پست مرتبط، هشدار فوری همراه با رسانه دریافت نمایید.</li>
+              <li>هر زمان خواستید در آرشیو منابع ثبت‌شده یا جستجوی عمومی تلگرام بگردید، از بخش <strong>جستجوی دقیق FTS5</strong> استفاده کنید.</li>
+            </ol>
+
+            <div class="callout-box">
+              <strong>کاربرد پیشنهادی برای تحلیلگران، برنامه‌نویسان و فعالان بازار</strong>
+              می‌توانید چند کانال فناوری، فید RSS وبلاگ‌های رسمی و صفحات اطلاع‌رسانی را هم‌زمان در رصدگر هوشمند ثبت کنید و در کنار آن از بخش <strong>💎 ارز دیجیتال و طلا</strong> در همین ربات برای پیگیری نمودارهای ۷ روزه بازار استفاده نمایید.
+            </div>
+          </div>
+        </article>
+
+        <aside class="article-sidebar">
+          <div class="glass-card toc-card">
+            <h2>فهرست مطالب</h2>
+            <ul class="toc-list">
+              <li><a href="#zero-account">رصد بدون اکانت شخصی</a></li>
+              <li><a href="#fts5-persian">موتور جستجوی فارسی FTS5</a></li>
+              <li><a href="#full-media">دریافت کامل متن و رسانه</a></li>
+              <li><a href="#setup-steps">راه‌اندازی در ۴ قدم</a></li>
+            </ul>
+          </div>
+
+          <div class="glass-card sidebar-cta">
+            <h3 style="margin-block-end: 8px;">اتاق خبر خود را بسازید</h3>
+            <p style="font-size: 0.88rem; margin-block-end: 16px;">
+              اولین کانال یا فید RSS خود را در رصدگر هوشمند چنته ثبت کنید.
+            </p>
+            <a class="btn btn-primary btn-sm" style="width: 100%;" href="https://t.me/ChantehTools_bot" target="_blank" rel="noopener noreferrer">
+              ورود به رصدگر هوشمند
+            </a>
+          </div>
+        </aside>
+      </div>
+
+      <section class="related-section" aria-labelledby="related-heading">
+        <h2 id="related-heading" style="margin-block-end: 20px;">مقالات مرتبط</h2>
+        <div class="articles-grid">
+          <article class="glass-card article-card">
+            <span class="article-cat" style="align-self: flex-start;">معماری و دانلود</span>
+            <h3><a href="telegram-500mb-limit-bypass.html">عبور هوشمند از محدودیت ۵۰ مگابایتی تلگرام تا ۵۰۰ مگابایت</a></h3>
+            <a class="article-read-more" href="telegram-500mb-limit-bypass.html">مطالعه مقاله ←</a>
+          </article>
+          <article class="glass-card article-card">
+            <span class="article-cat" style="align-self: flex-start;">تایپ صوتی فارسی</span>
+            <h3><a href="persian-voice-to-text-whisper.html">تبدیل ویس و صوت فارسی به متن دقیق با Whisper آفلاین</a></h3>
+            <a class="article-read-more" href="persian-voice-to-text-whisper.html">مطالعه مقاله ←</a>
+          </article>
+        </div>
+        <div style="margin-block-start: 22px;">
+          <a class="btn btn-ghost" href="index.html">بازگشت به آرشیو همه مقالات</a>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-bottom" style="border-block-start: 0; padding-block-start: 0;">
+        <span>© ۱۴۰۵ چنته (<span class="ltr-inline" dir="ltr">@ChantehTools_bot</span>)</span>
+        <span><a href="../index.html">صفحه اصلی</a> • <a href="index.html">همه مقالات</a></span>
+      </div>
+    </div>
+  </footer>
+
+  <div id="chanteh-toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+  <script src="../assets/app.js" defer></script>
+</body>
+</html>

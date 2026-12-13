@@ -11,6 +11,7 @@ from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 from PIL import UnidentifiedImageError
 
+from core.config import settings
 from core.emoji_helper import emoji
 from core.handlers import clear_state, register_back
 from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
@@ -29,7 +30,7 @@ from utils.bot_ui import (
     step_card,
     tool_card,
 )
-from utils.queue_manager import run_limited
+from utils.queue_manager import PreviewModeIdle, run_limited
 from utils.tg_files import FileTooBig, cleanup, new_workdir, save_incoming, send_path, with_signature
 
 log = logging.getLogger("chanteh.qrcode_tool")
@@ -66,17 +67,21 @@ async def _show_modes(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("qr"),
-            "کیوآرکد هوشمند / QR Code",
-            "ساخت QR Code باکیفیت از متن، لینک، Wi-Fi، مخاطب (vCard) یا عکس و فایل (بر پایه شناسه تلگرام) و خواندن هوشمند انواع QR Code.",
+            "ساخت و خواندن کد QR",
+            "متن یا لینک را به تصویر مربع‌شکل قابل اسکن تبدیل کنید؛ با فرستادن عکس چنین کدی، محتوای آن را بخوانید.",
             [
                 "<b>تبدیل عکس یا فایل به QR Code:</b> ذخیره امن <code>file_id</code> در چنته بدون اشغال دیسک + لینک اختصاصی چنته",
                 "<b>ساخت QR متنی، Wi-Fi و vCard:</b> تولید تصویر PNG خوانا با میان‌بر سریع <code>wifi: نام / رمز</code> و <code>vcard: نام / تلفن / ایمیل</code>",
                 "<b>اسکن هوشمند QR:</b> بازیابی مستقیم عکس/فایل چنته، خروجی آماده <code>.vcf</code> برای مخاطب، کپی یک‌لمسی رمز Wi-Fi و تشخیص خودکار لینک/ویدیو",
             ],
-            f"حداکثر طول متن ساخت QR حدود {service.MAX_QR_BYTES} بایت؛ برای خواندن، تصاویر ثابت تا ۲۰MB پشتیبانی می‌شود.",
+            f"حداکثر طول متن ساخت QR حدود {service.MAX_QR_BYTES} بایت؛ برای خواندن، تصاویر ثابت تا 20 MB پشتیبانی می‌شود.",
             "حالت مورد نظر را از دکمه‌های شیشه‌ای زیر انتخاب کنید:",
+            breadcrumb="🏠 منو › 🧰 ابزارها › 🔳 QR Code",
+            send_now="ابتدا «ساخت QR Code» یا «خواندن هوشمند QR» را بزنید و سپس متن، لینک، فایل یا تصویر QR را ارسال کنید",
+            example="<code>https://example.com</code> یا <code>wifi: MyNet / 12345678</code>",
+            output="تصویر <code>PNG</code> خوانای QR Code (یا در حالت اسکن: فایل اصلی، متن، رمز Wi-Fi و کارت مخاطب <code>.vcf</code>)",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="حالت ساخت یا خواندن QR Code را انتخاب کنید…"),
         parse_mode="HTML",
     )
     await message.answer(
@@ -116,7 +121,7 @@ async def _enter_make_mode(message: Message, state: FSMContext) -> None:
             ],
             "متن، لینک، اطلاعات Wi-Fi/vCard یا عکس/فایل مورد نظر را ارسال کنید:",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="متن، لینک، Wi-Fi/vCard یا عکس/فایل بفرستید…"),
         parse_mode="HTML",
     )
 
@@ -134,7 +139,7 @@ async def _enter_read_mode(message: Message, state: FSMContext) -> None:
             ],
             "تصویر حاوی QR کد را بفرستید (عکس، فایل تصویر یا استیکر ثابت):",
         ),
-        reply_markup=grid([]),
+        reply_markup=grid([], placeholder="تصویر حاوی QR Code را ارسال کنید…"),
         parse_mode="HTML",
     )
 
@@ -191,9 +196,10 @@ async def make_qr(message: Message, state: FSMContext) -> None:
             "geo": "موقعیت مکانی",
         }.get(kind, "متن")
         preview = normalized if len(normalized) <= 120 else normalized[:119].rstrip() + "…"
-        caption = (
-            f"🎨 <b>QR Code آماده است ({kind_fa})</b>\n\n"
-            + glass_box([f"◈ <code>{html.escape(preview)}</code>"])
+        caption = step_card(
+            "🎨",
+            f"QR Code آماده است ({kind_fa})",
+            [f"◈ <code>{html.escape(preview)}</code>"],
         )
         copy_btn = safe_copy_btn("📋 کپی محتوای QR", normalized, allow_truncate=False)
         kb = InlineKeyboardMarkup(inline_keyboard=[[copy_btn]]) if copy_btn else None
@@ -219,23 +225,32 @@ async def deliver_qr_media(message, token: str) -> str:
 
     status, link = await service.resolve_qr_media_link(token)
     if status == "not_found" or not link:
-        await message.answer("⚠️ فایل متصل به این QR کد یافت نشد یا منقضی شده است.", parse_mode="HTML")
+        await message.answer(
+            step_card("⚠️", "محتوای QR Code یافت نشد", ["◈ فایل متصل به این QR Code یافت نشد یا منقضی شده است."]),
+            parse_mode="HTML",
+        )
         return "not_found"
     if status == "disabled":
-        await message.answer("🔒 این QR کد توسط سازنده غیرفعال شده است.", parse_mode="HTML")
+        await message.answer(
+            step_card("🔒", "QR Code غیرفعال است", ["◈ این QR Code توسط سازنده غیرفعال شده است."]),
+            parse_mode="HTML",
+        )
         return "disabled"
 
     views_now = int(link.get("views") or 0)
     items = link["items"]
     breakdown = lm_service.describe_items_breakdown(items)
-    title = html.escape(link["title"] or "فایل QR کد")
+    title = html.escape(link["title"] or "فایل QR Code")
     await message.answer(
-        f"📷 <b>{bidi_safe('محتوای QR کد اختصاصی چنته')}</b>\n\n"
-        + glass_box([
-            f"🏷 <b>عنوان:</b> {title}",
-            f"📦 <b>محتوا:</b> {breakdown}",
-            f"👁 <b>بازدید:</b> <code>{views_now}</code>",
-        ]),
+        step_card(
+            "📷",
+            "محتوای QR Code اختصاصی چنته",
+            [
+                f"🏷 <b>عنوان:</b> {title}",
+                f"📦 <b>محتوا:</b> {breakdown}",
+                f"👁 <b>بازدید:</b> <code>{views_now}</code>",
+            ],
+        ),
         parse_mode="HTML",
     )
     from utils import limit_bypass
@@ -261,6 +276,8 @@ async def make_qr_from_media(message: Message, state: FSMContext) -> None:
         )
         return
     uid = message.from_user.id if message.from_user else 0
+    if getattr(settings, "ui_preview_mode", False):
+        raise PreviewModeIdle("ui_preview_mode_active")
     workdir = new_workdir(uid)
     try:
         token, deep_url, title = await service.create_media_qr_link(uid, item)
@@ -268,13 +285,14 @@ async def make_qr_from_media(message: Message, state: FSMContext) -> None:
         copy_btn = safe_copy_btn("📋 کپی لینک QR", deep_url, allow_truncate=False)
         row_qr = ([copy_btn] if copy_btn else []) + [InlineKeyboardButton(text="🔗 باز کردن در چنته", url=deep_url)]
         kb = InlineKeyboardMarkup(inline_keyboard=[row_qr])
-        caption = (
-            f"🎨 <b>{bidi_safe('QR کد اختصاصی عکس/فایل آماده است')}</b>\n\n"
-            + glass_box([
+        caption = step_card(
+            "🎨",
+            "QR Code اختصاصی عکس/فایل آماده است",
+            [
                 f"🏷 <b>عنوان:</b> {html.escape(title)}",
                 f"🔗 <b>لینک:</b> <code>{html.escape(deep_url)}</code>",
-                "💡 <b>راهنما:</b> با اسکن این QR کد توسط دوربین گوشی یا بخش «خواندن QR» چنته، عکس یا فایل اصلی مستقیماً تحویل داده می‌شود.",
-            ])
+                "💡 <b>راهنما:</b> با اسکن این QR Code توسط دوربین گوشی یا بخش «خواندن QR» چنته، عکس یا فایل اصلی مستقیماً تحویل داده می‌شود.",
+            ],
         )
         await send_path(message, out, kind="photo", caption=caption, reply_markup=kb)
     except Exception as exc:
@@ -373,7 +391,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                     btns.append(ssid_btn)
                 kb = InlineKeyboardMarkup(inline_keyboard=[btns]) if btns else None
                 await message.answer(
-                    with_signature(f"{emoji('ok')} <b>اطلاعات Wi-Fi در QR کد شناسایی شد:</b>\n\n{glass_box([body])}"),
+                    with_signature(step_card(emoji("ok"), "اطلاعات Wi-Fi در QR Code شناسایی شد", [body]), max_len=4096),
                     reply_markup=kb,
                     parse_mode="HTML",
                 )
@@ -385,39 +403,46 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 tel_btn = safe_copy_btn("📋 کپی شماره تماس", vc.get("tel") or "")
                 kb = InlineKeyboardMarkup(inline_keyboard=[[tel_btn]]) if tel_btn else None
                 await message.answer(
-                    with_signature(f"{emoji('ok')} <b>کارت مخاطب در QR کد شناسایی شد:</b>\n\n{glass_box([body])}"),
+                    with_signature(step_card(emoji("ok"), "کارت مخاطب در QR Code شناسایی شد", [body]), max_len=4096),
                     reply_markup=kb,
                     parse_mode="HTML",
                 )
                 vcf_path = workdir / "contact.vcf"
                 vcf_path.write_text(code, encoding="utf-8")
-                await send_path(message, vcf_path, display_name="contact.vcf", caption="👤 فایل مخاطب آماده ذخیره (vCard)")
+                await send_path(message, vcf_path, display_name="contact.vcf", caption=bidi_safe("👤 فایل مخاطب آماده ذخیره (vCard)"))
                 return
 
             if kind == "video_url":
                 url = meta["url"]
                 esc_url = html.escape(url, quote=True)
                 host = html.escape(meta.get("host") or "ویدیو")
-                vid_row = [InlineKeyboardButton(text="🌐 باز کردن لینک ویدیو", url=url)]
+                is_pub = service.is_public_http_url(url)
+                vid_row: list[InlineKeyboardButton] = []
+                if is_pub:
+                    vid_row.append(InlineKeyboardButton(text="🌐 باز کردن لینک ویدیو", url=url))
                 vid_copy = safe_copy_btn("📋 کپی لینک", url, allow_truncate=False)
                 if vid_copy:
                     vid_row.append(vid_copy)
                 await message.answer(
                     with_signature(
-                        f"{emoji('ok')} <b>لینک ویدیو در QR کد شناسایی شد:</b>\n\n"
-                        + glass_box([
-                            f'🎬 <a href="{esc_url}">{host}</a>',
-                            f"<code>{html.escape(url)}</code>",
-                            "⏳ در حال دریافت و ارسال خودکار ویدیو…",
-                        ])
+                        step_card(
+                            emoji("ok"),
+                            "لینک ویدیو در QR Code شناسایی شد",
+                            [
+                                f'🎬 <a href="{esc_url}">{host}</a>' if is_pub else f"🎬 <b>{host}</b>",
+                                f"<code>{html.escape(url)}</code>",
+                                "⏳ در حال دریافت و ارسال خودکار ویدیو…",
+                            ],
+                        ),
+                        max_len=4096,
                     ),
-                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[vid_row]),
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=[vid_row]) if vid_row else None,
                     parse_mode="HTML",
                     disable_web_page_preview=True,
                 )
-                dl_status = await message.answer(f"{emoji('wait')} در حال دانلود ویدیو از لینک QR…", parse_mode="HTML")
+                dl_status = await message.answer(bidi_safe(f"{emoji('wait')} در حال دانلود ویدیو از لینک QR…"), parse_mode="HTML")
                 try:
-                    if not service.is_public_http_url(url):
+                    if not is_pub:
                         raise ValueError("private_url_blocked")
                     if meta.get("mode") == "direct":
                         vpath = await run_limited(ff_service.download_file, url, workdir / "qr_vid", user_id=uid)
@@ -427,11 +452,13 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                     if not files:
                         raise RuntimeError("no video")
                     fid, ftype = await send_path(message, files[0], kind=dl_service.file_kind(files[0]))
-                    ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": files[0].name})
-                    await message.answer(
-                        "✨ اقدام پیشنهادی:",
-                        reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]),
-                    )
+                    if fid:
+                        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": files[0].name})
+                        await message.answer(
+                            "✨ <b>اقدام پیشنهادی:</b>",
+                            reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]),
+                            parse_mode="HTML",
+                        )
                 except FileTooBig:
                     await message.answer(
                         f"{emoji('error')} حجم این ویدیو بیشتر از سقف مجاز است؛ از لینک بالا مشاهده کنید.",
@@ -450,41 +477,42 @@ async def read_qr(message: Message, state: FSMContext) -> None:
             if kind == "web_url":
                 url = meta["url"]
                 host = html.escape(meta.get("host") or "وب‌سایت")
-                title = await service.fetch_page_title(url)
-                box_lines = [f'🌍 <a href="{html.escape(url, quote=True)}">{host}</a>']
+                is_pub = service.is_public_http_url(url)
+                title = await service.fetch_page_title(url) if is_pub else ""
+                box_lines = [f'🌍 <a href="{html.escape(url, quote=True)}">{host}</a>' if is_pub else f"🌍 <b>{host}</b>"]
                 if title:
                     box_lines.append(f"🏷 <b>عنوان صفحه:</b> {html.escape(title)}")
                 box_lines.append(f"<code>{html.escape(url)}</code>")
                 ctx_tok = register_ctx_payload(uid, {"item_type": "text", "text_content": url})
-                row1 = [InlineKeyboardButton(text="🌐 باز کردن لینک", url=url)]
+                row1: list[InlineKeyboardButton] = []
+                if is_pub:
+                    row1.append(InlineKeyboardButton(text="🌐 باز کردن لینک", url=url))
                 copy_btn = safe_copy_btn("📋 کپی لینک", url, allow_truncate=False)
                 if copy_btn:
                     row1.append(copy_btn)
-                kb = InlineKeyboardMarkup(
-                    inline_keyboard=[
-                        row1,
-                        [InlineKeyboardButton(text="🔗 ساخت لینک چنته", callback_data=f"ctx:mklink:{ctx_tok}")],
-                    ]
-                )
+                kb_rows = ([row1] if row1 else []) + [
+                    [InlineKeyboardButton(text="🔗 ساخت لینک چنته", callback_data=f"ctx:mklink:{ctx_tok}")]
+                ]
                 await message.answer(
-                    with_signature(f"{emoji('ok')} <b>لینک وب‌سایت در QR کد:</b>\n\n{glass_box(box_lines)}"),
-                    reply_markup=kb,
+                    with_signature(step_card(emoji("ok"), "لینک وب‌سایت در QR Code", box_lines), max_len=4096),
+                    reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows),
                     parse_mode="HTML",
                 )
                 return
 
             body = _format_qr_item(code)
-            reply = with_signature(f"{emoji('ok')} <b>محتوای QR کد:</b>\n\n{glass_box([body])}")
+            reply = with_signature(step_card(emoji("ok"), "محتوای QR Code", [body]))
             if len(reply) > 4096:
                 from utils import limit_bypass
 
                 txt_path = workdir / "qr_content.txt"
                 txt_path.write_text(code, encoding="utf-8-sig")
-                await send_path(message, txt_path, display_name="qr_content.txt", caption="📱 محتوای QR کد")
-                lb_tok = limit_bypass.register_long_text(uid, code, title="محتوای QR کد")
+                await send_path(message, txt_path, display_name="qr_content.txt", caption=bidi_safe("📱 محتوای QR Code"))
+                lb_tok = limit_bypass.register_long_text(uid, code, title="محتوای QR Code")
                 await message.answer(
-                    "✨ اقدام پیشنهادی:",
+                    "✨ <b>اقدام پیشنهادی:</b>",
                     reply_markup=related_actions_kb([("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}")]),
+                    parse_mode="HTML",
                 )
             else:
                 rows: list[list[InlineKeyboardButton]] = []
@@ -507,24 +535,31 @@ async def read_qr(message: Message, state: FSMContext) -> None:
         else:
             joined_plain = "\n\n".join(f"{idx}. {c}" for idx, c in enumerate(codes, 1))
             body = "\n\n".join(f"<b>{idx}.</b> {_format_qr_item(c)}" for idx, c in enumerate(codes, 1))
-            reply = with_signature(f"{emoji('ok')} <b>{len(codes)} کد QR در تصویر شناسایی شد:</b>\n\n{glass_box([body])}")
+            reply = with_signature(step_card(emoji("ok"), f"{len(codes)} کد QR در تصویر شناسایی شد", [body]))
             if len(reply) > 4096:
                 from utils import limit_bypass
 
                 txt_path = workdir / "qr_content.txt"
                 txt_path.write_text(joined_plain, encoding="utf-8-sig")
-                await send_path(message, txt_path, display_name="qr_content.txt", caption=f"📱 محتوای {len(codes)} کد QR")
-                lb_tok = limit_bypass.register_long_text(uid, joined_plain, title="محتوای QR کدها")
+                await send_path(message, txt_path, display_name="qr_content.txt", caption=bidi_safe(f"📱 محتوای {len(codes)} کد QR"))
+                lb_tok = limit_bypass.register_long_text(uid, joined_plain, title="محتوای QR Code")
                 await message.answer(
-                    "✨ اقدام پیشنهادی:",
+                    "✨ <b>اقدام پیشنهادی:</b>",
                     reply_markup=related_actions_kb([("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}")]),
+                    parse_mode="HTML",
                 )
             else:
                 await message.answer(reply, parse_mode="HTML")
     except FileTooBig:
-        await message.answer(f"{emoji('error')} حداکثر حجم تصویر ۲۰MB است.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "حجم تصویر بیش از سقف مجاز است", ["◈ حداکثر حجم تصویر 20 MB است."]),
+            parse_mode="HTML",
+        )
     except UnidentifiedImageError:
-        await message.answer(f"{emoji('error')} فایل ارسال‌شده تصویر معتبر نیست. لطفاً عکس (PNG/JPG/WEBP) بفرستید.", parse_mode="HTML")
+        await message.answer(
+            step_card(emoji("error"), "تصویر معتبر نیست", ["◈ لطفاً عکس ثابت (PNG / JPG / WEBP) ارسال کنید."]),
+            parse_mode="HTML",
+        )
     except Exception as exc:
         log.warning("qr decode failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "خواندن QR کد ناموفق بود", exc), parse_mode="HTML")

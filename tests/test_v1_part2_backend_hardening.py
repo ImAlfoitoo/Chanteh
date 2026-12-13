@@ -50,10 +50,11 @@ async def test_1_sqlite_per_connection_pragmas_and_cascade(tmp_path: Path):
         assert int(rem) == 0
 
 
-def test_2_all_20_module_services_strictly_ui_agnostic():
+def test_2_all_19_module_services_strictly_ui_agnostic():
     modules_root = BASE_DIR / "modules"
     names = all_module_names()
-    assert len(names) == 20
+    assert len(names) == 21 and {"sticker_maker", "website_host"} <= set(names)
+    assert "gift" not in names
 
     for mod_name in names:
         svc_path = modules_root / mod_name / "service.py"
@@ -166,6 +167,9 @@ def test_5_staged_linux_vps_deploy_bundle_verified():
 async def test_6_symbolic_ui_preview_mode_blocks_heavy_jobs_and_renders_glass_notice(monkeypatch):
     from core import config
 
+    # xdist may schedule this after an inference test, independently of test_4.
+    # Start unloaded so this test measures whether preview mode loads a model.
+    model_lifecycle.model_lifecycle.unload_all()
     monkeypatch.setattr(config, "settings", SimpleNamespace(**{**config.settings.__dict__, "ui_preview_mode": True}))
 
     # Heavy helpers immediately raise PreviewModeIdle without executing local CLI/AI workloads
@@ -186,5 +190,5 @@ async def test_6_symbolic_ui_preview_mode_blocks_heavy_jobs_and_renders_glass_no
     assert res is None
     assert ans.await_count == 1
     notice_html = ans.await_args.args[0]
-    assert "<blockquote>" in notice_html and "UI Preview" in notice_html
+    assert "<blockquote>" in notice_html and "نمایش آزمایشی" in notice_html
     assert not vt_s.is_model_loaded() and not iq_s.is_model_loaded() and not nc_s.is_model_loaded()

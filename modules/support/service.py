@@ -1,7 +1,5 @@
-"""Support sub-agent service: tickets in SQLite, rate limiting, admin notification text and FAQ content."""
+"""Support sub-agent service: tickets in SQLite, quota tracking, validation, and FAQ content (100% UI-agnostic)."""
 from __future__ import annotations
-
-import html
 
 from core.config import settings
 from database import db
@@ -10,26 +8,132 @@ NAME = "support"
 MAX_OPEN_TICKETS = 5
 MIN_MESSAGE_LEN = 5
 MAX_MESSAGE_LEN = 1500
+MAX_DOCUMENT_BYTES = 20 * 1024 * 1024  # 20 MB lightweight support attachment ceiling
 
-STATUS_LABELS = {"open": "در انتظار پاسخ", "answered": "پاسخ داده شد"}
+STATUS_LABELS: dict[str, str] = {
+    "open": "🟡 در انتظار پاسخ",
+    "answered": "🟢 پاسخ داده شد",
+}
 
 FAQ: list[tuple[str, str]] = [
-    ("سقف حجم فایل چقدر است؟", "فایل‌های ورودی تا ۲۰ مگابایت و خروجی‌های بزرگ‌تر از ۴۹ مگابایت (تا ۵۰۰ مگابایت) به‌صورت خودکار بخش‌بندی می‌شوند. هر بخش را ذخیره کنید؛ بعد از چند ثانیه حذف و بخش بعدی ارسال می‌شود."),
-    ("چطور از دانلودر استفاده کنم؟", "وارد «ابزارها ← دانلودر» شوید و فقط لینک را بفرستید. چنته پلتفرم و نوع محتوا را خودکار تشخیص می‌دهد و گزینه‌های مناسب همان لینک را نشان می‌دهد."),
-    ("چرا یک لینک دانلود نشد؟", "پست‌های خصوصی، محتوای نیازمند ورود به حساب، پخش زنده و ویدیوهای دارای قفل DRM قابل دانلود نیستند. لینک عمومی و کامل بفرستید."),
-    ("لینک اشتراکی چنته چیست؟", "در «لینکسازی» هر فایل یا متن را به یک لینک اختصاصی تبدیل می‌کنید که هر کس باز کند، محتوا را مستقیم داخل چنته دریافت می‌کند."),
-    ("اطلاعات من ذخیره می‌شود؟", "فایل‌های موقت پس از پردازش پاک می‌شوند. فقط شناسه تلگرام فایل برای لینک‌ها و پاسخ‌های سریع در پایگاه‌داده نگه‌داری می‌شود."),
+    (
+        "سقف حجم فایل و Limit Bypass چقدر است؟",
+        "فایل‌های ارسالی شما از سمت تلگرام تا ۲۰ مگابایت پشتیبانی می‌شوند. اما فایل‌های خروجی یا دانلودهای مستقیم بزرگ‌تر از ۴۹ مگابایت (تا سقف ۵۰۰ مگابایت) به‌صورت خودکار با موتور Limit Bypass به بخش‌های ۴۵ مگابایتی تقسیم و به‌ترتیب با حذف خودکار ارسال می‌شوند؛ هر بخش را ذخیره کنید تا بخش بعدی تحویل داده شود.",
+    ),
+    (
+        "چطور از دانلودر خودکار استفاده کنم؟",
+        "می‌توانید وارد «🧰 ابزارها ← ⬇️ دانلودر» شوید یا حتی مستقیماً از منوی اصلی لینک را بفرستید. دانلودر هوشمند چنته پلتفرم (اینستاگرام، یوتیوب، تیک‌تاک، پینترست، اسپاتیفای، اپل‌موزیک، ساندکلود و لینک مستقیم) و نوع محتوا را خودکار تشخیص می‌دهد و گزینه‌های دقیق همان لینک را نمایش می‌دهد.",
+    ),
+    (
+        "منوی ۵ دکمه‌ای و «🔔 رصدگر هوشمند» چیست؟",
+        "منوی اصلی چنته شامل ۵ بخش است: «🧰 ابزارها» (۱۰ ابزار رایگان)، «💎 ارز دیجیتال»، «💬 پشتیبانی»، «🎬 فیلم و سریال» و «🔔 رصدگر هوشمند». در رصدگر هوشمند می‌توانید کانال‌های عمومی تلگرام (بدون نیاز به اکانت)، فیدهای RSS/Atom و وب‌سایت‌ها را زنده رصد کنید، با موتور جست‌وجوی دقیق فارسی در آرشیو بگردید و اعلان فوری پست‌های جدید را دریافت کنید.",
+    ),
+    (
+        "چرا یک لینک دانلود نشد؟",
+        "پست‌های خصوصی، صفحات نیازمند ورود به حساب، پخش زنده و محتوای دارای قفل DRM قابل دانلود نیستند. لطفاً لینک عمومی و کامل بفرستید؛ برای فایل‌های مستقیم یا لینک‌های ابری (مثل PixelDrain و MediaFire) بخش «📦 دریافت فایل» بهترین انتخاب است.",
+    ),
+    (
+        "لینک اشتراکی چنته چیست؟",
+        "در «🔗 لینکسازی» هر فایل یا متن را بدون اشغال فضای سرور به یک لینک اختصاصی تلگرامی تبدیل می‌کنید تا هر کسی آن را باز کرد، محتوا را مستقیم داخل چنته دریافت کند. هر زمان بخواهید می‌توانید لینک را غیرفعال یا حذف کنید.",
+    ),
+    (
+        "اطلاعات و فایل‌های من ذخیره می‌شود؟",
+        "فایل‌های موقت بلافاصله پس از پردازش و تحویل از سرور پاک می‌شوند. فقط اطلاعات سبک مثل شناسه تلگرام فایل برای لینک‌های اشتراکی، منابع رصدگر هوشمند و تیکت‌های پشتیبانی شما در پایگاه داده نگه‌داری می‌شوند.",
+    ),
 ]
 
 
 def validate_message(text: str) -> str | None:
-    """Return a Persian error string, or None when the support message is acceptable."""
+    """Return a friendly Persian error string, or None when the support message is acceptable."""
     clean = (text or "").strip()
+    if not clean:
+        return f"متن پیام خالی است؛ لطفاً مشکل یا پیشنهاد خود را حداقل در {MIN_MESSAGE_LEN} حرف توضیح دهید."
     if len(clean) < MIN_MESSAGE_LEN:
-        return f"پیام خیلی کوتاه است؛ حداقل {MIN_MESSAGE_LEN} حرف بنویسید."
+        return f"پیام کوتاه است ({len(clean)} حرف)؛ لطفاً حداقل {MIN_MESSAGE_LEN} حرف بنویسید تا دقیق‌تر راهنمایی کنیم."
     if len(clean) > MAX_MESSAGE_LEN:
-        return f"پیام خیلی طولانی است؛ حداکثر {MAX_MESSAGE_LEN} حرف مجاز است."
+        return (
+            f"پیام از حد مجاز طولانی‌تر است ({len(clean)} از {MAX_MESSAGE_LEN} حرف)؛ "
+            "لطفاً متن را خلاصه‌تر کرده و دوباره ارسال کنید."
+        )
     return None
+
+
+def validate_attachment_caption(caption: str | None, *, kind_label: str = "اسکرین‌شات") -> str | None:
+    """Validate caption attached to a photo or document support ticket."""
+    clean = (caption or "").strip()
+    if not clean:
+        return (
+            f"توضیحی همراه {kind_label} ننوشته‌اید؛ لطفاً همین {kind_label} را همراه با حداقل "
+            f"{MIN_MESSAGE_LEN} حرف توضیح (کپشن) دوباره ارسال کنید."
+        )
+    return validate_message(clean)
+
+
+def validate_document_size(file_size: int | None) -> str | None:
+    """Ensure uploaded support documents stay lightweight for fast review."""
+    size = int(file_size or 0)
+    if size > MAX_DOCUMENT_BYTES:
+        mb = size / (1024 * 1024)
+        max_mb = MAX_DOCUMENT_BYTES // (1024 * 1024)
+        return (
+            f"حجم فایل ارسالی ({mb:.1f} مگابایت) بیشتر از سقف {max_mb} مگابایت برای پشتیبانی است؛ "
+            "لطفاً اسکرین‌شات یا فایل سبک‌تری ارسال کنید."
+        )
+    return None
+
+
+def format_stored_ticket(
+    text: str,
+    *,
+    attachment_tag: str | None = None,
+    file_name: str | None = None,
+) -> str:
+    """Build the normalized ticket string stored in SQLite (preserving MAX_MESSAGE_LEN)."""
+    clean = (text or "").strip()
+    if not attachment_tag:
+        return clean[:MAX_MESSAGE_LEN]
+    if file_name:
+        safe_fname = " ".join(file_name.replace("\n", " ").split())[:60]
+        prefix = f"[{attachment_tag}: {safe_fname}] "
+    else:
+        prefix = f"[{attachment_tag}] "
+    budget = max(1, MAX_MESSAGE_LEN - len(prefix))
+    return f"{prefix}{clean[:budget]}"
+
+
+def format_quota_summary(open_count: int) -> str:
+    """Format a concise Persian summary of the user's open-ticket quota (e.g. `2/5`)."""
+    used = max(0, int(open_count))
+    remaining = max(0, MAX_OPEN_TICKETS - used)
+    if used == 0:
+        return f"تیکت‌های باز شما: {used}/{MAX_OPEN_TICKETS} ({remaining} سهمیه آزاد)"
+    if remaining > 0:
+        return f"تیکت‌های باز شما: {used}/{MAX_OPEN_TICKETS} ({remaining} سهمیه باقی‌مانده)"
+    return f"تیکت‌های باز شما: {used}/{MAX_OPEN_TICKETS} (سهمیه تکمیل است؛ تا پاسخ مدیر منتظر بمانید)"
+
+
+def format_tickets_plain(tickets: list[dict]) -> str:
+    """Format full ticket history as clean plain text for Limit Bypass sequenced delivery."""
+    blocks: list[str] = []
+    for t in tickets:
+        status = STATUS_LABELS.get(t.get("status", "open"), str(t.get("status", "")))
+        created = str(t.get("created_at") or "").strip()[:16]
+        header = f"تیکت #{t['id']} — {status}" + (f" ({created})" if created else "")
+        lines = [header, f"پیام شما: {t.get('message', '')}"]
+        if t.get("answer"):
+            lines.append(f"پاسخ پشتیبانی: {t['answer']}")
+        blocks.append("\n".join(lines))
+    return "\n\n──────────\n\n".join(blocks)
+
+
+async def get_open_count(user_id: int) -> int:
+    """Return the number of currently open support tickets for `user_id`."""
+    if not user_id:
+        return 0
+    try:
+        return await db.ticket_count_open(user_id)
+    except Exception:
+        return 0
 
 
 async def submit_ticket(user_id: int, username: str | None, text: str) -> tuple[str, int]:
@@ -39,15 +143,5 @@ async def submit_ticket(user_id: int, username: str | None, text: str) -> tuple[
     return "ok", await db.ticket_create(user_id, username, text)
 
 
-def admin_ticket_text(ticket_id: int, user_id: int, username: str | None, text: str) -> str:
-    uname = f"@{html.escape(username)}" if username else "بدون نام کاربری"
-    return (
-        f"📩 <b>درخواست پشتیبانی #{ticket_id}</b>\n"
-        f"کاربر: <code>{user_id}</code> ({uname})\n\n"
-        f"{html.escape(text)}\n\n"
-        f"پاسخ: <code>/reply {ticket_id} متن پاسخ</code>"
-    )
-
-
 def support_contact() -> str:
-    return settings.support_username or ""
+    return (settings.support_username or "").strip()

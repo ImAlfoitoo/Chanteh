@@ -1,0 +1,49 @@
+@font-face{font-family:Vazirmatn;src:url('/miniapp/assets/fonts/Vazirmatn.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
+:root{color-scheme:dark;--bg:#091b17;--panel:#12352b;--green:#38d996;--light-green:#b8eea3;--yellow:#f5cc45;--lemon:#f1f79b;--red:#ed4964;--sky:#71cfff;--gold:var(--yellow);--ink:#f3faef;--muted:#b5cec5;--line:rgba(184,238,163,.19);--tg-viewport-stable-height:100vh}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:radial-gradient(ellipse at 95% 0%,#194d38 0,transparent 48%),radial-gradient(ellipse at 0% 35%,#163e50 0,transparent 43%),radial-gradient(ellipse at 95% 70%,#363c1a 0,transparent 42%),var(--bg);color:var(--ink);font:14px/1.8 Vazirmatn,Tahoma,Arial,sans-serif;min-height:100vh}
+button,input,select{font:inherit}
+button,select{cursor:pointer}
+button{color:inherit}
+button:disabled{cursor:wait;opacity:.55}
+a{color:inherit;text-decoration:none}
+button,input,select,a,canvas{touch-action:manipulation}
+:focus-visible{outline:2px solid var(--gold);outline-offset:4px}
+button{border:1px solid var(--line);background:rgba(255,255,255,.035);border-radius:12px;min-height:44px;padding:8px 14px}
+button:hover{background:rgba(232,196,116,.09)}
+input,select{min-width:0;color:var(--ink);background:#0e2119;border:1px solid #49604e;border-radius:12px;padding:11px 12px;min-height:48px;max-width:100%}
+select{width:100%}
+input::placeholder{color:#a2b4a7}
+h1,h2,h3,p{margin:0}
+h1,h2,h3{line-height:1.45}
+h1{font-size:clamp(26px,6vw,36px);font-weight:750;letter-spacing:-1px}
+h2{font-size:18px;font-weight:700}
+h3{font-size:15px;font-weight:600}
+.app-shell{max-width:1000px;margin-inline:auto;padding:0 24px calc(22px + env(safe-area-inset-bottom))}
+.app-header{display:flex;align-items:center;justify-content:space-between;padding-block:calc(20px + env(safe-area-inset-top)) 22px;gap:12px}
+.brand{display:flex;align-items:center;gap:12px;font-size:18px;font-weight:700}
+.brand-mark{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--line);background:linear-gradient(145deg,#25634a,#132f27);border-radius:14px;color:var(--light-green);font-size:28px;box-shadow:inset 0 1px rgba(241,247,155,.2)}
+.brand-divider{color:var(--gold);margin-inline:7px;font-weight:400}
+.header-caption{font-size:12px;color:var(--muted)}
+.muted{color:var(--muted)}
+.eyebrow{color:var(--gold);font-size:12px;letter-spacing:.1px;margin-block-end:10px}
+.panel{background:linear-gradient(145deg,rgba(32,72,53,.6),rgba(14,37,34,.72));border:1px solid var(--line);border-radius:22px;box-shadow:inset 0 1px rgba(241,247,155,.12),0 16px 40px rgba(0,0,0,.16);padding:22px}
+.section-heading{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-block-end:18px}
+.section-heading p{color:var(--muted);font-size:12px;margin-block-start:4px}
+.notice{border:1px solid #8b7140;background:rgba(139,113,64,.12);padding:12px 16px;border-radius:12px;margin-block:16px;font-size:13px}
+.app-footer{font-size:11px;text-align:center;color:var(--muted);margin-block-start:32px}
+.initial-message{padding-block:60px;text-align:center}
+.timestamp{font-size:11px;unicode-bidi:isolate;display:inline-block;font-variant-numeric:tabular-nums}
+.rate-time{display:flex;flex-direction:column;font-size:10px;color:var(--muted);gap:3px}
+.old-rate{color:var(--gold)}
+.received-at{font-size:10px}
+.change{display:inline-flex;align-items:center;white-space:nowrap;font-size:11px;padding:3px 7px;border-radius:7px;font-variant-numeric:tabular-nums;background:rgba(255,255,255,.05);color:var(--muted)}
+.positive{color:var(--light-green);background:rgba(56,217,150,.12)}
+.negative{color:#ff8598;background:rgba(237,73,100,.12)}
+.flat{color:var(--muted)}
+.subtle-button{font-size:12px;padding:7px 11px;white-space:nowrap}
+@supports(backdrop-filter:blur(1px)){.app-header,.panel{backdrop-filter:blur(14px) saturate(140%)}}
+@supports not (backdrop-filter:blur(1px)){.panel{background:#142c22}}
+@media(max-width:560px){.app-shell{padding-inline:16px}.app-header{padding-block-end:22px}.panel{padding:18px;border-radius:18px}.header-caption{font-size:11px}.section-heading{align-items:flex-start}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}

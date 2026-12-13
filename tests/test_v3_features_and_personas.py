@@ -109,7 +109,7 @@ async def test_link_maker_single_bundle_delivery_and_creator_controls(tmp_path: 
     m_open = sim_msg(lm_h.LABEL, uid=10)
     await lm_h.open_tool(m_open, st)
     txt = m_open.answer.await_args_list[0].args[0]
-    assert "کاربرد" in txt and "امکانات" in txt and "محدودیت" in txt
+    assert "کاربرد" in txt and "الان چه بفرستید" in txt and "خروجی" in txt and "محدودیت" in txt
 
     # Persona 1: Single-item video link
     await lm_h.pick_single(sim_msg(lm_h.BTN_SINGLE, uid=10), st)
@@ -361,14 +361,14 @@ async def test_contextual_mklink_bridge_and_all_11_tools_guides(tmp_path: Path):
     # Every single tool under «ابزارها» (10 tools) + all sub-tools & main-menu Crypto show structured Persian guides
     import importlib
 
-    assert len(keyboards.TOOL_LABELS) == 10
+    assert len(keyboards.TOOL_LABELS) == 12
     all_mods = list(keyboards.TOOL_LABELS) + list(keyboards.EXTRA_MODULE_ROUTERS)
     for tool_key in all_mods:
         mod = importlib.import_module(f"modules.{tool_key}.handler")
         m = sim_msg(getattr(mod, "LABEL", tool_key), uid=60)
         await mod.open_tool(m, SimState())
         combined = "\n".join(c.args[0] for c in m.answer.await_args_list if c.args)
-        assert "کاربرد" in combined and "امکانات" in combined and "محدودیت" in combined, tool_key
+        assert "کاربرد" in combined and "الان چه بفرستید" in combined and "خروجی" in combined and "محدودیت" in combined, tool_key
 
 
 # ---------------------------------------------------------------------------
@@ -444,41 +444,43 @@ async def test_main_menu_crypto_prices_fallback_cache_and_navigation(monkeypatch
 
     cr_s.clear_cache()
 
-    # 6-button Main Menu (3x2 balanced grid; Crypto on main menu, NOT inside TOOL_LABELS)
+    # 5-button Main Menu (2+2+1 balanced grid; Crypto on main menu, NOT inside TOOL_LABELS)
     mm = keyboards.main_menu().keyboard
     assert [b.text for b in mm[0]] == [keyboards.BTN_TOOLS, keyboards.BTN_CRYPTO]
     assert [b.text for b in mm[1]] == [keyboards.BTN_SUPPORT, keyboards.BTN_MOVIES]
-    assert [b.text for b in mm[2]] == [keyboards.BTN_GIFT, keyboards.BTN_CHANNEL]
+    assert [b.text for b in mm[2]] == [keyboards.BTN_TRACKER]
     assert keyboards.BTN_CRYPTO not in keyboards.TOOL_LABELS.values()
 
     # 34 curated coins: Page 1 = Overview/Metals/Gainers + 10 coins, Page 2 = 14 coins (NO Overview/Metals/Gainers), Page 3 = 10 coins
     assert len(cr_s.COINS) == 34
-    p0_texts = [b.text for row in cr_h.prices_kb(0).keyboard for b in row]
-    p1_texts = [b.text for row in cr_h.prices_kb(1).keyboard for b in row]
-    p2_texts = [b.text for row in cr_h.prices_kb(2).keyboard for b in row]
-    assert cr_s.BTN_ALL in p0_texts and cr_s.BTN_GAINERS in p0_texts and cr_s.BTN_METALS in p0_texts and cr_h.PAGE_NEXT in p0_texts
-    assert cr_s.BTN_ALL not in p1_texts and cr_s.BTN_METALS not in p1_texts and cr_s.BTN_GAINERS not in p1_texts
+    p0_texts = [b.text for row in cr_h._prices_inline_kb(0).inline_keyboard for b in row]
+    p1_texts = [b.text for row in cr_h._prices_inline_kb(1).inline_keyboard for b in row]
+    p2_texts = [b.text for row in cr_h._prices_inline_kb(2).inline_keyboard for b in row]
+    assert cr_h.PAGE_NEXT in p0_texts and cr_s.SYMBOL_TO_BUTTON["BTC"] in p0_texts
     assert cr_h.PAGE_PREV in p1_texts and cr_h.PAGE_NEXT in p1_texts
     for extra_sym in ("AAVE", "INJ", "RENDER", "FET"):
         assert cr_s.SYMBOL_TO_BUTTON[extra_sym] in p1_texts
     assert cr_s.BTN_ALL not in p2_texts and cr_h.PAGE_PREV in p2_texts and cr_s.SYMBOL_TO_BUTTON["PEPE"] in p2_texts
 
-    # Live-only integrity: USDT must NEVER return hardcoded $1.00 when CoinGecko & Kraken fail
-    monkeypatch.setattr(cr_s, "_fetch_coingecko", AsyncMock(return_value=None))
-    monkeypatch.setattr(cr_s, "_fetch_kraken_usdt", AsyncMock(return_value=None))
-    monkeypatch.setattr(cr_s, "fetch_usdt_toman", AsyncMock(return_value=95000.0))
+    # A complete feed outage must never assume a fixed USDT peg.
+    from modules.crypto import market
+    monkeypatch.setattr(market, "request_json", AsyncMock(return_value=None))
     assert await cr_s.get_quote("USDT") is None
 
-    # Fallback: Binance fails -> OKX succeeds + TTL cache prevents duplicate network call
+    # OKX owns the complete snapshot; TTL cache prevents another market request.
+    cr_s.clear_cache()
     okx_calls = 0
 
-    async def fake_okx(sym):
+    async def request(url, params=None):
         nonlocal okx_calls
-        okx_calls += 1
-        return cr_s.CoinQuote(symbol=sym, name_fa="بیت‌کوین", price_usd=61500.5, change_24h=3.25, change_7d=7.1, change_30d=-4.2, high_24h=62000.0, low_24h=59500.0, source="OKX")
-
-    monkeypatch.setattr(cr_s, "_fetch_binance", AsyncMock(return_value=None))
-    monkeypatch.setattr(cr_s, "_fetch_okx", fake_okx)
+        if "tickers" in url:
+            okx_calls += 1
+            return {"data": [{"instId": "BTC-USDT", "last": "61500.5", "open24h": str(61500.5 / 1.0325)},
+                             {"instId": "USDT-USD", "last": "1", "open24h": "1"}]}
+        if "nobitex" in url:
+            return {"lastTradePrice": "950000"}
+        return None
+    monkeypatch.setattr(market, "request_json", request)
 
     q1 = await cr_s.get_quote("BTC")
     q2 = await cr_s.get_quote("BTC")
@@ -496,19 +498,15 @@ async def test_main_menu_crypto_prices_fallback_cache_and_navigation(monkeypatch
     m_open = sim_msg(keyboards.BTN_CRYPTO, uid=95)
     await cr_h.open_tool(m_open, st)
     assert await st.get_state() == cr_h.CryptoSG.menu.state
-    menu_btns = [b.text for row in m_open.answer.await_args.kwargs["reply_markup"].keyboard for b in row]
-    assert menu_btns == [cr_h.BTN_PRICES, cr_h.BTN_BUY_CRYPTO, cr_h.BTN_SUBSCRIPTION, keyboards.BTN_BACK]
+    menu_btns = [b.text for row in m_open.answer.await_args_list[0].kwargs["reply_markup"].keyboard for b in row]
+    assert menu_btns == [keyboards.BTN_PREV, keyboards.BTN_BACK]
+    assert any(b.callback_data == "cr:prices" for row in m_open.answer.await_args.kwargs["reply_markup"].inline_keyboard for b in row)
 
-    # Clean "Coming Soon" notices for Buy Crypto & Subscription
-    m_buy = sim_msg(cr_h.BTN_BUY_CRYPTO, uid=95)
-    await cr_h.pick_buy_crypto(m_buy)
-    assert "به‌زودی" in m_buy.answer.await_args.args[0]
+    # No display-only purchasing or subscription stubs remain.
+    assert not hasattr(cr_h, "pick_buy_crypto")
+    assert not hasattr(cr_h, "pick_subscription")
 
-    m_sub = sim_msg(cr_h.BTN_SUBSCRIPTION, uid=95)
-    await cr_h.pick_subscription(m_sub)
-    assert "به‌زودی" in m_sub.answer.await_args.args[0] and "رایگان" in m_sub.answer.await_args.args[0]
-
-    # Prices submenu + 3-page pagination + live quote card photo with 24h/7d/30d
+    # Prices submenu + pagination + actual rolling 24h; absent period data stays absent.
     await cr_h.pick_prices_menu(sim_msg(cr_h.BTN_PRICES, uid=95), st)
     assert await st.get_state() == cr_h.CryptoSG.prices.state
     await cr_h.paginate_coins(sim_msg(cr_h.PAGE_NEXT, uid=95), st)
@@ -520,7 +518,8 @@ async def test_main_menu_crypto_prices_fallback_cache_and_navigation(monkeypatch
     await cr_h.pick_coin(m_btc)
     assert m_btc.answer_photo.await_count == 1
     btc_cap = m_btc.answer_photo.await_args.kwargs["caption"]
-    assert "$61,500.50" in btc_cap and "7d:" in btc_cap and "30d:" in btc_cap and "+3.25%" in btc_cap and BOT_SIGNATURE in btc_cap
+    assert "$61,500.50" in btc_cap and "+3.25%" in btc_cap and BOT_SIGNATURE in btc_cap
+    assert "7d:" not in btc_cap and "30d:" not in btc_cap
 
     # 1 step back returns to Crypto menu, second back returns to Main Menu
     await core_h.prev_menu(sim_msg(keyboards.BTN_PREV, uid=95), st)
@@ -595,7 +594,8 @@ async def test_crypto_frozen_metals_gainers_glass_images_and_converter(tmp_path:
     assert all(b.style is None for r in mm for b in r)
     cm = cr_h.crypto_main_kb().keyboard
     assert all(b.style is None for r in cm[:-1] for b in r)
-    assert cm[-1][0].text == keyboards.BTN_BACK and cm[-1][0].style == "danger"
+    assert cm[-1][0].text == keyboards.BTN_PREV and cm[-1][0].style == "primary"
+    assert cm[-1][1].text == keyboards.BTN_BACK and cm[-1][1].style == "danger"
     p1_rows = cr_h.prices_kb(1).keyboard
     assert all(b.style is None for r in p1_rows[:-1] for b in r)
     assert p1_rows[-1][0].text == keyboards.BTN_PREV and p1_rows[-1][0].style == "primary"
@@ -726,7 +726,7 @@ async def test_from_scratch_glass_ui_selective_colors_and_clean_emojis(tmp_path:
         m = sim_msg(mod_h.LABEL, uid=300)
         st = SimState()
         await mod_h.open_tool(m, st)
-        first_txt = m.answer.await_args_list[0].args[0]
+        first_txt = next(item.args[0] for item in m.answer.await_args_list if "<blockquote>" in item.args[0])
         assert "<blockquote>" in first_txt and "</blockquote>" in first_txt
         assert first_txt.count("<blockquote>") == first_txt.count("</blockquote>")
         assert "• 💡" not in first_txt and "• 🖼" not in first_txt and "• 🎞" not in first_txt
@@ -755,7 +755,7 @@ async def test_from_scratch_glass_ui_selective_colors_and_clean_emojis(tmp_path:
     remix_mp3, r_lbl = await mf_s.transform_audio_local(tone, tmp_path / "rmx", "slowed", mode="remix")
     ai_mp3, a_lbl = await mf_s.transform_audio_local(tone, tmp_path / "ai", "karaoke", mode="ai")
     assert remix_mp3.is_file() and remix_mp3.stat().st_size > 1000 and "Slowed" in r_lbl
-    assert ai_mp3.is_file() and ai_mp3.stat().st_size > 1000 and "AI" in a_lbl
+    assert ai_mp3.is_file() and ai_mp3.stat().st_size > 1000 and "کاهش صدای خواننده" in a_lbl and "AI" not in a_lbl
 
     # Auto-send audio on track identification
     monkeypatch.setattr(mf_s, "search_by_text", AsyncMock(return_value={
