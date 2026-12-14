@@ -1065,7 +1065,10 @@ async def setting_set(key: str, value: str, *, max_len: int = 200_000) -> None:
                ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP""",
             (key[:64], str(value)[: max(1, int(max_len))]),
         )
-        await conn.commit()
+        if key in _CHANNEL_KEYS:
+            await _commit_channels(conn)
+        else:
+            await conn.commit()
 
 
 # ---------- Referral System & Configurable Official Channel ----------
@@ -1095,6 +1098,58 @@ def normalize_channel_target(raw: str) -> tuple[str, str]:
     return "", ""
 
 
+_CHANNEL_KEYS = ('official_channel', 'official_channel_url', 'official_channel_force', 'official_channel_prompt')
+
+
+async def _commit_channels(conn) -> None:
+    """Publish the new generation in the same SQLite transaction as the change."""
+    await conn.execute("""INSERT INTO bot_settings(key, value) VALUES('channels_version', '1')
+        ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1, updated_at=CURRENT_TIMESTAMP""")
+    await conn.commit()
+    from core.middlewares import clear_channel_cache
+    clear_channel_cache()
+
+
+async def bump_channels_version() -> None:
+    async with _connect() as conn:
+        await _commit_channels(conn)
+
+
+async def channels_version() -> int:
+    return int(await _scalar("SELECT COALESCE((SELECT value FROM bot_settings WHERE key='channels_version'),0)"))
+
+
+def _official_config(values: dict) -> dict:
+    channel = values.get('official_channel', '').strip()
+    url = values.get('official_channel_url', '').strip()
+    if not url and channel.startswith('@'):
+        url = f'https://t.me/{channel[1:]}'
+    on = {'1', 'true', 'on', 'yes'}
+    return dict(channel=channel, url=url,
+                force_join=values.get('official_channel_force', '0').strip().lower() in on,
+                enabled=values.get('official_channel_prompt', '1').strip().lower() in on)
+
+
+async def membership_snapshot() -> tuple[int, list[dict]]:
+    """Read both lists and their generation in one snapshot. Propagate storage failures."""
+    async with _connect() as conn:
+        async with conn.execute("""SELECT key, value, NULL, NULL FROM bot_settings
+                WHERE key IN (?, ?, ?, ?, 'channels_version')
+                UNION ALL SELECT NULL, chat_id, title, invite_url FROM mandatory_chats WHERE is_active=1""",
+                _CHANNEL_KEYS) as cur:
+            rows = await cur.fetchall()
+    values = {key: value for key, value, _, _ in rows if key}
+    chats = [dict(chat_id=cid, title=title, invite_url=url) for key, cid, title, url in rows if key is None]
+    cfg = _official_config(values)
+    if cfg['enabled'] and cfg['force_join'] and cfg['channel']:
+        target = cfg['channel']
+        if target.startswith('-'):
+            target = int(target)
+        if not any(t['chat_id'] == target or (cfg['url'] and t['invite_url'] == cfg['url']) for t in chats):
+            chats.append(dict(chat_id=target, title='کانال رسمی چنته', invite_url=cfg['url']))
+    return int(values.get('channels_version', 0)), chats
+
+
 async def mandatory_chats(*, active_only: bool = False) -> list[dict]:
     sql = 'SELECT id, chat_id, title, invite_url, is_active FROM mandatory_chats'
     if active_only:
@@ -1110,53 +1165,59 @@ async def save_mandatory_chat(chat_id: int, title: str, invite_url: str) -> None
         await conn.execute('''INSERT INTO mandatory_chats(chat_id,title,invite_url) VALUES(?,?,?)
             ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, invite_url=excluded.invite_url''',
             (chat_id, title, invite_url))
-        await conn.commit()
+        await _commit_channels(conn)
 
 
-async def update_mandatory_chat(row_id: int, *, active: bool | None) -> None:
+async def replace_mandatory_chat(row_id: int, chat_id: int, title: str, invite_url: str,
+                                 *, expected_chat_id: int) -> bool:
+    """Replace one sponsor only if the selection still refers to the original chat."""
+    async with _connect() as conn:
+        cur = await conn.execute('''UPDATE mandatory_chats SET chat_id=?, title=?, invite_url=?
+            WHERE id=? AND chat_id=? AND NOT EXISTS (SELECT 1 FROM mandatory_chats WHERE chat_id=? AND id<>?)''',
+            (chat_id, title, invite_url, row_id, expected_chat_id, chat_id, row_id))
+        if cur.rowcount != 1:
+            return False
+        await _commit_channels(conn)
+        return True
+
+
+async def update_mandatory_chat(row_id: int, *, active: bool | None, expected_chat_id: int | None = None) -> bool:
+    # A permission check may have yielded to a weekly swap since the panel was rendered.
+    where = 'WHERE id=? AND (? IS NULL OR chat_id=?)'
+    args = (row_id, expected_chat_id, expected_chat_id)
     async with _connect() as conn:
         if active is None:
-            await conn.execute('DELETE FROM mandatory_chats WHERE id=?', (row_id,))
+            cur = await conn.execute(f'DELETE FROM mandatory_chats {where}', args)
         else:
-            await conn.execute('UPDATE mandatory_chats SET is_active=? WHERE id=?', (int(active), row_id))
-        await conn.commit()
+            cur = await conn.execute(f'UPDATE mandatory_chats SET is_active=? {where}', (int(active), *args))
+        if cur.rowcount != 1:
+            return False
+        await _commit_channels(conn)
+        return True
 
 
 async def get_official_channel() -> dict:
     """Return `{'channel': str, 'url': str, 'force_join': bool}` from persistent `bot_settings`."""
-    ch = (await setting_get("official_channel", "")).strip()
-    url = (await setting_get("official_channel_url", "")).strip()
-    force_raw = (await setting_get("official_channel_force", "0")).strip().lower()
-    prompt_raw = (await setting_get("official_channel_prompt", "1")).strip().lower()
-    if ch and not url and ch.startswith("@"):
-        url = f"https://t.me/{ch.lstrip('@')}"
-    return {
-        "channel": ch,
-        "url": url,
-        "force_join": force_raw in ("1", "true", "on", "yes"),
-        "enabled": prompt_raw in ("1", "true", "on", "yes"),
-    }
+    async with _connect() as conn:
+        async with conn.execute('SELECT key,value FROM bot_settings WHERE key IN (?,?,?,?)', _CHANNEL_KEYS) as cur:
+            return _official_config(dict(await cur.fetchall()))
 
 
 async def set_official_channel(raw_channel: str, *, force_join: bool | None = None) -> dict:
     """Persist official channel handle/ID & URL (or clear when empty) and optional `force_join` toggle."""
     clean = (raw_channel or "").strip()
-    if not clean:
-        await setting_set("official_channel", "")
-        await setting_set("official_channel_url", "")
-        if force_join is not None:
-            await setting_set("official_channel_force", "1" if force_join else "0")
-        else:
-            await setting_set("official_channel_force", "0")
-        return await get_official_channel()
-
     target, url = normalize_channel_target(clean)
-    if not target and not url:
+    if clean and not target and not url:
         raise ValueError("invalid_channel_format")
-    await setting_set("official_channel", target)
-    await setting_set("official_channel_url", url)
-    if force_join is not None:
-        await setting_set("official_channel_force", "1" if force_join else "0")
+    values = {'official_channel': target, 'official_channel_url': url}
+    if force_join is not None or not clean:
+        values['official_channel_force'] = '1' if force_join and target else '0'
+    async with _connect() as conn:
+        placeholders = ','.join('(?, ?)' for _ in values)
+        await conn.execute(f'''INSERT INTO bot_settings(key, value) VALUES {placeholders}
+            ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP''',
+            tuple(part for pair in values.items() for part in pair))
+        await _commit_channels(conn)
     return await get_official_channel()
 
 
@@ -1435,7 +1496,7 @@ async def admin_resolve_movie_request(req_id: int, status: str = "done") -> dict
 async def admin_basic_counts() -> dict[str, int]:
     """Read the operational dashboard in one snapshot without copying user records."""
     async with _connect() as conn:
-        async with conn.execute("""SELECT COUNT(*), COUNT(CASE WHEN date(last_seen)=date('now') THEN 1 END),
+        async with conn.execute("""SELECT COUNT(*), COUNT(CASE WHEN datetime(last_seen)>=datetime('now','-24 hours') THEN 1 END),
             (SELECT COUNT(*) FROM support_tickets WHERE status='open'),
             (SELECT COUNT(*) FROM movies_requests WHERE status='open') FROM users""") as cur:
             row = await cur.fetchone()
@@ -1452,21 +1513,29 @@ async def admin_broadcast_counts() -> tuple[int, int]:
 
 
 async def admin_dashboard_counts() -> dict:
-    chan_info = await get_official_channel()
-    return {
-        **await admin_basic_counts(),
-        "active_7d": await _scalar("SELECT COUNT(*) FROM users WHERE datetime(last_seen) >= datetime('now', '-7 days')"),
-        "banned": await _scalar("SELECT COUNT(*) FROM users WHERE is_banned=1"),
-        "referrals": await count_referrals(),
-        "official_channel": chan_info["channel"] or chan_info["url"],
-        "official_channel_force": chan_info["force_join"],
-        "links": await _scalar("SELECT COUNT(*) FROM shared_links"),
-        "file_cache": await _scalar("SELECT COUNT(*) FROM file_cache"),
-        "movies_cached": await _scalar("SELECT COUNT(*) FROM movies_catalog_cache"),
-        "movies_watched": await _scalar("SELECT COUNT(*) FROM movies_watched"),
-        "movies_votes": await _scalar("SELECT COUNT(*) FROM movies_votes"),
-        "maintenance": await is_maintenance_mode(),
-    }
+    # One snapshot keeps the two activity windows consistent even during a broadcast.
+    async with _connect() as conn:
+        async with conn.execute("""SELECT COUNT(*) AS users,
+            COUNT(CASE WHEN datetime(last_seen)>=datetime('now','-24 hours') THEN 1 END) AS active_today,
+            COUNT(CASE WHEN datetime(last_seen)>=datetime('now','-7 days') THEN 1 END) AS active_7d,
+            COUNT(CASE WHEN is_banned=1 THEN 1 END) AS banned,
+            (SELECT COUNT(*) FROM support_tickets WHERE status='open'),
+            (SELECT COUNT(*) FROM movies_requests WHERE status='open'),
+            (SELECT COUNT(*) FROM referrals), (SELECT COUNT(*) FROM shared_links),
+            (SELECT COUNT(*) FROM file_cache), (SELECT COUNT(*) FROM movies_catalog_cache),
+            (SELECT COUNT(*) FROM movies_watched), (SELECT COUNT(*) FROM movies_votes)
+            FROM users""") as cur:
+            row = await cur.fetchone()
+        async with conn.execute("SELECT key,value FROM bot_settings WHERE key IN (?,?,?,?,'maintenance_mode')",
+                                _CHANNEL_KEYS) as cur:
+            values = dict(await cur.fetchall())
+    fields = ('users', 'active_today', 'active_7d', 'banned', 'open_tickets', 'open_movie_requests',
+              'referrals', 'links', 'file_cache', 'movies_cached', 'movies_watched', 'movies_votes')
+    channel = _official_config(values)
+    return dict(zip(fields, map(int, row), strict=True),
+                official_channel=channel['channel'] or channel['url'],
+                official_channel_force=channel['enabled'] and channel['force_join'],
+                maintenance=values.get('maintenance_mode', '').strip().lower() in ('1', 'true', 'on', 'yes'))
 
 
 async def is_user_banned(user_id: int) -> bool:

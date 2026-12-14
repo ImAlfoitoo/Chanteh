@@ -1,6 +1,7 @@
 """Comprehensive tests for the full hidden `/admin` management dashboard."""
 from __future__ import annotations
 
+import os
 from types import SimpleNamespace
 
 import pytest
@@ -46,10 +47,19 @@ class FakeState:
 class FakeBot:
     def __init__(self, *, copy_errors: dict[int, list[Exception] | Exception] | None = None) -> None:
         self.sent_messages: list[tuple[int, str, dict]] = []
+        self.edits = []
         self.copied_messages: list[tuple[int, int, int]] = []
         self._copy_errors: dict[int, list[Exception]] = {}
         for k, v in (copy_errors or {}).items():
             self._copy_errors[k] = list(v) if isinstance(v, list) else [v]
+
+    async def edit_message_text(self, text, **kwargs):
+        self.edits.append((text, kwargs))
+        return SimpleNamespace(message_id=kwargs['message_id'])
+
+    def preview_action(self, action='send'):
+        return next(b.callback_data for row in self.edits[-1][1]['reply_markup'].inline_keyboard
+                    for b in row if b.callback_data.startswith(f'adm:bc:{action}:'))
 
     async def send_message(self, chat_id: int, text: str, **kwargs):
         self.sent_messages.append((chat_id, text, kwargs))
@@ -198,7 +208,7 @@ async def test_maintenance_mode_toggle_and_middleware_enforcement(tmpdb, monkeyp
     denied = FakeCall(202, 'adm:maint')
     await admin_panel.cb_admin_toggle_maintenance(denied)
     assert denied.alerts == [(admin_panel.OWNER_ONLY, True)] and not await db.is_maintenance_mode()
-    call_on = FakeCall(101, "adm:maint")
+    call_on = FakeCall(101, 'adm:maint:1:home')
     await admin_panel.cb_admin_toggle_maintenance(call_on)
     assert await db.is_maintenance_mode() is True
     assert "روشن" in call_on.alerts[0][0]
@@ -231,7 +241,7 @@ async def test_maintenance_mode_toggle_and_middleware_enforcement(tmpdb, monkeyp
         assert res == "admin_ok" and called_adm is True
 
     # Toggle maintenance OFF -> cache is immediately invalidated and regular user passes through!
-    call_off = FakeCall(101, "adm:maint")
+    call_off = FakeCall(101, 'adm:maint:0:home')
     await admin_panel.cb_admin_toggle_maintenance(call_off)
     assert await db.is_maintenance_mode() is False
 
@@ -271,8 +281,9 @@ async def test_user_search_detail_and_ban_unban_with_admin_protection(tmpdb, mon
     m_query = FakeMsg(101, "@alice_dev")
     await admin_panel.msg_admin_user_search(m_query, state)
     assert await state.get_state() is None
-    assert "301" in m_query.answers[-1][0]
-    assert "alice_dev" in m_query.answers[-1][0]
+    assert not m_query.answers
+    assert "301" in m_query.bot.edits[-1][0]
+    assert "alice_dev" in m_query.bot.edits[-1][0]
 
     # Detail card
     c_detail = FakeCall(101, "adm:u:301")
@@ -355,13 +366,13 @@ async def test_smart_broadcast_preview_confirm_and_delivery_report(tmpdb, monkey
     m_compose = FakeMsg(101, "اطلاعیه مهم بروزرسانی چنته!", bot=bot, message_id=77)
     await admin_panel.msg_broadcast_compose(m_compose, state)
     assert (101, 101, 77) in bot.copied_messages  # live preview copied to admin!
-    confirm_txt, confirm_kw = m_compose.answers[-1]
+    confirm_txt, confirm_kw = bot.edits[-1]
     assert "4" in confirm_txt
     cbs = [b.callback_data for row in confirm_kw["reply_markup"].inline_keyboard for b in row]
-    assert "adm:bc:send" in cbs and "adm:bc:cancel" in cbs
+    assert bot.preview_action() in cbs and bot.preview_action('cancel') in cbs
 
     # Confirm send -> throttled delivery with retry, blocked & failure tracking
-    c_send = FakeCall(101, "adm:bc:send", bot=bot)
+    c_send = FakeCall(101, bot.preview_action(), bot=bot)
     await admin_panel.cb_broadcast_send(c_send, state)
     assert await state.get_state() is None
 
@@ -378,8 +389,8 @@ async def test_smart_broadcast_preview_confirm_and_delivery_report(tmpdb, monkey
     assert await state.get_state() == admin_panel.AdminSG.broadcast_compose.state
     m_fwd = FakeMsg(101, None, bot=bot, message_id=88, photo=[SimpleNamespace(file_id="ph1")], forward_origin={"type": "channel"})
     await admin_panel.msg_broadcast_compose(m_fwd, state)
-    assert "پیام فورواردشده" in m_fwd.answers[-1][0]
-    c_cancel = FakeCall(101, "adm:bc:cancel", bot=bot)
+    assert "پیام فورواردشده" in bot.edits[-1][0]
+    c_cancel = FakeCall(101, bot.preview_action('cancel'), bot=bot)
     await admin_panel.cb_broadcast_cancel(c_cancel, state)
     assert await state.get_state() is None
 
@@ -391,6 +402,9 @@ async def test_system_dashboard_clean_temp(tmpdb, tmp_path, monkeypatch):
     (fake_temp / ".gitkeep").write_text("")
     stray = fake_temp / "stale_job.tmp"
     stray.write_bytes(b"0" * 1024)
+    os.utime(stray, (1, 1))
+    active = fake_temp / 'active.tmp'
+    active.write_text('working')
     monkeypatch.setattr(admin_panel, "TEMP_DIR", fake_temp)
 
     # Open system dashboard
@@ -398,14 +412,19 @@ async def test_system_dashboard_clean_temp(tmpdb, tmp_path, monkeypatch):
     await admin_panel.cb_admin_system(c_sys, FakeState())
     assert "سیستم و حافظه SSD" in c_sys.message.edits[-1][0]
 
-    # 1-tap clean temp + DB caches
+    # Confirm cleanup and retain recent work.
     c_clean = FakeCall(101, "adm:clean")
-    await admin_panel.cb_admin_clean_temp(c_clean)
+    state = FakeState()
+    await admin_panel.cb_admin_clean_temp(c_clean, state)
+    assert stray.exists()
+    c_clean.data = c_clean.message.edits[-1][1]['reply_markup'].inline_keyboard[0][0].callback_data
+    await admin_panel.cb_admin_clean_temp(c_clean, state)
     assert not stray.exists()
+    assert active.exists()
     assert (fake_temp / ".gitkeep").exists()
     clean_txt = c_clean.message.edits[-1][0].replace("\u2066", "").replace("\u2069", "")
     assert "پاک‌سازی انجام شد" in clean_txt
-    assert "temp=<code>1</code>" in clean_txt
+    assert "فایل موقت: <code>1</code>" in clean_txt
 
 async def test_movie_requests_queue_resolve_and_notify(tmpdb, monkeypatch):
     _set_admins(monkeypatch, primary=101, all_ids=(101,))
@@ -475,7 +494,7 @@ async def test_support_tickets_queue_detail_and_inline_reply(tmpdb, monkeypatch)
     assert updated["status"] == "answered"
     assert "برطرف شد" in updated["answer"]
     assert any(uid == 601 and "برطرف شد" in txt for uid, txt, _ in bot.sent_messages)
-    assert "با موفقیت" in m_rep.answers[-1][0]
+    assert "با موفقیت" in bot.edits[-1][0] and not m_rep.answers
 
 
 async def test_owner_manages_roles_and_revokes_pending_reply(tmpdb, monkeypatch):
@@ -494,7 +513,7 @@ async def test_owner_manages_roles_and_revokes_pending_reply(tmpdb, monkeypatch)
     await handlers.admin(sub)
     text, kw = sub.answers[0]
     assert 'ادمین کمکی' in text and 'SSD' not in text
-    assert {btn.callback_data for row in kw['reply_markup'].inline_keyboard for btn in row} == {'adm:home', 'adm:tix', 'adm:mreqs'}
+    assert {btn.callback_data for row in kw['reply_markup'].inline_keyboard for btn in row} == {'adm:home', 'adm:tix', 'adm:mreqs', 'adm:diag'}
     tid = await db.ticket_create(401, 'client', 'question')
     pending = FakeState()
     await admin_panel.cb_admin_ticket_reply_start(FakeCall(303, f'adm:treply:{tid}'), pending)
@@ -645,7 +664,6 @@ async def test_private_gate_live_recheck_and_roles(tmpdb, monkeypatch):
 
 
 async def test_direct_message_preview_scope_and_blocked_users(tmpdb, monkeypatch):
-    from unittest.mock import AsyncMock
     _set_admins(monkeypatch)
     await db.upsert_user(888, 'user_8', 'One')
     await db.upsert_user(1888, 'usera8', 'Two')
@@ -660,12 +678,12 @@ async def test_direct_message_preview_scope_and_blocked_users(tmpdb, monkeypatch
     await admin_panel.cb_admin_unban_user(FakeCall(101, 'adm:unban:888'))
     await admin_panel.msg_direct_id(FakeMsg(101, '888'), state)
     msg = FakeMsg(101, 'hello', bot=bot)
-    msg.answer = AsyncMock(return_value=SimpleNamespace(message_id=76))
     await admin_panel.msg_broadcast_compose(msg, state)
-    call = FakeCall(101, 'adm:bc:send', bot=bot)
+    call = FakeCall(101, bot.preview_action(), bot=bot)
+    call.message.message_id = 76
     await admin_panel.cb_broadcast_send(call, state)
     assert bot.copied_messages == [(101, 101, 10)]
-    call.message.message_id = 76
+    call.message.message_id = 10
     await admin_panel.cb_broadcast_send(call, state)
     await admin_panel.cb_broadcast_send(call, state)
     assert bot.copied_messages == [(101, 101, 10), (888, 101, 999)]
@@ -692,5 +710,5 @@ async def test_active_broadcast_excludes_old_and_banned(tmpdb, monkeypatch):
     state, bot = FakeState(), FakeBot()
     await admin_panel.cb_broadcast_7d(FakeCall(101, 'adm:bc:7d'), state)
     await admin_panel.msg_broadcast_compose(FakeMsg(101, 'news', bot=bot), state)
-    await admin_panel.cb_broadcast_send(FakeCall(101, 'adm:bc:send', bot=bot), state)
+    await admin_panel.cb_broadcast_send(FakeCall(101, bot.preview_action(), bot=bot), state)
     assert [row[0] for row in bot.copied_messages] == [101, 401]

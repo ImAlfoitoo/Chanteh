@@ -28,12 +28,7 @@ from core.keyboards import (
     main_menu,
     tools_menu,
 )
-from core.middlewares import (
-    membership_prompt,
-    build_channel_join_prompt,
-    check_user_joined_official_channel,
-    clear_channel_cache,
-)
+from core.middlewares import begin_action, defer_action, membership_prompt, take_action
 from database import db
 from utils.bot_ui import get_ctx_payload, glass_box, safe_copy_btn, step_card
 from utils.cache import UserTokenStore
@@ -169,36 +164,30 @@ async def _notify_inviter(bot, inviter_id: int, invitee_name: str) -> None:
 
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext) -> None:
+async def cmd_start(message: Message, state: FSMContext, membership_checked: bool = False, welcome_sent: bool = False) -> None:
     from core.group_support import is_group
     if is_group(message):
         await cmd_menu(message, state)
         return
     u = getattr(message, "from_user", None)
+    bot = getattr(message, "bot", None)
+    parts = (getattr(message, 'text', None) or getattr(message, 'caption', None) or '').split(maxsplit=1)
+    payload = parts[1].strip() if len(parts) == 2 else ''
+    if payload and not membership_checked:
+        if not u:
+            return
+        prompt = await membership_prompt(bot, u.id)
+        if prompt:
+            token = begin_action(bot, u.id, message)
+            await send_welcome(message)
+            await defer_action(
+                bot, u.id, message, prompt,
+                lambda: cmd_start(message, state, membership_checked=True, welcome_sent=True), token,
+            )
+            return
     if u:
         await db.upsert_user(u.id, getattr(u, "username", None), getattr(u, "full_name", None))
     await clear_state(state)
-
-    # Force-Join gate FIRST (defense in depth behind the middleware): no deep-link
-    # delivery or referral credit may run before membership is confirmed.
-    bot = getattr(message, "bot", None)
-    chan_cfg = await db.get_official_channel()
-    if u and not await is_admin(u.id):
-        prompt = await membership_prompt(bot, u.id)
-        if prompt:
-            await message.answer(prompt[0], reply_markup=prompt[1], parse_mode="HTML")
-            return
-        if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel"):
-            joined = await check_user_joined_official_channel(bot, u.id, chan_cfg, strict=True)
-            if not joined:
-                prompt_html, join_kb = build_channel_join_prompt(chan_cfg)
-                await message.answer(prompt_html, reply_markup=join_kb, parse_mode="HTML")
-                return
-
-    # Check for Link Maker (`lm_`), QR Media (`qr_`), or Referral (`ref_<uid>`) deep link payload
-    raw_text = (getattr(message, "text", None) or "").strip()
-    parts = raw_text.split(maxsplit=1)
-    payload = parts[1].strip() if len(parts) == 2 else ""
 
     if payload.startswith("lm_"):
         from modules.link_maker import handler as lm_handler
@@ -217,6 +206,11 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
         if credited:
             await _notify_inviter(bot, inviter_id, getattr(u, "full_name", "") or getattr(u, "username", ""))
 
+    if not welcome_sent:
+        await send_welcome(message)
+
+
+async def send_welcome(message: Message) -> None:
     welcome_lines = [
         "<b>کاربرد:</b> چنته کارهای روزمره با فایل، فیلم، متن و خبر را در همین تلگرام انجام می‌دهد.",
         "<b>برای شروع:</b> یکی از ۴ بخش پایین را بزنید؛ راهنمای همان بخش می‌گوید چه چیزی بفرستید.",
@@ -224,6 +218,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
         "<b>نتیجه:</b> پاسخ یا فایل آماده در همین چت به شما می‌رسد.",
         "🎁 برای گرفتن لینک دعوت شخصی و دیدن تعداد دعوت‌ها /invite را بزنید.",
     ]
+    chan_cfg = await db.get_official_channel()
     if chan_cfg.get("enabled", True) and (chan_cfg.get("channel") or chan_cfg.get("url")):
         ch_disp = html.escape(chan_cfg.get("channel") or chan_cfg.get("url") or "")
         welcome_lines.append(f"📢 <b>کانال رسمی چنته:</b> {ch_disp}")
@@ -284,17 +279,13 @@ async def _edit_join_prompt(message, text: str, kb) -> None:
         else:
             await message.edit_text(text, reply_markup=kb, parse_mode="HTML")
     except Exception:
-        try:
-            await message.answer(text, reply_markup=kb, parse_mode="HTML")
-        except Exception:
-            pass
+        # An unchanged edit also raises. Keep the original button bound to the pending action.
+        return
 
 
 @router.callback_query(F.data == "core:chkjoin")
 async def cb_verify_channel_join(call: CallbackQuery, state: FSMContext | None = None) -> None:
     uid = call.from_user.id if call.from_user else 0
-    clear_channel_cache(uid)
-    chan_cfg = await db.get_official_channel()
     bot = getattr(call, "bot", None) or getattr(getattr(call, "message", None), "bot", None)
     if not call.message or getattr(call.message.chat, 'type', 'private') != 'private':
         await call.answer()
@@ -304,35 +295,18 @@ async def cb_verify_channel_join(call: CallbackQuery, state: FSMContext | None =
         await call.answer('عضویت در همهٔ موارد هنوز تأیید نشده است.', show_alert=True)
         await _edit_join_prompt(call.message, prompt[0], prompt[1])
         return
-    if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and not await is_admin(uid):
-        joined = await check_user_joined_official_channel(bot, uid, chan_cfg, bypass_cache=True, strict=True)
-        if not joined:
-            await call.answer("هنوز عضو کانال نشده‌اید؛ ابتدا دکمه عضویت در کانال را بزنید 📢", show_alert=True)
-            text, kb = build_channel_join_prompt(chan_cfg)
-            await _edit_join_prompt(call.message, text, kb)
-            return
-    # Unlock smoothly: drop any stale FSM state so the next message opens the main menu cleanly.
-    if state is not None:
-        try:
+    resume = take_action(bot, uid, call.message)
+    if resume is False:
+        await call.answer('این درخواست قبلاً بررسی شده یا تغییر کرده است.')
+        return
+    await call.answer('عضویت شما تأیید شد ✅')
+    await _edit_join_prompt(call.message, step_card('✅', 'عضویت تأیید شد', ['می‌توانید از امکانات چنته استفاده کنید.']), None)
+    if resume:
+        await resume()
+    else:
+        if state is not None:
             await clear_state(state)
-        except Exception:
-            pass
-    await call.answer("عضویت شما تأیید شد! خوش آمدید ✅")
-    if call.message:
-        await call.message.answer(
-            step_card(
-                "✅",
-                "عضویت شما تأیید شد",
-                [
-                    "◈ ممنون از همراهی شما! اکنون همه بخش‌های چنته برای شما باز است.",
-                    "◉ یکی از ۴ بخش منوی پایین صفحه را انتخاب کنید.",
-                ],
-                "بخش دلخواه را انتخاب کنید:",
-            ),
-            reply_markup=main_menu(),
-            parse_mode="HTML",
-        )
-        await send_start_links(call.message)
+        await call.message.answer('یکی از چهار بخش زیر را انتخاب کنید.', reply_markup=main_menu())
 
 
 @router.message(F.text == BTN_TOOLS)
@@ -969,7 +943,7 @@ async def cb_limit_bypass_long_text(call: CallbackQuery) -> None:
         await limit_bypass.send_long_text_sequenced(call.message, text, title=title)
 
 
-@router.message(StateFilter(None), ~F.text.in_(MENU_TEXTS))
+@router.message(StateFilter(None), ~F.text.in_(MENU_TEXTS), ~Command('reply'))
 async def idle_fallback(message: Message, state: FSMContext | None = None) -> None:
     raw = (getattr(message, "text", None) or "").strip()
     if raw.startswith("/"):

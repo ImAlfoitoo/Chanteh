@@ -3,8 +3,8 @@ from __future__ import annotations
 
 from collections import deque
 import asyncio
-import html
 import logging
+import re
 import time
 from typing import Any, Awaitable, Callable
 
@@ -15,6 +15,7 @@ from core import admin_auth
 from core.config import settings
 from core.keyboards import MENU_TEXTS
 from database import db
+from utils.cache import TTLCache
 
 log = logging.getLogger("chanteh.middleware")
 
@@ -34,8 +35,11 @@ MAINTENANCE_TEXT = (
 )
 
 _MAINT_CACHE: list[float | bool] = [0.0, False]  # [expires_monotonic, enabled]
-_CHAN_CFG_CACHE: list[object] = [0.0, {"channel": "", "url": "", "force_join": False}]
-_CHAN_MEMBER_CACHE: dict[tuple[int, str], tuple[float, bool]] = {}
+_CHAN_CFG_CACHE: tuple[int, list[dict]] | None = None
+_CHAN_MEMBER_CACHE: dict[tuple[int, int], tuple[float, asyncio.Future[list[bool]]]] = {}
+_PENDING: TTLCache[tuple[int, int, int], tuple[int | None, Callable[[], Awaitable[Any]]]] = TTLCache(600, 1000)
+_USED_PROMPTS = TTLCache(600, 2000)
+_LATEST = TTLCache(660, 5000)
 _ALLOWED_MEMBER_STATUSES = frozenset({"creator", "administrator", "member"})
 
 
@@ -44,38 +48,68 @@ def clear_maintenance_cache() -> None:
 
 
 def clear_channel_cache(user_id: int | None = None) -> None:
-    """Invalidate cached official-channel config and/or a specific user's membership status."""
-    _CHAN_CFG_CACHE[0] = 0.0
+    """Detach pending checks without cancelling other callers' requests."""
+    global _CHAN_CFG_CACHE
+    _CHAN_CFG_CACHE = None
     if user_id is None:
         _CHAN_MEMBER_CACHE.clear()
     else:
-        for k in [key for key in _CHAN_MEMBER_CACHE if key[0] == int(user_id)]:
-            _CHAN_MEMBER_CACHE.pop(k, None)
+        for key in tuple(_CHAN_MEMBER_CACHE):
+            if key[0] == user_id:
+                _CHAN_MEMBER_CACHE.pop(key)
 
 
-def build_channel_join_prompt(channel_cfg: dict) -> tuple[str, InlineKeyboardMarkup]:
-    """Build a beginner-friendly official channel join card + neutral inline buttons (`style=None`)."""
-    ch = str(channel_cfg.get("channel") or "").strip()
-    url = str(channel_cfg.get("url") or "").strip()
-    if not url and ch.startswith("@"):
-        url = f"https://t.me/{ch.lstrip('@')}"
-    disp = html.escape(ch if ch.startswith("@") else (url or "کانال رسمی چنته"))
-    text = (
-        "📢  <b>عضویت در کانال رسمی چنته</b>\n\n"
-        "<blockquote>"
-        f"◈ برای استفاده رایگان از همه امکانات ربات، ابتدا در کانال رسمی ما ({disp}) عضو شوید.\n"
-        "◉ ۱) روی دکمه <b>«📢 ورود و عضویت در کانال»</b> بزنید و دکمه Join را لمس کنید.\n"
-        "◉ ۲) سپس به ربات برگردید و روی <b>«✅ عضو شدم / بررسی مجدد»</b> بزنید."
-        "</blockquote>"
-    )
-    rows: list[list[InlineKeyboardButton]] = []
-    if url:
-        rows.append([InlineKeyboardButton(text="📢 ورود و عضویت در کانال رسمی چنته", url=url)])
-    rows.append([InlineKeyboardButton(text="✅ عضو شدم / بررسی مجدد", callback_data="core:chkjoin")])
-    return text, InlineKeyboardMarkup(inline_keyboard=rows)
+def _pending_key(bot, uid, message):
+    return getattr(bot, 'id', 0), uid, getattr(message.chat, 'id', uid)
 
 
-async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg: dict, *, bypass_cache: bool = False, strict: bool = False) -> bool:
+def begin_action(bot, uid, message):
+    key = _pending_key(bot, uid, message)
+    token = object()
+    _LATEST.set(key, token)
+    previous = _PENDING.pop(key)
+    if previous:
+        _USED_PROMPTS.set((*key, previous[0]), True)
+    return token
+
+
+async def defer_action(bot, uid, message, prompt, resume, token=None):
+    key = _pending_key(bot, uid, message)
+    if token is None:
+        token = begin_action(bot, uid, message)
+    if _LATEST.get(key) is not token:
+        return
+    sent = await message.answer(prompt[0], reply_markup=prompt[1], parse_mode='HTML')
+    mid = getattr(sent, 'message_id', None)
+    if _LATEST.get(key) is not token:
+        _USED_PROMPTS.set((*key, mid), True)
+        return
+
+    async def resume_current():
+        # Another action may arrive while Telegram acknowledges the verification.
+        if _LATEST.get(key) is token:
+            return await resume()
+
+    _PENDING.set(key, (mid, resume_current))
+
+
+def take_action(bot, uid, message):
+    """Match the latest prompt and consume exactly once, without yielding between get/pop."""
+    key = _pending_key(bot, uid, message)
+    prompt_key = (*key, message.message_id)
+    entry = _PENDING.get(key)
+    if entry and entry[0] not in (None, message.message_id):
+        return False
+    if not entry and _USED_PROMPTS.get(prompt_key):
+        return False
+    _USED_PROMPTS.set(prompt_key, True)
+    if entry:
+        _PENDING.pop(key)
+        return entry[1]
+    return None
+
+
+async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg: dict, *, bypass_cache: bool = False, strict: bool = True) -> bool:
     """Verify via Telegram Bot API whether `user_id` is a member of `channel_cfg['channel']`.
 
     Mandatory targets require a successful response. Legacy optional checks may fail open.
@@ -83,13 +117,6 @@ async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg
     target = str(channel_cfg.get("channel") or "").strip()
     if not target or bot is None or not hasattr(bot, "get_chat_member"):
         return not strict
-
-    cache_key = (int(user_id), target.lower())
-    now = time.monotonic()
-    if not bypass_cache:
-        cached = _CHAN_MEMBER_CACHE.get(cache_key)
-        if cached is not None and now < cached[0]:
-            return cached[1]
 
     chat_ref: int | str = int(target) if target.lstrip("-").isdigit() else target
     try:
@@ -99,37 +126,70 @@ async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg
         # Handle enum values like ChatMemberStatus.MEMBER
         if "." in status:
             status = status.rsplit(".", 1)[-1]
-        if status == "restricted":
-            is_member = bool(getattr(member, "is_member", False))
-        else:
-            is_member = status in _ALLOWED_MEMBER_STATUSES
+        return status in _ALLOWED_MEMBER_STATUSES or (status == 'restricted' and getattr(member, 'is_member', None) is True)
     except Exception as exc:
         log.warning("Membership check unavailable for %s: %s", target, type(exc).__name__)
         return not strict
 
-    if len(_CHAN_MEMBER_CACHE) > 5000:
-        _CHAN_MEMBER_CACHE.clear()
-    _CHAN_MEMBER_CACHE[cache_key] = (now + (60.0 if is_member else 8.0), is_member)
-    return is_member
+
+async def _check_targets(bot, uid: int, version: int, targets: list[dict], *, live: bool) -> list[bool]:
+    """Coalesce simultaneous checks for one user and channel generation only."""
+    key = (uid, version)
+    cached = _CHAN_MEMBER_CACHE.get(key)
+    if not live and cached and time.monotonic() < cached[0] and not cached[1].done():
+        return await asyncio.shield(cached[1])
+
+    checks = asyncio.gather(*(check_user_joined_official_channel(
+        bot, uid, {'channel': t['chat_id']}, strict=True
+    ) for t in targets))
+    if live:
+        _CHAN_MEMBER_CACHE.pop(key, None)
+        return await checks
+
+    def forget(done):
+        current = _CHAN_MEMBER_CACHE.get(key)
+        if current and current[1] is done:
+            _CHAN_MEMBER_CACHE.pop(key)
+
+    _CHAN_MEMBER_CACHE[key] = (time.monotonic() + 6.0, checks)
+    checks.add_done_callback(forget)
+    return await asyncio.shield(checks)
 
 
 async def membership_prompt(bot, uid: int, *, live: bool = False):
+    global _CHAN_CFG_CACHE
     from utils.bot_ui import step_card
 
-    targets = await db.mandatory_chats(active_only=True)
-    if not targets or await admin_auth.is_admin(uid):
-        return None
-    joined = await asyncio.gather(*(check_user_joined_official_channel(
-        bot, uid, {'channel': t['chat_id']}, bypass_cache=live, strict=True
-    ) for t in targets))
+    verify = InlineKeyboardButton(text='✅ عضو شدم / بررسی مجدد', callback_data='core:chkjoin')
+    try:
+        if await admin_auth.is_admin(uid):
+            return None
+        for _ in range(2):
+            snapshot = _CHAN_CFG_CACHE
+            if live or snapshot is None or snapshot[0] != await db.channels_version():
+                snapshot = await db.membership_snapshot()
+                _CHAN_CFG_CACHE = snapshot
+            version, targets = snapshot
+            joined = await _check_targets(bot, uid, version, targets, live=live) if targets else []
+            # Admin edits may have landed during the Telegram round trip.
+            if version == await db.channels_version():
+                break
+            live = True
+        else:
+            raise RuntimeError('membership configuration changed repeatedly')
+    except Exception as exc:
+        log.warning('Membership configuration unavailable: %s', type(exc).__name__)
+        return step_card('📢', 'بررسی عضویت', [
+            'فعلاً بررسی عضویت ممکن نیست. کمی بعد «بررسی مجدد» را بزنید.',
+        ]), InlineKeyboardMarkup(inline_keyboard=[[verify]])
     rows = [[InlineKeyboardButton(text='📢 ' + t['title'][:55], url=t['invite_url'])]
             for t, ok in zip(targets, joined) if not ok]
     if not rows:
         return None
-    rows.append([InlineKeyboardButton(text='✅ عضو شدم / بررسی مجدد', callback_data='core:chkjoin')])
+    rows.append([verify])
     return step_card('📢', 'عضویت اجباری', [
-        'برای استفاده از ربات، ابتدا در کانال(های) زیر عضو شوید و سپس بررسی عضویت را بزنید.',
-        'اگر قبلاً عضو شده‌اید و تأیید انجام نشد، کمی بعد دوباره امتحان کنید.',
+        'برای ادامه، هر کانال یا گروه زیر را باز کنید و «عضویت» را بزنید.',
+        'سپس برگردید و «عضو شدم / بررسی مجدد» را بزنید تا درخواستتان ادامه پیدا کند.',
     ]), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -180,18 +240,6 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
         _MAINT_CACHE[1] = enabled
         return enabled
 
-    async def _get_channel_cfg(self) -> dict:
-        now = time.monotonic()
-        if now < float(_CHAN_CFG_CACHE[0]):  # type: ignore[arg-type]
-            return dict(_CHAN_CFG_CACHE[1])  # type: ignore[arg-type]
-        try:
-            cfg = await db.get_official_channel()
-        except Exception:
-            cfg = {"channel": "", "url": "", "force_join": False}
-        _CHAN_CFG_CACHE[0] = now + 5.0
-        _CHAN_CFG_CACHE[1] = cfg
-        return cfg
-
     async def __call__(
         self,
         handler: Callable[[TelegramObject, dict[str, Any]], Awaitable[Any]],
@@ -204,6 +252,11 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
         uid = user.id
         if admin_auth.is_owner(uid):
             return await handler(event, data)
+        cb_data = event.data if isinstance(event, CallbackQuery) else None
+        msg = event.message if isinstance(event, CallbackQuery) else event
+        private = getattr(getattr(msg, 'chat', None), 'type', None) == 'private'
+        protected = private and cb_data != 'core:chkjoin'
+        bot = data.get('bot') or getattr(event, 'bot', None)
         # Enforce DB ban flag if set (with a clear notice instead of a silent drop)
         try:
             if await db.is_user_banned(uid):
@@ -242,12 +295,17 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
             while dq and (now - dq[0]) > self.burst_window:
                 dq.popleft()
             if len(dq) >= self.burst_limit:
-                if now - self._last_warn.get(uid, 0.0) >= 4.0:
+                if isinstance(event, CallbackQuery):
+                    # Every throttled callback must be acknowledged so Telegram
+                    # stops its spinner; keep the acknowledgement silent.
+                    try:
+                        await event.answer()
+                    except Exception:
+                        pass
+                elif now - self._last_warn.get(uid, 0.0) >= 4.0:
                     self._last_warn[uid] = now
                     try:
-                        if isinstance(event, CallbackQuery):
-                            await event.answer(THROTTLE_TEXT, show_alert=False)
-                        elif isinstance(event, Message):
+                        if isinstance(event, Message):
                             await event.answer(THROTTLE_TEXT)
                     except Exception:
                         pass
@@ -255,33 +313,40 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
             dq.append(now)
 
         # Protect private deep links and callbacks as well as ordinary messages.
-        cb_data = (getattr(event, "data", None) or "").strip() if isinstance(event, CallbackQuery) else ""
-        msg = event.message if isinstance(event, CallbackQuery) else event
-        private = getattr(getattr(msg, 'chat', None), 'type', None) == 'private'
-        if private and cb_data != 'core:chkjoin':
-            prompt = await membership_prompt(data.get('bot') or getattr(event, 'bot', None), uid)
+        if protected:
+            token = begin_action(bot, uid, msg)
+            text = (getattr(msg, 'text', None) or getattr(msg, 'caption', None) or '') if event is msg else ''
+            if re.match(r'/start(?:@\w+)?(?:\s|$)', text):
+                data['action_token'] = token
+                if len(text.split(maxsplit=1)) == 1:
+                    return await handler(event, data)
+                from core.handlers import send_welcome
+                await send_welcome(msg)
+                data['welcome_sent'] = True
+            prompt = await membership_prompt(bot, uid)
+            data['membership_checked'] = True
             if prompt:
                 if isinstance(event, CallbackQuery):
                     await event.answer()
-                await msg.answer(prompt[0], reply_markup=prompt[1], parse_mode='HTML')
+
+                async def resume():
+                    # Continue through aiogram's original router and filters with the original FSM context.
+                    state = data.get('state')
+                    if state and 'raw_state' in data and await state.get_state() != data['raw_state']:
+                        await msg.answer('مرحله تغییر کرده است. درخواستتان را دوباره بفرستید.')
+                        return
+                    original = event
+                    if isinstance(event, CallbackQuery):
+                        # Telegram has already acknowledged this query. Preserve handler feedback.
+                        async def answered(text=None, **kwargs):
+                            if text:
+                                await msg.answer(text, parse_mode=None)
+                        original = event.model_copy(update={'answer': answered})
+                    return await handler(original, data)
+
+                await defer_action(bot, uid, msg, prompt, resume, token)
                 return None
-            chan_cfg = await self._get_channel_cfg()
-            if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and not await admin_auth.is_admin(uid):
-                bot = data.get("bot") or getattr(event, "bot", None)
-                # Strict gate: an API error must never fail open into the bot.
-                joined = await check_user_joined_official_channel(bot, uid, chan_cfg, strict=True)
-                if not joined:
-                    prompt_html, join_kb = build_channel_join_prompt(chan_cfg)
-                    try:
-                        if isinstance(event, CallbackQuery):
-                            await event.answer("ابتدا در کانال رسمی چنته عضو شوید 📢", show_alert=False)
-                            if event.message:
-                                await event.message.answer(prompt_html, reply_markup=join_kb, parse_mode="HTML")
-                        elif isinstance(event, Message):
-                            await event.answer(prompt_html, reply_markup=join_kb, parse_mode="HTML")
-                    except Exception:
-                        pass
-                    return None
+            data['action_token'] = token
 
         # Never apply 0.75s text cooldown to media/documents/albums, callbacks, or reply-keyboard navigation buttons
         if _is_media_message(event) or not isinstance(event, Message) or not event.text or event.text in MENU_TEXTS:

@@ -129,6 +129,7 @@ def _kb_buttons(kwargs):
     ("kicked", None, False),
     ("restricted", False, False),
     ("restricted", True, True),
+    ("restricted", None, False),
 ])
 async def test_membership_status_matrix(status, is_member, expected):
     bot = FakeBot()
@@ -163,7 +164,7 @@ async def test_gate_blocks_partial_member_and_lists_only_missing(tmpdb, monkeypa
     assert await gate(handler, msg, {"event_from_user": msg.from_user, "bot": bot}) is None
     handler.assert_not_awaited()
     text, opts = msg.answers[-1]
-    assert "برای استفاده از ربات، ابتدا در کانال(های) زیر عضو شوید" in text
+    assert "عضویت اجباری" in text
     btns = _kb_buttons(opts)
     urls = [b.url for b in btns if getattr(b, "url", None)]
     assert urls == ["https://t.me/+Club"]  # only the still-missing channel is offered
@@ -177,7 +178,7 @@ async def test_gate_exempts_owner_and_subadmin_but_not_regular(tmpdb, monkeypatc
     gate = AccessAndThrottleMiddleware()
     handler = AsyncMock(return_value="allowed")
     for uid in (OWNER, SUB):
-        msg = FakeMsg(uid, "/start", bot=bot)
+        msg = FakeMsg(uid, "/tools", bot=bot)
         assert await gate(handler, msg, {"event_from_user": msg.from_user, "bot": bot}) == "allowed"
     msg = FakeMsg(777, "hello", bot=bot)
     assert await gate(handler, msg, {"event_from_user": msg.from_user, "bot": bot}) is None
@@ -240,7 +241,7 @@ async def test_banned_user_gets_clear_notice(tmpdb, monkeypatch):
 
 # ---------- chkjoin unlock / remaining list ----------
 
-async def test_chkjoin_lists_remaining_then_unlocks_and_clears_state(tmp_path, monkeypatch, tmpdb):
+async def test_chkjoin_lists_remaining_then_returns_to_menu_without_target(monkeypatch, tmpdb):
     _set_admins(monkeypatch)
     await db.save_mandatory_chat(-123, "News", "https://t.me/news_demo")
     await db.save_mandatory_chat(-456, "Club", "https://t.me/+Club")
@@ -262,8 +263,8 @@ async def test_chkjoin_lists_remaining_then_unlocks_and_clears_state(tmp_path, m
     joined.add(-456)
     await handlers.cb_verify_channel_join(call, state)
     assert call.alerts[-1][1] is False
-    assert await state.get_state() is None  # stale FSM dropped on unlock
-    assert any(kwargs.get("reply_markup") is not None for _t, kwargs in msg.answers)  # main menu sent
+    assert await state.get_state() is None
+    assert [len(row) for row in msg.answers[-1][1]['reply_markup'].keyboard] == [2, 2]
 
 
 async def test_start_deep_link_blocked_until_joined(tmpdb, monkeypatch):
@@ -276,7 +277,7 @@ async def test_start_deep_link_blocked_until_joined(tmpdb, monkeypatch):
     await handlers.cmd_start(msg, FakeState())
     assert await db.count_referrals() == 0  # no credit before the gate
     assert any("عضویت اجباری" in (t or "") for t, _k in msg.answers)
-    assert not any("به چنته خوش آمدید" in (t or "") for t, _k in msg.answers)
+    assert any("به چنته خوش آمدید" in (t or "") for t, _k in msg.answers)
 
 
 # ---------- /admin upgrades ----------

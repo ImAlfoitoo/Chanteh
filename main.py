@@ -61,6 +61,7 @@ def build_dispatcher() -> Dispatcher:
     dp.message.outer_middleware(access_mw)
     dp.callback_query.outer_middleware(access_mw)
     dp.message.outer_middleware(UserTrackingMiddleware())
+    dp.callback_query.outer_middleware(UserTrackingMiddleware())
     module_names = all_module_names()
     routers = [core_router] + [importlib.import_module(f"modules.{n}.handler").router for n in module_names]
     for r in routers:
