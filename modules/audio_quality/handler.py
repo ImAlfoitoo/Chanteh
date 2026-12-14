@@ -153,6 +153,8 @@ async def receive_audio(message: Message, state: FSMContext) -> None:
 def _presets_inline_kb() -> InlineKeyboardMarkup:
     """Strictly neutral Inline DSP preset selector (Reply keyboard stays clean Back/Home navigation)."""
     rows = [[InlineKeyboardButton(text=lbl, callback_data=f"aq:q:{pr}")] for lbl, pr in service.PRESETS.items()]
+    speeds = [InlineKeyboardButton(text=f'سرعت {rate}×', callback_data=f'aq:q:{key}') for key, rate in service.SPEEDS.items()]
+    rows.extend([speeds[:2], speeds[2:]])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -174,7 +176,7 @@ async def _execute_audio_enhance(
     try:
         out, out_sum = await run_limited(service.enhance_audio, src, out_dir, preset, user_id=uid, status_msg=status)
         elapsed = time.perf_counter() - t0
-        desc = html.escape(str(service.PRESET_SPECS[preset][-1]))
+        desc = 'سرعت پخش با حفظ زیر و بمی صدا تغییر کرد.' if preset in service.SPEEDS else html.escape(str(service.PRESET_SPECS[preset][-1]))
         cap = step_card(
             "🎧",
             html.escape(label_text),
@@ -257,6 +259,7 @@ async def _dispatch_audio_preset(message: Message, state: FSMContext, preset: st
 async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     preset = call.data.split(":", 2)[2]
     label_map = {v: k for k, v in service.PRESETS.items()}
+    label_map.update({key: f'سرعت {rate}×' for key, rate in service.SPEEDS.items()})
     label_text = label_map.get(preset)
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)

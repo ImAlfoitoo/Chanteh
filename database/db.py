@@ -534,10 +534,15 @@ def file_cache_key(source_key: str, quality: str) -> str:
     return hashlib.sha256(f"{source_key}|{quality}".encode("utf-8")).hexdigest()
 
 
+def _cache_age() -> str:
+    from core.config import settings
+    return f"-{max(1, getattr(settings, 'file_cache_ttl_days', 30))} days"
+
+
 async def get_cached_file(key: str) -> tuple[str, str] | None:
     """Read both typed Telegram IDs and the original downloader's `id|type` rows."""
     async with _connect() as conn:
-        async with conn.execute("SELECT file_id, file_type FROM file_cache WHERE cache_key=?", (key,)) as cur:
+        async with conn.execute("SELECT file_id, file_type FROM file_cache WHERE cache_key=? AND datetime(created_at)>datetime('now', ?)", (key, _cache_age())) as cur:
             row = await cur.fetchone()
     if not row:
         return None
@@ -547,7 +552,7 @@ async def get_cached_file(key: str) -> tuple[str, str] | None:
 
 async def cache_get(key: str) -> str | None:
     async with _connect() as conn:
-        async with conn.execute("SELECT file_id FROM file_cache WHERE cache_key=?", (key,)) as cur:
+        async with conn.execute("SELECT file_id FROM file_cache WHERE cache_key=? AND datetime(created_at)>datetime('now', ?)", (key, _cache_age())) as cur:
             row = await cur.fetchone()
             return row[0] if row else None
 
@@ -574,7 +579,7 @@ async def prune_file_cache(max_age_days: int = 30, max_rows: int = 20000) -> int
     removed = 0
     async with _connect() as conn:
         cur = await conn.execute(
-            "DELETE FROM file_cache WHERE datetime(created_at) < datetime('now', ?)",
+            "DELETE FROM file_cache WHERE datetime(created_at) IS NULL OR datetime(created_at) <= datetime('now', ?)",
             (f"-{days} days",),
         )
         removed += max(0, cur.rowcount or 0)
@@ -1649,6 +1654,12 @@ async def link_increment_views(token: str) -> None:
 
 
 # ---------- Per-User Quick Repeat Preferences ----------
+
+
+async def pref_clear(user_id: int, tool: str) -> None:
+    async with _connect() as conn:
+        await conn.execute('DELETE FROM user_prefs WHERE user_id=? AND tool=?', (user_id, tool))
+        await conn.commit()
 
 
 async def pref_set(user_id: int, tool: str, value: str) -> None:

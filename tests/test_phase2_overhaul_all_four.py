@@ -160,7 +160,7 @@ def _ffmpeg_make_silent_mp4(path: Path, dur: float = 1.0) -> Path:
 async def test_1_converter_has_zero_compression_targets(tmp_path: Path):
     assert "pdf_compress" not in conv_s.TARGETS
     assert all("کاهش حجم" not in label for label in conv_s.TARGETS.values())
-    assert len(conv_s.TARGETS) == 33 and "video_sticker" in conv_s.TARGETS
+    assert len(conv_s.TARGETS) == 34 and {'video_sticker', 'ocr_pdf'} <= conv_s.TARGETS.keys()
     assert conv_h.total_pages() == 3
 
     # Calling convert("pdf_compress", ...) must raise Unsupported

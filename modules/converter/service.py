@@ -33,6 +33,7 @@ TARGETS: dict[str, str] = {
     "sticker": "🧩 Sticker",
     "pdf_merge": "📚 ادغام چند PDF",
     "wav": "🎼 WAV",
+    "ocr_pdf": "🔎 PDF قابل جست‌وجو",
     # Page 2 — Popular audio & office/text formats (10 items)
     "m4a": "🎧 M4A",
     "txt": "📃 TXT",
@@ -109,6 +110,9 @@ def kind_of(path: Path | str) -> str | None:
 
 def target_hint(target: str) -> str:
     """Short Persian guide describing accepted inputs and limits for a chosen target format."""
+    if target == 'ocr_pdf':
+        languages = 'فارسی و انگلیسی' if ocr_lang() == 'fas+eng' else ('فقط فارسی' if ocr_lang() == 'fas' else 'فقط انگلیسی')
+        return f'یک عکس یا PDF اسکن‌شده تا {PDF_IMAGE_LIMIT} صفحه، تشخیص متن {languages}'
     if target == "pdf":
         return "Word، Excel، PowerPoint، TXT/HTML/MD/RTF یا یک یا چند عکس و استیکر پشت‌سرهم (تا ۳۰ عکس)"
     if target == "pdf_merge":
@@ -755,6 +759,31 @@ def ocr_lang() -> str:
     return "+".join(langs) or "eng"
 
 
+def _searchable_pdf(src: Path, out: Path) -> Path:
+    """Render one bounded RGB page at a time and add Tesseract's invisible text layer."""
+    import pymupdf
+    from utils.job_queue import checkpoint
+
+    language = ocr_lang()
+    with pymupdf.open(src) as document, pymupdf.open() as result:
+        if document.needs_pass or not 1 <= document.page_count <= PDF_IMAGE_LIMIT:
+            raise Unsupported('ocr_page_limit')
+        for page in document:
+            checkpoint()
+            rect = page.rect
+            if rect.is_empty or rect.is_infinite:
+                raise Unsupported('invalid_page')
+            dpi = min(250, int(72 * 3200 / max(rect.width, rect.height)))
+            if dpi < 1:
+                raise Unsupported('oversized_page')
+            pix = page.get_pixmap(dpi=dpi, colorspace=pymupdf.csRGB, alpha=False)
+            data = pix.pdfocr_tobytes(language=language, tessdata=str(TESSDATA_DIR))
+            with pymupdf.open(stream=data, filetype='pdf') as layer:
+                result.insert_pdf(layer)
+        result.save(out, garbage=3, deflate=True)
+    return out
+
+
 def _preprocess_ocr_image(pil_im):
     """Upscale small images, auto-invert dark-mode screenshots, gently deskew, and pad for Persian/English OCR."""
     import cv2
@@ -1006,6 +1035,10 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
         raise Unsupported("unknown input type")
     eff, _ = _normalize_target(target, subfmt)
     t = asyncio.to_thread
+    if eff == 'ocr_pdf':
+        if kind not in ('pdf', 'image'):
+            raise Unsupported('ocr_input')
+        return [await t(_searchable_pdf, src, outdir / f'{src.stem}_searchable.pdf')]
 
     # 1. PDF target (compression lives exclusively in Archiver -> Smart Compression)
     if eff == "pdf":

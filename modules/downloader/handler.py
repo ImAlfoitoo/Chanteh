@@ -61,8 +61,17 @@ class DownloaderSG(StatesGroup):
 # ---------- keyboards (all neutral) ----------
 
 
-def menu_kb(tok: str, info: resolver.LinkInfo) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text=resolver.ACTION_LABELS[a], callback_data=f"dl:a:{tok}:{a}")] for a in resolver.actions_for(info)]
+QUALITY_PREF = 'downloader_quality'
+QUALITY_OPTIONS = {'1080': 'بهترین تا 1080p', '720': '720p', '480': '480p', '360': 'کم‌حجم 360p'}
+
+
+def menu_kb(tok: str, info: resolver.LinkInfo, preferred: str | None = None) -> InlineKeyboardMarkup:
+    actions = resolver.actions_for(info)
+    rows = [[InlineKeyboardButton(text=resolver.ACTION_LABELS[a], callback_data=f"dl:a:{tok}:{a}")] for a in actions]
+    if 'video' in actions:
+        if preferred in QUALITY_OPTIONS:
+            rows.insert(0, [InlineKeyboardButton(text=f'⭐ دانلود با کیفیت دلخواه {QUALITY_OPTIONS[preferred]}', callback_data=f'dl:g:{tok}:{preferred}')])
+        rows.append([InlineKeyboardButton(text='⚙️ کیفیت دلخواه', callback_data=f'dl:pref:{tok}:menu')])
     for i, t in enumerate(info.tracks[:8]):
         label = f"{i + 1}. {(t.get('title') or 'آهنگ')[:40]}"
         rows.append([InlineKeyboardButton(text=label, callback_data=f"dl:t:{tok}:{i}")])
@@ -211,7 +220,7 @@ async def handle_link(message: Message, state: FSMContext) -> None:
     finally:
         await safe_delete(status)
     tok = resolver.register_link(uid, info)
-    kb = menu_kb(tok, info)
+    kb = menu_kb(tok, info, await db.pref_get(uid, QUALITY_PREF))
     card = info_card(info)
     if info.thumb and len(card) <= 1024:
         try:
@@ -288,6 +297,36 @@ async def cb_go(call: CallbackQuery, state: FSMContext) -> None:
     await _execute(call.message, state, uid, info, code)
 
 
+@router.callback_query(F.data.startswith('dl:pref:'))
+async def cb_preference(call: CallbackQuery) -> None:
+    _, _, tok, action = call.data.split(':', 3)
+    uid = call.from_user.id
+    info = resolver.get_link(tok, uid)
+    if not info or 'video' not in resolver.actions_for(info):
+        await _expired(call)
+        return
+    if action == 'menu':
+        await call.answer()
+        options = [InlineKeyboardButton(text=label, callback_data=f'dl:pref:{tok}:{code}') for code, label in QUALITY_OPTIONS.items()]
+        rows = [options[:2], options[2:], [InlineKeyboardButton(text='پاک کردن انتخاب', callback_data=f'dl:pref:{tok}:clear')],
+                [InlineKeyboardButton(text='بازگشت به لینک', callback_data=f'dl:m:{tok}')]]
+        await _edit_any(call.message, step_card('⭐', 'کیفیت دلخواه', ['برای لینک‌های ویدیویی بعدی یک میانبر دانلود اضافه می‌شود.']), InlineKeyboardMarkup(inline_keyboard=rows))
+        return
+    if action == 'clear':
+        await db.pref_clear(uid, QUALITY_PREF)
+    elif action in QUALITY_OPTIONS:
+        await db.pref_set(uid, QUALITY_PREF, action)
+    else:
+        await call.answer('گزینه نامعتبر است.')
+        return
+    preferred = await db.pref_get(uid, QUALITY_PREF)
+    if preferred != (None if action == 'clear' else action):
+        await call.answer('ذخیره انجام نشد. دوباره تلاش کنید.', show_alert=True)
+        return
+    await call.answer('انتخاب پاک شد.' if not preferred else 'کیفیت دلخواه ذخیره شد.')
+    await _edit_any(call.message, info_card(info), menu_kb(tok, info, preferred))
+
+
 @router.callback_query(F.data.startswith("dl:m:"))
 async def cb_back_to_menu(call: CallbackQuery) -> None:
     tok = call.data.split(":", 2)[2]
@@ -297,7 +336,7 @@ async def cb_back_to_menu(call: CallbackQuery) -> None:
         await _expired(call)
         return
     await call.answer()
-    await _edit_any(call.message, info_card(info), menu_kb(tok, info))
+    await _edit_any(call.message, info_card(info), menu_kb(tok, info, await db.pref_get(uid, QUALITY_PREF)))
 
 
 @router.callback_query(F.data.startswith("dl:x:"))

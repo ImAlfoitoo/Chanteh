@@ -10,6 +10,7 @@ from utils.media_probe import MediaInfo, probe_media
 from utils.proc import run_cmd
 
 NAME = "video_quality"
+NOTE_LABEL = '⭕ پیام ویدیویی گرد (۶۰ ثانیهٔ اول)'
 
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".3gp", ".wmv", ".m4v", ".ts", ".mpeg", ".mpg"}
 
@@ -108,6 +109,18 @@ def build_enhance_filter(width: int, height: int, target_short: int) -> str:
 
 async def change_quality(src: Path, outdir: Path, code: str) -> tuple[Path, VideoSummary]:
     """Re-encode `src` into mobile-safe H.264/AAC MP4 (standard tier or RTX-style AI Enhance + audio clarity)."""
+    if code == 'note':
+        outdir.mkdir(parents=True, exist_ok=True)
+        out = outdir / 'video_note.mp4'
+        await run_cmd([
+            tool('ffmpeg'), '-y', '-loglevel', 'error', '-i', str(src), '-t', '59.9',
+            '-map', '0:v:0', '-map', '0:a:0?', '-vf',
+            "crop='min(iw,ih)':'min(iw,ih)',scale=640:640,setsar=1,fps=30",
+            '-c:v', 'libx264', '-threads', str(settings.ffmpeg_threads), '-preset', 'veryfast',
+            '-pix_fmt', 'yuv420p', '-crf', '23', '-maxrate', '2500k', '-bufsize', '5000k',
+            '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', str(out),
+        ], timeout=240)
+        return out, inspect_video(out)
     if code not in QUALITY_SPECS:
         raise ValueError(f"unsupported_quality:{code}")
     summary = await asyncio.to_thread(inspect_video, src)

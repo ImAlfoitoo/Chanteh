@@ -12,6 +12,7 @@ from utils.media_probe import MediaInfo, probe_media
 from utils.proc import CommandError, run_cmd
 
 NAME = "audio_quality"
+SPEEDS = {f'speed_{rate}': rate for rate in (0.75, 1.25, 1.5, 2.0)}
 
 AUDIO_EXTS = {".mp3", ".ogg", ".oga", ".opus", ".wav", ".m4a", ".flac", ".aac", ".wma", ".amr", ".aiff"}
 VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4v", ".3gp"}
@@ -113,11 +114,18 @@ def _parse_loudnorm_stats(stderr_text: str) -> dict[str, float] | None:
 
 async def enhance_audio(src: Path, outdir: Path, preset: str = "studio") -> tuple[Path, AudioSummary]:
     """Enhance voice/audio clarity, denoise, and apply 2-pass linear EBU R128 loudnorm via FFmpeg."""
-    if preset not in PRESET_SPECS:
+    if preset not in PRESET_SPECS and preset not in SPEEDS:
         raise ValueError(f"unsupported_preset:{preset}")
     summary = await asyncio.to_thread(inspect_audio, src)
     if summary.duration > MAX_AUDIO_SECONDS:
         raise ValueError(f"audio_too_long:{int(summary.duration)}")
+
+    if preset in SPEEDS:
+        outdir.mkdir(parents=True, exist_ok=True)
+        result = outdir / f'{src.stem}_{preset}.mp3'
+        await run_cmd([tool('ffmpeg'), '-y', '-loglevel', 'error', '-i', str(src), '-map', '0:a:0',
+                       '-af', f'atempo={SPEEDS[preset]}', '-c:a', 'libmp3lame', '-b:a', '160k', str(result)], timeout=300)
+        return result, await asyncio.to_thread(inspect_audio, result, preset)
 
     pre_af, target_i, target_tp, target_lra, channels, bitrate, _ = PRESET_SPECS[preset]
     outdir.mkdir(parents=True, exist_ok=True)

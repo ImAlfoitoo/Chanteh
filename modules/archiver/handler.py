@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import secrets
+import zipfile
 from pathlib import Path
 
 from aiogram import F, Router
@@ -276,7 +278,8 @@ async def choose_action(message: Message, state: FSMContext) -> None:
 @router.message(ArchSG.action, MEDIA_FILTER)
 async def direct_file_smart_compress(message: Message, state: FSMContext) -> None:
     """Zero-friction shortcut: sending any file directly on Archiver's main screen runs Smart Compression immediately!"""
-    await state.update_data(action="compress", files=[], workdir=None, compress_level="balanced")
+    is_zip = (getattr(getattr(message, 'document', None), 'file_name', '') or '').lower().endswith('.zip')
+    await state.update_data(action='extract' if is_zip else 'compress', files=[], workdir=None, compress_level="balanced")
     await state.set_state(ArchSG.collect)
     await receive_file(message, state)
 
@@ -489,6 +492,22 @@ async def receive_file(message: Message, state: FSMContext) -> None:
     except BaseException:
         cleanup(workdir)
         raise
+    if action == 'extract' and path.suffix.lower() == '.zip':
+        try:
+            entries = await asyncio.to_thread(service.zip_members, path)
+            names = [f'{i+1}. {item.filename[-42:]} · {human_size(item.file_size)}' for i, item in enumerate(entries)]
+            token = secrets.token_hex(6)
+            async with _collect_lock(uid):
+                await cleanup_state_workdir(state)
+                await state.update_data(workdir=str(workdir), zip_path=str(path), zip_owner=uid,
+                                        zip_token=token, zip_names=names, zip_selected=[])
+            await message.answer(_zip_card(len(names), 0), reply_markup=_zip_keyboard(token, names, [], 0), parse_mode='HTML')
+        except (service.Unsupported, zipfile.BadZipFile, OSError):
+            cleanup(workdir)
+            await message.answer(step_card('📦', 'باز کردن بسته ممکن نیست', [
+                'بسته را از نظر رمز، سلامت و نام فایل‌ها بررسی کنید. حداکثر ۱۰۰۰ مورد و ۲۵۰ مگابایت پس از استخراج مجاز است.',
+            ]), parse_mode='HTML')
+        return
     size_bytes = path.stat().st_size if path.exists() else 0
     level = data.get("compress_level") or "balanced"
     if size_bytes >= HEAVY_ARCH_BYTES:
@@ -532,6 +551,71 @@ async def receive_file(message: Message, state: FSMContext) -> None:
         compress_level=level,
         uid=uid,
     )
+
+
+def _zip_card(count, selected):
+    return step_card('📦', 'انتخاب فایل‌های ZIP', [f'از {count} فایل، {selected} مورد انتخاب شده است.',
+                     'برای انتخاب یا لغو انتخاب روی نام فایل بزنید.'])
+
+
+def _zip_keyboard(token, names, selected, page):
+    def button(label, action):
+        return InlineKeyboardButton(text=label, callback_data=f'ar:zip:{token}:{action}')
+    start = page * 8
+    rows = [[button(('✅ ' if i in selected else '') + names[i], str(i))]
+            for i in range(start, min(start + 8, len(names)))]
+    nav = []
+    if page:
+        nav.append(button('قبلی', f'p{page-1}'))
+    if start + 8 < len(names):
+        nav.append(button('بعدی', f'p{page+1}'))
+    if nav:
+        rows.append(nav)
+    rows.extend([[button('دریافت انتخاب‌ها', 'send'), button('دریافت همه', 'all')], [button('انصراف', 'cancel')]])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
+
+
+@router.callback_query(F.data.startswith('ar:zip:'))
+async def cb_zip(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id
+    _, _, token, action = call.data.split(':', 3)
+    async with _collect_lock(uid):
+        data = await state.get_data()
+        if (data.get('zip_token') != token or data.get('zip_owner') != uid or not data.get('workdir')
+                or not Path(data['zip_path']).is_file()):
+            await call.answer('این فهرست منقضی شده است. دوباره فایل را بفرستید.', show_alert=True)
+            return
+        names, selected = data['zip_names'], list(data['zip_selected'])
+        if action not in ('all', 'send', 'cancel'):
+            raw = action.removeprefix('p')
+            if not raw.isdecimal() or int(raw) * (8 if action.startswith('p') else 1) >= len(names):
+                await call.answer('گزینه معتبر نیست.')
+                return
+            index = int(raw)
+            page = index
+            if not action.startswith('p'):
+                page = index // 8
+                if index in selected:
+                    selected.remove(index)
+                else:
+                    selected.append(index)
+                await state.update_data(zip_selected=selected)
+            await call.answer()
+            await call.message.edit_text(_zip_card(len(names), len(selected)), parse_mode='HTML',
+                                         reply_markup=_zip_keyboard(token, names, selected, page))
+            return
+        if action == 'send' and not selected:
+            await call.answer('ابتدا فایل‌ها را انتخاب کنید.', show_alert=True)
+            return
+        await state.update_data(zip_token=None, zip_names=[], zip_selected=[], workdir=None)
+    folder = Path(data['workdir'])
+    await call.answer()
+    await safe_clear_markup(call)
+    if action == 'cancel':
+        cleanup(folder)
+        return
+    await _process(call.message, state, [Path(data['zip_path'])], folder, uid=uid, action='extract',
+                   selected=list(range(len(names))) if action == 'all' else selected)
 
 
 @router.callback_query(F.data.startswith("arpj:"))
@@ -651,6 +735,7 @@ async def _process(
     fmt: str | None = None,
     compress_level: str = "balanced",
     uid: int | None = None,
+    selected: list[int] | None = None,
 ) -> None:
     if action is None:
         data = await state.get_data()
@@ -673,7 +758,10 @@ async def _process(
         elif action == "extract":
             if not service.is_archive(files[0]):
                 raise service.Unsupported("not archive")
-            extracted = await run_limited(service.extract, files[0], workdir / "ex", user_id=uid, status_msg=status)
+            if selected is not None:
+                extracted = await run_limited(service.extract_selected, files[0], workdir / 'ex', selected, user_id=uid, status_msg=status)
+            else:
+                extracted = await run_limited(service.extract, files[0], workdir / "ex", user_id=uid, status_msg=status)
             from utils import limit_bypass
 
             if len(extracted) > limit_bypass.get_item_threshold():
@@ -804,5 +892,6 @@ async def _process(
         await message.answer(format_error_reply(emoji("error"), "عملیات آرشیو ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
-        await state.update_data(files=[], workdir=None)
+        if selected is None:
+            await state.update_data(files=[], workdir=None)
         await safe_delete(status)

@@ -10,7 +10,7 @@ from pathlib import Path
 from aiogram import F, Router
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
-from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
+from aiogram.types import CallbackQuery, FSInputFile, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
 from core.config import ToolMissing
 from core.emoji_helper import emoji
@@ -167,6 +167,7 @@ def _presets_inline_kb() -> InlineKeyboardMarkup:
         rows.append([InlineKeyboardButton(text=lbl, callback_data=f"vq:q:{c}")])
     for i in range(0, len(std_items), 2):
         rows.append([InlineKeyboardButton(text=lbl, callback_data=f"vq:q:{c}") for lbl, c in std_items[i : i + 2]])
+    rows.append([InlineKeyboardButton(text=service.NOTE_LABEL, callback_data='vq:q:note')])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -186,6 +187,9 @@ async def _execute_video_quality(
     t0 = time.perf_counter()
     try:
         out, out_sum = await run_limited(service.change_quality, src, out_dir, code, user_id=uid, status_msg=status)
+        if code == 'note':
+            await message.answer_video_note(video_note=FSInputFile(out), length=out_sum.width)
+            return
         elapsed = time.perf_counter() - t0
         new_dims = f"{out_sum.width}×{out_sum.height}" if out_sum.width and out_sum.height else code
         if orig_sz > 0:
@@ -302,7 +306,7 @@ async def _dispatch_video_preset(message: Message, state: FSMContext, code: str,
 @router.callback_query(F.data.startswith("vq:q:"))
 async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     code = call.data.split(":", 2)[2]
-    label_text = service.PRESET_LABELS.get(code)
+    label_text = service.NOTE_LABEL if code == 'note' else service.PRESET_LABELS.get(code)
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
         return

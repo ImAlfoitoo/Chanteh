@@ -82,7 +82,7 @@ def _ffmpeg(*args: str) -> None:
 
 def test_converter_flat_31_formats_order_and_pagination():
     keys = list(conv_s.TARGETS.keys())
-    assert len(keys) == 33 and "video_sticker" in keys
+    assert len(keys) == 34 and {'video_sticker', 'ocr_pdf'} <= set(keys)
     assert "pdf_compress" not in keys  # Compression moved exclusively to Archiver -> Smart Compression
     # Top page must expose the highest-demand individual formats directly (including GIF in top 4 + PDF merge!)
     page0 = keys[: conv_h.PER_PAGE]

@@ -4,8 +4,9 @@ from __future__ import annotations
 import asyncio
 import io
 import shutil
+import stat
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from core.config import settings, tool
 from utils.media_probe import parse_7z_slt
@@ -106,6 +107,51 @@ def _clean_stem(path: Path) -> str:
         if low.endswith(suf):
             return name[: -len(suf)] or path.stem
     return path.stem
+
+
+def zip_members(archive: Path) -> list[zipfile.ZipInfo]:
+    with zipfile.ZipFile(archive) as z:
+        entries = z.infolist()
+    if len(entries) > MAX_EXTRACT_FILES or sum(i.file_size for i in entries) > MAX_EXTRACT_BYTES:
+        raise ArchiveTooLarge('zip limits')
+    files = []
+    for item in entries:
+        path = PureWindowsPath(item.filename)
+        if (path.anchor or '..' in path.parts or ':' in item.filename or path.is_reserved()
+                or stat.S_ISLNK(item.external_attr >> 16) or '\x00' in item.orig_filename):
+            raise Unsupported('unsafe zip path')
+        if item.flag_bits & 1:
+            raise EncryptedArchive('encrypted')
+        if item.file_size > 500 * max(item.compress_size, 1):
+            raise ArchiveTooLarge('zip ratio')
+        if not item.is_dir() and item.file_size:
+            files.append(item)
+    if not files:
+        raise Unsupported('empty zip')
+    return files
+
+
+def _extract_selected(archive: Path, dest: Path, indices: list[int]) -> list[Path]:
+    entries = zip_members(archive)
+    if not indices or any(i < 0 or i >= len(entries) for i in indices):
+        raise Unsupported('invalid selection')
+    results = []
+    with zipfile.ZipFile(archive) as z:
+        for i in sorted(set(indices)):
+            item = entries[i]
+            # A generated directory per entry also keeps duplicate basenames distinct.
+            folder = dest / str(i)
+            folder.mkdir(parents=True, exist_ok=False)
+            out = folder / PureWindowsPath(item.filename).name
+            with z.open(item) as reader, out.open('xb') as writer:
+                shutil.copyfileobj(reader, writer, length=65536)
+            results.append(out)
+    return results
+
+
+async def extract_selected(archive: Path, dest: Path, indices: list[int]) -> list[Path]:
+    from utils.job_queue import run_blocking
+    return await run_blocking(_extract_selected, archive, dest, indices)
 
 
 async def inspect_archive(archive: Path) -> None:

@@ -49,7 +49,7 @@ PAGE_NEXT = "▶️ فرمت‌های بعدی"
 PAGE_PREV = "◀️ فرمت‌های قبلی"
 PAGE_BUTTONS = {PAGE_NEXT, PAGE_PREV}
 PER_PAGE = 12
-_PAGE_SIZES = (12, 10, 11)
+_PAGE_SIZES = (13, 10, 11)
 MAX_PDF_IMAGES = 30
 HEAVY_CONFIRM_BYTES = 4 * 1024 * 1024  # Show pre-action quick summary & cancel for >= 4MB media/PDF
 
@@ -416,7 +416,8 @@ async def _run_single_conversion(message: Message, target: str, src: Path, workd
             for idx, o in enumerate(outs):
                 out_sz = o.stat().st_size
                 if len(outs) == 1:
-                    cap = bidi_safe(f"🔄 <b>{target.upper()}</b> | 📦 {human_size(out_sz)} | ⏱ {elapsed:.1f}s")
+                    name = service.TARGETS[target] if target == 'ocr_pdf' else target.upper()
+                    cap = bidi_safe(f"🔄 <b>{name}</b> | 📦 {human_size(out_sz)} | ⏱ {elapsed:.1f}s")
                 else:
                     cap = bidi_safe(f"🔄 <b>{target.upper()}</b> ({idx + 1}/{len(outs)}) | 📦 {human_size(out_sz)}")
                 last_fid, last_ftype = await send_path(message, o, kind=service.output_kind(o), caption=cap)
