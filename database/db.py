@@ -19,6 +19,13 @@ _path: Path = DB_PATH
 _force_local: bool = False
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS mandatory_chats (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    invite_url TEXT NOT NULL,
+    is_active INTEGER NOT NULL DEFAULT 1
+);
 CREATE TABLE IF NOT EXISTS users (
     user_id           INTEGER PRIMARY KEY,
     username          TEXT,
@@ -1064,6 +1071,33 @@ def normalize_channel_target(raw: str) -> tuple[str, str]:
     return "", ""
 
 
+async def mandatory_chats(*, active_only: bool = False) -> list[dict]:
+    sql = 'SELECT id, chat_id, title, invite_url, is_active FROM mandatory_chats'
+    if active_only:
+        sql += ' WHERE is_active=1'
+    async with _connect() as conn:
+        async with conn.execute(sql + ' ORDER BY id') as cur:
+            return [dict(id=i, chat_id=cid, title=t, invite_url=url, is_active=bool(active))
+                    for i, cid, t, url, active in await cur.fetchall()]
+
+
+async def save_mandatory_chat(chat_id: int, title: str, invite_url: str) -> None:
+    async with _connect() as conn:
+        await conn.execute('''INSERT INTO mandatory_chats(chat_id,title,invite_url) VALUES(?,?,?)
+            ON CONFLICT(chat_id) DO UPDATE SET title=excluded.title, invite_url=excluded.invite_url''',
+            (chat_id, title, invite_url))
+        await conn.commit()
+
+
+async def update_mandatory_chat(row_id: int, *, active: bool | None) -> None:
+    async with _connect() as conn:
+        if active is None:
+            await conn.execute('DELETE FROM mandatory_chats WHERE id=?', (row_id,))
+        else:
+            await conn.execute('UPDATE mandatory_chats SET is_active=? WHERE id=?', (int(active), row_id))
+        await conn.commit()
+
+
 async def get_official_channel() -> dict:
     """Return `{'channel': str, 'url': str, 'force_join': bool}` from persistent `bot_settings`."""
     ch = (await setting_get("official_channel", "")).strip()
@@ -1229,19 +1263,24 @@ async def set_maintenance_mode(enabled: bool) -> bool:
     return bool(enabled)
 
 
-async def admin_search_users(query: str, limit: int = 12) -> list[dict]:
-    """Search users by exact user_id, @username substring, or full_name substring."""
+async def admin_search_users(query: str, limit: int = 12, *, banned: bool = False, offset: int = 0) -> list[dict]:
+    """Use exact IDs and handles. Bare names allow substring search."""
     q = (query or "").strip()
     async with _connect() as conn:
         if not q:
             sql = """SELECT user_id, username, full_name, joined_at, last_seen, is_banned
-                     FROM users ORDER BY last_seen DESC LIMIT ?"""
-            args: tuple = (limit,)
-        elif q.isdigit():
+                     FROM users WHERE (?=0 OR is_banned=1) ORDER BY last_seen DESC, user_id DESC LIMIT ? OFFSET ?"""
+            args: tuple = (int(banned), limit, offset)
+        elif q.isdecimal():
+            if len(q) > 16:
+                return []
             sql = """SELECT user_id, username, full_name, joined_at, last_seen, is_banned
-                     FROM users WHERE user_id=? OR CAST(user_id AS TEXT) LIKE ?
-                     ORDER BY last_seen DESC LIMIT ?"""
-            args = (int(q), f"%{q}%", limit)
+                     FROM users WHERE user_id=?"""
+            args = (int(q),)
+        elif q.startswith('@'):
+            sql = """SELECT user_id, username, full_name, joined_at, last_seen, is_banned
+                     FROM users WHERE username=? COLLATE NOCASE ORDER BY last_seen DESC LIMIT ?"""
+            args = (q[1:], limit)
         else:
             clean = q.lstrip("@")
             like = f"%{clean}%"

@@ -599,3 +599,116 @@ def test_admin_keyboards_neutral_style_and_callback_length_invariants():
 
     # Router wiring check
     assert admin_panel.router in handlers.router.sub_routers
+
+
+async def test_mandatory_chat_management(tmpdb, monkeypatch):
+    from unittest.mock import AsyncMock
+    _set_admins(monkeypatch)
+    state = FakeState()
+    bot = FakeBot()
+    bot.id = 55
+    bot.get_chat = AsyncMock(return_value=SimpleNamespace(id=-123, type='channel', title='News', username='news_demo'))
+    bot.get_chat_member = AsyncMock(return_value=SimpleNamespace(status='member'))
+    msg = FakeMsg(101, '@news_demo', bot=bot)
+    await admin_panel.msg_join(msg, state)
+    assert not await db.mandatory_chats() and 'مدیر' in msg.answers[-1][0]
+    bot.get_chat_member.return_value.status = 'administrator'
+    await admin_panel.msg_join(msg, state)
+    await db.init_db()
+    target, = await db.mandatory_chats(active_only=True)
+    assert target['invite_url'] == 'https://t.me/news_demo'
+    for op, count in [('off', 0), ('on', 1), ('remove', 0)]:
+        await admin_panel.cb_join(FakeCall(101, f"adm:join:{op}:{target['id']}", bot=bot), state)
+        assert len(await db.mandatory_chats(active_only=True)) == count
+    assert not await db.mandatory_chats()
+
+
+async def test_private_gate_live_recheck_and_roles(tmpdb, monkeypatch):
+    from unittest.mock import AsyncMock
+    from core import middlewares as mw
+    _set_admins(monkeypatch)
+    mw.clear_channel_cache()
+    await db.save_mandatory_chat(-123, 'News', 'https://t.me/news_demo')
+    await db.save_mandatory_chat(-456, 'Club', 'https://t.me/+Club')
+    bot = FakeBot()
+    bot.get_chat_member = AsyncMock(side_effect=[SimpleNamespace(status='member'),
+        SimpleNamespace(status='restricted', is_member=False)])
+    gate = AccessAndThrottleMiddleware()
+    handler = AsyncMock(return_value='allowed')
+    msg = FakeMsg(404, '/start lm_123', bot=bot)
+    msg.chat.type = 'private'
+    assert await gate(handler, msg, {}) is None
+    handler.assert_not_awaited()
+    text, opts = msg.answers[-1]
+    rows = opts['reply_markup'].inline_keyboard
+    assert '<blockquote>' in text and len(rows) == 2 and rows[0][0].url.endswith('+Club')
+    assert rows[1][0].callback_data == 'core:chkjoin'
+    for uid in (101, 202):
+        assert await gate(handler, msg, {'event_from_user': SimpleNamespace(id=uid)}) == 'allowed'
+    msg.chat.type = 'group'
+    assert await gate(handler, msg, {}) == 'allowed'
+    assert bot.get_chat_member.await_count == 2
+    msg.chat.type = 'private'
+    bot.get_chat_member.side_effect = RuntimeError('offline')
+    check = FakeCall(404, 'core:chkjoin', msg=msg)
+    await handlers.cb_verify_channel_join(check)
+    assert check.alerts[-1][1]
+    bot.get_chat_member.side_effect = None
+    bot.get_chat_member.return_value = SimpleNamespace(status='member')
+    monkeypatch.setattr(handlers, 'send_start_links', AsyncMock(), raising=False)
+    await handlers.cb_verify_channel_join(check)
+    assert not check.alerts[-1][1] and bot.get_chat_member.await_count == 6
+    assert await gate(handler, msg, {}) == 'allowed'
+    mw.clear_channel_cache()
+
+
+async def test_direct_message_preview_scope_and_blocked_users(tmpdb, monkeypatch):
+    from unittest.mock import AsyncMock
+    _set_admins(monkeypatch)
+    await db.upsert_user(888, 'user_8', 'One')
+    await db.upsert_user(1888, 'usera8', 'Two')
+    assert [u['user_id'] for u in await db.admin_search_users('@USER_8')] == [888]
+    assert [u['user_id'] for u in await db.admin_search_users('888')] == [888]
+    state, bot = FakeState(), FakeBot()
+    await admin_panel.cb_admin_ban_user(FakeCall(101, 'adm:ban:888'))
+    assert [u['user_id'] for u in await db.admin_search_users('', banned=True)] == [888]
+    await admin_panel.cb_messages(FakeCall(101, 'adm:dm'), state)
+    await admin_panel.msg_direct_id(FakeMsg(101, '888'), state)
+    assert await state.get_state() == admin_panel.AdminSG.direct_id.state
+    await admin_panel.cb_admin_unban_user(FakeCall(101, 'adm:unban:888'))
+    await admin_panel.msg_direct_id(FakeMsg(101, '888'), state)
+    msg = FakeMsg(101, 'hello', bot=bot)
+    msg.answer = AsyncMock(return_value=SimpleNamespace(message_id=76))
+    await admin_panel.msg_broadcast_compose(msg, state)
+    call = FakeCall(101, 'adm:bc:send', bot=bot)
+    await admin_panel.cb_broadcast_send(call, state)
+    assert bot.copied_messages == [(101, 101, 10)]
+    call.message.message_id = 76
+    await admin_panel.cb_broadcast_send(call, state)
+    await admin_panel.cb_broadcast_send(call, state)
+    assert bot.copied_messages == [(101, 101, 10), (888, 101, 999)]
+
+
+async def test_owner_only_messaging_and_join(tmpdb, monkeypatch):
+    _set_admins(monkeypatch)
+    for uid in (202, 303):
+        for fn, data in [(admin_panel.cb_join, 'adm:join:add'), (admin_panel.cb_messages, 'adm:dm:444'),
+                         (admin_panel.cb_broadcast_7d, 'adm:bc:7d'), (admin_panel.cb_admin_users, 'adm:list:banned:0')]:
+            call, state = FakeCall(uid, data), FakeState()
+            await fn(call, state)
+            assert call.alerts[-1][1] and await state.get_state() is None
+
+
+async def test_active_broadcast_excludes_old_and_banned(tmpdb, monkeypatch):
+    _set_admins(monkeypatch)
+    for uid in (401, 402, 403):
+        await db.upsert_user(uid, 'name', 'User')
+    await db.set_banned(403)
+    async with db._connect() as conn:
+        await conn.execute("UPDATE users SET last_seen=datetime('now','-10 days') WHERE user_id=402")
+        await conn.commit()
+    state, bot = FakeState(), FakeBot()
+    await admin_panel.cb_broadcast_7d(FakeCall(101, 'adm:bc:7d'), state)
+    await admin_panel.msg_broadcast_compose(FakeMsg(101, 'news', bot=bot), state)
+    await admin_panel.cb_broadcast_send(FakeCall(101, 'adm:bc:send', bot=bot), state)
+    assert [row[0] for row in bot.copied_messages] == [101, 401]

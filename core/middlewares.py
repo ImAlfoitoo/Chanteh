@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections import deque
+import asyncio
 import html
 import logging
 import time
@@ -74,15 +75,14 @@ def build_channel_join_prompt(channel_cfg: dict) -> tuple[str, InlineKeyboardMar
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg: dict, *, bypass_cache: bool = False) -> bool:
+async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg: dict, *, bypass_cache: bool = False, strict: bool = False) -> bool:
     """Verify via Telegram Bot API whether `user_id` is a member of `channel_cfg['channel']`.
 
-    Fails open (`True`) if `bot` is unavailable (e.g. offline unit tests) or if the bot lacks channel permissions,
-    so a misconfigured channel never bricks the bot for users.
+    Mandatory targets require a successful response. Legacy optional checks may fail open.
     """
     target = str(channel_cfg.get("channel") or "").strip()
     if not target or bot is None or not hasattr(bot, "get_chat_member"):
-        return True
+        return not strict
 
     cache_key = (int(user_id), target.lower())
     now = time.monotonic()
@@ -93,23 +93,44 @@ async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg
 
     chat_ref: int | str = int(target) if target.lstrip("-").isdigit() else target
     try:
-        member = await bot.get_chat_member(chat_id=chat_ref, user_id=int(user_id))
+        async with asyncio.timeout(6):
+            member = await bot.get_chat_member(chat_id=chat_ref, user_id=int(user_id))
         status = str(getattr(member, "status", "") or "").lower()
         # Handle enum values like ChatMemberStatus.MEMBER
         if "." in status:
             status = status.rsplit(".", 1)[-1]
         if status == "restricted":
-            is_member = bool(getattr(member, "is_member", True))
+            is_member = bool(getattr(member, "is_member", False))
         else:
             is_member = status in _ALLOWED_MEMBER_STATUSES
     except Exception as exc:
-        log.warning("Official channel get_chat_member skipped (failing open for %s on %s): %s", user_id, target, exc)
-        return True
+        log.warning("Membership check unavailable for %s: %s", target, type(exc).__name__)
+        return not strict
 
     if len(_CHAN_MEMBER_CACHE) > 5000:
         _CHAN_MEMBER_CACHE.clear()
     _CHAN_MEMBER_CACHE[cache_key] = (now + (60.0 if is_member else 8.0), is_member)
     return is_member
+
+
+async def membership_prompt(bot, uid: int, *, live: bool = False):
+    from utils.bot_ui import step_card
+
+    targets = await db.mandatory_chats(active_only=True)
+    if not targets or await admin_auth.is_admin(uid):
+        return None
+    joined = await asyncio.gather(*(check_user_joined_official_channel(
+        bot, uid, {'channel': t['chat_id']}, bypass_cache=live, strict=True
+    ) for t in targets))
+    rows = [[InlineKeyboardButton(text='📢 ' + t['title'][:55], url=t['invite_url'])]
+            for t, ok in zip(targets, joined) if not ok]
+    if not rows:
+        return None
+    rows.append([InlineKeyboardButton(text='✅ عضو شدم / بررسی مجدد', callback_data='core:chkjoin')])
+    return step_card('📢', 'عضویت اجباری', [
+        'برای ادامه در کانال‌ها و گروه‌های زیر عضو شوید و سپس «بررسی مجدد» را بزنید.',
+        'اگر قبلاً عضو شده‌اید و تأیید انجام نشد، کمی بعد دوباره امتحان کنید.',
+    ]), InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _is_media_message(event: TelegramObject) -> bool:
@@ -226,11 +247,17 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
                 return None
             dq.append(now)
 
-        # Official Channel Force-Join Gate (allows `/start...` so referrals/deep-links record first, and `core:chkjoin`)
-        raw_txt = (getattr(event, "text", None) or "").strip() if isinstance(event, Message) else ""
+        # Protect private deep links and callbacks as well as ordinary messages.
         cb_data = (getattr(event, "data", None) or "").strip() if isinstance(event, CallbackQuery) else ""
-        is_start_or_verify = raw_txt.startswith("/start") or cb_data == "core:chkjoin"
-        if not is_start_or_verify:
+        msg = event.message if isinstance(event, CallbackQuery) else event
+        private = getattr(getattr(msg, 'chat', None), 'type', None) == 'private'
+        if private and cb_data != 'core:chkjoin':
+            prompt = await membership_prompt(data.get('bot') or getattr(event, 'bot', None), uid)
+            if prompt:
+                if isinstance(event, CallbackQuery):
+                    await event.answer()
+                await msg.answer(prompt[0], reply_markup=prompt[1], parse_mode='HTML')
+                return None
             chan_cfg = await self._get_channel_cfg()
             if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and not await admin_auth.is_admin(uid):
                 bot = data.get("bot") or getattr(event, "bot", None)

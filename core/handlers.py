@@ -25,6 +25,7 @@ from core.keyboards import (
     tools_menu,
 )
 from core.middlewares import (
+    membership_prompt,
     build_channel_join_prompt,
     check_user_joined_official_channel,
     clear_channel_cache,
@@ -260,10 +261,22 @@ async def cb_verify_channel_join(call: CallbackQuery) -> None:
     clear_channel_cache(uid)
     chan_cfg = await db.get_official_channel()
     bot = getattr(call, "bot", None) or getattr(getattr(call, "message", None), "bot", None)
-    if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel"):
+    if not call.message or getattr(call.message.chat, 'type', 'private') != 'private':
+        await call.answer()
+        return
+    prompt = await membership_prompt(bot, uid, live=True)
+    if prompt:
+        await call.answer('عضویت در همهٔ موارد هنوز تأیید نشده است.', show_alert=True)
+        if getattr(call.message, 'reply_markup', None) != prompt[1]:
+            await call.message.edit_text(prompt[0], reply_markup=prompt[1], parse_mode='HTML')
+        return
+    if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and not await is_admin(uid):
         joined = await check_user_joined_official_channel(bot, uid, chan_cfg, bypass_cache=True)
         if not joined:
             await call.answer("هنوز عضو کانال نشده‌اید؛ ابتدا دکمه عضویت در کانال را بزنید 📢", show_alert=True)
+            text, kb = build_channel_join_prompt(chan_cfg)
+            if getattr(call.message, 'reply_markup', None) != kb:
+                await call.message.edit_text(text, reply_markup=kb, parse_mode='HTML')
             return
     await call.answer("عضویت شما تأیید شد! خوش آمدید ✅")
     if call.message:
@@ -685,6 +698,8 @@ async def idle_fallback(message: Message, state: FSMContext | None = None) -> No
 from core import admin_panel as _admin_panel
 
 register_back(_admin_panel.AdminSG.search_user, _admin_panel._back_to_admin_dashboard)
+register_back(_admin_panel.AdminSG.add_chat, _admin_panel._back_to_admin_dashboard)
+register_back(_admin_panel.AdminSG.direct_id, _admin_panel._back_to_admin_dashboard)
 register_back(_admin_panel.AdminSG.change_admin, _admin_panel._back_to_admin_dashboard)
 register_back(_admin_panel.AdminSG.broadcast_compose, _admin_panel._back_to_admin_dashboard)
 register_back(_admin_panel.AdminSG.reply_ticket, _admin_panel._back_to_admin_dashboard)
