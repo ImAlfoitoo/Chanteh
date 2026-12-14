@@ -24,7 +24,10 @@ def test_sparse_season_numbers_and_episode_trailer():
 
 @pytest.mark.asyncio
 async def test_slot_isolation_and_studio_attribution(monkeypatch):
-    assert set(providers.SLOTS) == {'zardfilm', 'zarrinfilm', 'aniplus', 'filimo', 'filmnet', 'soren', 'tehran_dubshow'}
+    assert set(providers.SLOTS) == set(service.PROVIDER_SLOT_KEYS)
+    assert {'zardfilm', 'zarrinfilm', 'aniplus', 'filimo', 'filmnet', 'soren', 'tehran_dubshow'} <= set(providers.SLOTS)
+    for slot in providers.SLOTS.values():
+        monkeypatch.setattr(slot.adapter, 'resolve', None)
     monkeypatch.setattr(providers.filimo, 'resolve', AsyncMock(side_effect=TimeoutError))
     monkeypatch.setattr(providers.soren, 'resolve', AsyncMock(return_value=[release]))
     monkeypatch.setattr(providers.tehran_dubshow, 'resolve', AsyncMock(return_value=[replace(release, audio_tag=service.AUDIO_DUB)]))
@@ -87,6 +90,7 @@ async def test_absolute_trailer_deadline(monkeypatch, tmp_path):
 @pytest.mark.asyncio
 async def test_preview_and_delivery_choices(monkeypatch):
     monkeypatch.setattr(handler, '_load_title', AsyncMock(return_value=show))
+    monkeypatch.setattr(providers.filimo, 'resolve', None)
     edit = AsyncMock()
     monkeypatch.setattr(handler, '_edit_card_or_send', edit)
     call = MagicMock(data='mv:api:tvm_82:3:2:filimo', answer=AsyncMock())

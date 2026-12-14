@@ -17,6 +17,7 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.video_quality import service
 from utils.bot_ui import (
+    current_media_input,
     format_error_reply,
     ltr,
     pop_pending_job,
@@ -131,12 +132,13 @@ async def _receive_video(job: Job, state: FSMContext) -> None:
     await state.update_data(
         workdir=str(workdir),
         src_path=str(src),
+        media_input_id=getattr(message, 'message_id', None),
         orig_size=summary.size_bytes,
         orig_dims=dims,
         orig_dur=summary.duration,
     )
     await state.set_state(VideoQualitySG.choose_quality)
-    job.stage(3)
+    await job.advance(3)
     await message.answer(
         step_card(
             emoji("ok"),
@@ -181,7 +183,7 @@ async def _execute_video_quality(
     try:
         out, out_sum = await service.change_quality(src, job.workdir, code)
         if code == 'note':
-            job.stage(3)
+            await job.advance(3)
             await message.answer_video_note(video_note=FSInputFile(out), length=out_sum.width)
             return
         elapsed = time.perf_counter() - t0
@@ -198,7 +200,7 @@ async def _execute_video_quality(
         if out_sum.enhanced:
             cap_lines.append("🧠 <b>پردازش:</b> رفع بلوک، نویزگیری، شارپ‌سازی و بهبود رنگ")
         cap = step_card("🎞", status_label, cap_lines)
-        job.stage(3)
+        await job.advance(3)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="video")
         ctx_tok = None
         if fid:
@@ -250,8 +252,8 @@ async def _execute_video_quality(
         await message.answer(format_error_reply(emoji("error"), "تغییر کیفیت ویدیو ناموفق بود", exc), parse_mode="HTML")
 
 
-async def _dispatch_video_preset(message: Message, state: FSMContext, code: str, label_text: str, uid: int) -> None:
-    data = await state.get_data()
+async def _dispatch_video_preset(message: Message, state: FSMContext, code: str, label_text: str, uid: int, *, data=None) -> None:
+    data = data or await state.get_data()
     src_str = data.get("src_path")
     workdir_str = data.get("workdir")
     if not src_str or not workdir_str or not Path(src_str).exists():
@@ -303,7 +305,10 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
         return
-    src_str = (await state.get_data()).get("src_path")
+    data = await current_media_input(call, state, VideoQualitySG.choose_quality)
+    if not data:
+        return
+    src_str = data.get("src_path")
     if not src_str or not Path(src_str).exists():
         await call.answer("این ویدیو منقضی شده است؛ لطفاً دوباره ویدیو بفرستید.", show_alert=True)
         if call.message:
@@ -312,7 +317,7 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")
     if call.message:
-        await _dispatch_video_preset(call.message, state, code, label_text, uid)
+        await _dispatch_video_preset(call.message, state, code, label_text, uid, data=data)
 
 
 @router.message(VideoQualitySG.choose_quality, F.text.in_(set(service.PRESETS)))

@@ -26,15 +26,20 @@ Long-form overview: `CLAUDE.md`. External mirror: `C:\Projects\Skills\اسکیل
   for valid quotes. Report unavailable data honestly in Persian.
 - Cloudflare Pages serves `chanteh.pages.dev` from `website/`, `chanteh-prices.pages.dev` from `website_prices/` and `chanteh-miniapp.pages.dev` from `miniapp/static/`. Deploy via `scripts/deploy_cloudflare.ps1` only with explicit permission.
 
+## Progress, ownership and speed
+- Heavy jobs use `run_job` and the two-worker FIFO. Other pipelines use `async with progress(message, uid, title) as status` or `job_workdir`. Nested steps reuse the active card. The first step acknowledges receipt or queue position. `run_limited` starts step 2 on admission. For standalone work use `await status.advance(2)`. Await `advance(3)` before sending and await the actual result inside the context. Throttle repeated details only. Keep cached Telegram file IDs on the immediate path.
+- Use the human requester for callbacks. Keep the cancel token on edits and clean the temporary card in every exit path. `/cancel` is scoped to the requester, chat and topic. Use `run_blocking` for local workers that may write files and join them before cleanup. Cancelled split uploads remove the active part and controls.
+- File Fetcher probes up to four links concurrently, preserves order and rejects stale plan messages. Translations keep the original text behind user-scoped expiring tokens. Music metadata and cover retrieval run together. Crypto pagination edits the same card and the chosen currency determines the first displayed price.
+
 ## Movies
 - `modules/movies/handler.py` opens advanced filters via `mv:flt:menu`. Combine optional title, kind, version, genre, year/decade/era, minimum rating (5–9), runtime (≤30, 31–60 or >60 minutes) and status (ongoing or finished). Anime adds 1–12, 13–26 or 27+ episodes, or multiple seasons. Preserve criteria through pagination and refresh.
 - Era filters use the premiere year (1888–2009, 2010–2020 inclusive, 2021 through the current UTC year). `modules/movies/catalog.py` supplements live metadata with 84 picks. Trends and suggestions interleave recent and classic films, series and anime before the middle era. Keep the live cache separate from these picks.
-- Movies has seven API slots (`modules/movies/providers`), censorship preference and free season/episode trailers
-  (`modules/movies/trailers.py`). Providers are **auto-selected** — no site-name picker:
+- `mv:t:` shows title info and the main trailer. Series and anime show seasons at this level. `mv:s:` opens the season trailer, version switches (`mv:sv:`) and 12 episodes per page. `mv:e:` opens the exact episode with trailer and best-source controls. Standalone movies offer the version and source at title level. Preserve the episode page when switching, going back or marking a season watched. One SQL statement updates the entire season. `mv:results` returns to the search or filtered page.
+- `modules/movies/trailers.py` distinguishes main, season and episode promos. In `ranking.py`, check enabled public portals on an explicit request for the censored version. Require a matching detail page, episode, mode, file signature and exact size. Do not infer availability from a web page or substitute another version. Report unavailable sources truthfully.
+- Providers are auto-selected without a site-name picker.
   `📥 دریافت از بهترین منبع` (`mv:auto:`) races eligible slots via
-  `modules/movies/ranking.py:race_auto_provider`. Rank nonempty responses by descending net votes, then lowest measured lookup latency, then base priority (uncensored: zardfilm/zarrinfilm/aniplus for anime;
-  censored without a dub: filmnet vs filimo) with legacy-view fallback. Confirmed سورن/تهران دابشو
-  dubs show `🎙 دیدن با دوبله …` buttons instead. After delivery, `👍 عالی بود`/`👎 ضعیف بود`
+  `modules/movies/ranking.py:race_auto_provider`. Rank matching responses by descending net votes, lowest measured lookup latency and base priority. Confirmed سورن/تهران دابشو
+  dubs show `🎙 دیدن با دوبله …` alongside the best-source action. After delivery, `👍 عالی بود`/`👎 ضعیف بود`
   (`mv:rt:`) votes persist in SQLite `movie_provider_votes` (toggle per user+provider+slug);
   net rating self-ranks the race and `service.select_best_portal_group(provider_scores=…, exclude_portal=…)`,
   and `🔄 تغییر منبع` (`mv:alt:`) moves to the next-ranked provider excluding the current one.
@@ -106,5 +111,6 @@ Run the audit and targeted tests for touched modules. Report exact results. Chec
 ```powershell
 .\venv\Scripts\python.exe scripts/chanteh_audit.py   # must PASS 0/0/0/0
 .\venv\Scripts\python.exe -m pytest tests/test_media_additions.py tests/test_session1_downloader_archiver.py -q
-.\venv\Scripts\python.exe -m pytest tests -n 2 --dist loadfile -q   # full suite
+.\venv\Scripts\python.exe -m pytest -q tests/test_bot_journeys.py tests/test_job_queue.py tests/test_movies_ui.py
+.\venv\Scripts\python.exe -m pytest -q   # full suite
 ```

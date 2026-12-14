@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from abc import ABC, abstractmethod
 from collections import deque
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -45,6 +46,16 @@ def reset_active_status_context(token) -> None:
         _ACTIVE_STATUS_CTX.reset(token)
     except Exception:
         pass
+
+
+class QueueProgress(ABC):
+    """A single request can wait for the FIFO more than once on the same card."""
+
+    @abstractmethod
+    async def queued(self, position: int) -> None: ...
+
+    @abstractmethod
+    async def admitted(self) -> None: ...
 
 
 class UserQueueFullError(RuntimeError):
@@ -175,7 +186,14 @@ class QueueManager:
         try:
             self._request_notices()
             await ticket.ready
-            if ticket.position:
+            if isinstance(ticket.status, QueueProgress):
+                # The card serializes its own queue edits with stage transitions.
+                await ticket.status.admitted()
+                if func is asyncio.to_thread:
+                    from utils.job_queue import run_blocking
+
+                    return await run_blocking(*args, **kwargs)
+            elif ticket.position and ticket.status is not None:
                 # Finish any in-flight queue edit before the "started" message.
                 if self._notice_task is not None:
                     await asyncio.shield(self._notice_task)
@@ -232,7 +250,11 @@ class QueueManager:
                     async with asyncio.timeout(1.0):
                         if ticket.on_queued is not None:
                             await ticket.on_queued(position)
-                        await _safe_edit_status(ticket.status, format_queue_card_html(position))
+                        if isinstance(ticket.status, QueueProgress):
+                            if not ticket.admitted and not ticket.ready.cancelled():
+                                await ticket.status.queued(position)
+                        else:
+                            await _safe_edit_status(ticket.status, format_queue_card_html(position))
                 except Exception:
                     pass
 

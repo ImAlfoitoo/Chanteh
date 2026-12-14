@@ -44,8 +44,8 @@ def probe_media(path: Path | str) -> MediaInfo | None:
                 duration=max(0.0, dur),
                 has_video=bool(v0),
                 has_audio=bool(a0),
-                width=int(getattr(v0, "width", 0) or 0),
-                height=int(getattr(v0, "height", 0) or 0),
+                width=int(getattr(getattr(v0, "codec_context", None), "width", 0) or 0),
+                height=int(getattr(getattr(v0, "codec_context", None), "height", 0) or 0),
                 video_codec=(v0.codec_context.name if v0 and getattr(v0, "codec_context", None) else ""),
                 audio_codec=(a0.codec_context.name if a0 and getattr(a0, "codec_context", None) else ""),
             )

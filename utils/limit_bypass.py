@@ -317,23 +317,22 @@ async def deliver_sequential_with_autodelete(
             if idx == 1 and sent_msg is not None:
                 first_fid, first_ftype = _extract_sent_fid(sent_msg)
 
-            notice_msg = await _with_flood_retry(
-                lambda _i=idx: message.answer(
-                    _notice_card(title, _i, total, ttl, is_binary_split=is_binary_split),
-                    reply_markup=_part_control_kb(sid, _i, total),
-                    parse_mode="HTML",
-                )
-            )
-
-            # Wait until either the timer expires OR the user taps 'ذخیره کردم / بخش بعدی' / 'توقف'
+            notice_msg = None
             try:
+                notice_msg = await _with_flood_retry(
+                    lambda _i=idx: message.answer(
+                        _notice_card(title, _i, total, ttl, is_binary_split=is_binary_split),
+                        reply_markup=_part_control_kb(sid, _i, total),
+                        parse_mode="HTML",
+                    )
+                )
                 await asyncio.wait_for(session.advance_event.wait(), timeout=ttl)
             except asyncio.TimeoutError:
-                pass
-
-            # Auto-delete the delivered part and its countdown notice to keep chat clean
-            await safe_delete(sent_msg)
-            await safe_delete(notice_msg)
+                if notice_msg is None:
+                    raise
+            finally:
+                # Cancellation during the countdown must also remove its controls and current part.
+                await asyncio.gather(safe_delete(sent_msg), safe_delete(notice_msg))
 
             if session.cancelled:
                 await _with_flood_retry(
@@ -409,13 +408,14 @@ async def send_large_file_sequenced(
     uid = _resolve_user_id(message)
     chunk_dir = TEMP_DIR / "_lb_chunks" / f"{uid}_{secrets.token_hex(4)}"
 
-    chunks = await asyncio.to_thread(
-        split_file_to_chunks,
-        src_path,
-        chunk_dir,
-        chunk_bytes=chunk_bytes,
-        display_name=name,
-    )
+    from utils.job_queue import run_blocking
+    from utils.tg_files import cleanup
+
+    try:
+        chunks = await run_blocking(split_file_to_chunks, src_path, chunk_dir, chunk_bytes=chunk_bytes, display_name=name)
+    except BaseException:
+        cleanup(chunk_dir)
+        raise
     if len(chunks) <= 1:
         shutil.rmtree(chunk_dir, ignore_errors=True)
         # Safety fallback if caller passed a file already under chunk_bytes
@@ -423,20 +423,19 @@ async def send_large_file_sequenced(
         m = await message.answer_document(FSInputFile(src_path, filename=name), caption=cap)
         return _extract_sent_fid(m)
 
-    await message.answer(
-        f"📦  <b>{bidi_safe('عبور هوشمند از محدودیت حجم تلگرام')}</b>\n\n"
-        + glass_box([
+    try:
+        summary = await message.answer(glass_box([
             f"📄 <b>فایل:</b> <code>{html.escape(name)}</code> ({human_size(total_size)})",
-            f"✂️ <b>تعداد بخش‌ها:</b> {len(chunks)} بخش متوالی",
-            "◈ هر بخش به‌ترتیب ارسال شده و پس از ذخیره یا پایان تایمر، خودکار پاک می‌شود تا بخش بعدی تحویل داده شود.",
-        ]),
-        parse_mode="HTML",
-    )
+            f"این فایل در {len(chunks)} بخش ارسال می‌شود. هر بخش را پیش از پایان زمان آن ذخیره کنید.",
+        ]), parse_mode="HTML")
+    except BaseException:
+        cleanup(chunk_dir)
+        raise
 
     def _make_sender(chunk_path: Path):
         async def _send(idx: int, total: int):
             try:
-                part_cap = f"📦 بخش {idx} از {total} — {name} ({human_size(chunk_path.stat().st_size)})"
+                part_cap = f"📦 بخش {idx} از {total} — {html.escape(name)} ({human_size(chunk_path.stat().st_size)})"
                 if caption and idx == 1:
                     part_cap = f"{part_cap}\n{caption}"
                 final_cap = with_signature(part_cap, max_len=1024) if sign else part_cap[:1024]
@@ -450,15 +449,13 @@ async def send_large_file_sequenced(
         return _send
 
     senders = [_make_sender(cp) for cp in chunks]
-    _, completed, _, _ = await deliver_sequential_with_autodelete(
-        message,
-        senders,
-        title=name,
-        ttl_seconds=ttl_seconds,
-        is_binary_split=True,
-        cleanup_dir=chunk_dir,
-        user_id=uid,
-    )
+    try:
+        _, completed, _, _ = await deliver_sequential_with_autodelete(
+            message, senders, title=name, ttl_seconds=ttl_seconds, is_binary_split=True,
+            cleanup_dir=chunk_dir, user_id=uid,
+        )
+    finally:
+        await safe_delete(summary)
     if not completed:
         raise DeliveryCancelled("delivery_cancelled")
     # A chunk's file_id cannot represent the original file in caches/share links.

@@ -14,8 +14,9 @@ from core.keyboards import MENU_TEXTS, NESTED_LABELS, grid
 from modules.link_maker.handler import open_tool as open_links
 from database import db
 from modules.website_host import service
-from utils.bot_ui import safe_delete, safe_edit_text, step_card, tool_card
+from utils.bot_ui import safe_edit_text, step_card, tool_card
 from utils.file_utils import FileTooBig
+from utils.job_queue import progress, run_blocking
 from utils.queue_manager import run_limited
 from utils.tg_files import cleanup, new_workdir, save_incoming
 
@@ -126,10 +127,16 @@ async def receive_bundle(message: Message, state: FSMContext):
     if not message.document or Path(message.document.file_name or "").suffix.lower() not in (".html", ".htm", ".zip"):
         await invalid_upload(message)
         return
+    async with progress(message, message.from_user.id, "بررسی فایل‌های سایت") as status:
+        await _preview_bundle(message, state, status)
+
+
+async def _preview_bundle(message, state, status):
     workdir = new_workdir(message.from_user.id)
     try:
         src = await save_incoming(message.bot, message, workdir)
-        bundle = await run_limited(asyncio.to_thread, service.prepare_bundle, src, user_id=message.from_user.id)
+        bundle = await run_limited(run_blocking, service.prepare_bundle, src, user_id=message.from_user.id)
+        await status.advance(3)
         names = sorted(bundle, key=lambda name: (name != 'index.html', name))
         lines = [f"<b>{len(bundle)} فایل</b> با حجم کل {sum(map(len, bundle.values())):,} بایت",
                  *(f"<code>{html.escape(name[:100])}</code>" for name in names[:5])]
@@ -182,7 +189,6 @@ async def cb_publish(call: CallbackQuery, state: FSMContext):
             return
         await state.update_data(hosting_file=None, workdir=None, hosting_token=None)
         await state.set_state(HostingSG.upload)
-    status = None
     try:
         cancelled = call.data.startswith("wh:cancel:")
         if cancelled or not Path(data["hosting_file"]).is_file():
@@ -196,14 +202,14 @@ async def cb_publish(call: CallbackQuery, state: FSMContext):
             "وضعیت سایت را از «سایت‌های من» پیگیری کنید."]), reply_markup=home_kb(), parse_mode="HTML")
         if not await configured(call.message):
             return
-        status = await call.message.answer("🌍 در حال ارسال فایل‌ها به میزبان…")
-        site = await run_limited(service.GitHubPages().publish, call.from_user.id, Path(data["hosting_file"]), user_id=call.from_user.id)
-        await show_site(call.message, site)
+        async with progress(call.message, call.from_user.id, "انتشار سایت") as status:
+            site = await run_limited(service.GitHubPages().publish, call.from_user.id, Path(data["hosting_file"]), user_id=call.from_user.id)
+            await status.advance(3)
+            await show_site(call.message, site)
     except service.HostingError as exc:
         await hosting_error(call.message, exc)
     finally:
         cleanup(data.get("workdir"))
-        await safe_delete(status)
 
 
 async def hosting_error(message, exc):

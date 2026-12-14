@@ -282,7 +282,7 @@ async def _images_pdf(job: Job, imgs: list[Path]) -> None:
     succeeded = False
     try:
         out = await service.images_to_pdf(imgs, job.workdir / "out" / "chanteh_images.pdf")
-        job.stage(3)
+        await job.advance(3)
         fid, ftype = await send_path(
             message,
             out,
@@ -367,7 +367,7 @@ async def _merge_pdfs(job: Job, pdfs: list[Path]) -> None:
     try:
         out = await service.merge_pdfs(pdfs, job.workdir / "out" / "merged.pdf")
         elapsed = time.perf_counter() - t0
-        job.stage(3)
+        await job.advance(3)
         fid, ftype = await send_path(
             message,
             out,
@@ -428,7 +428,7 @@ async def _run_single_conversion(job: Job, target: str, src: Path) -> None:
         last_fid, last_ftype, last_name = "", "document", ""
         from utils import limit_bypass
 
-        job.stage(3)
+        await job.advance(3)
         if len(outs) > limit_bypass.get_item_threshold():
             await deliver_files(
                 message,
@@ -653,8 +653,11 @@ async def _receive_single(job: Job, state: FSMContext, target: str) -> None:
     # Pre-action summary & instant cancel on heavy files (>= 4MB)
     size_bytes = src.stat().st_size if src.exists() else 0
     if size_bytes >= HEAVY_CONFIRM_BYTES:
+        job.stage(2)
         tok = register_pending_job(uid, {"target": target, "src": str(src), "workdir": str(workdir)})
+        await cleanup_state_workdir(state)
         await state.update_data(workdir=str(workdir))
+        await job.advance(3)
         await message.answer(
             step_card(
                 "📋",
@@ -684,11 +687,16 @@ async def handle_converter_pending(call: CallbackQuery, state: FSMContext) -> No
         await safe_clear_markup(call)
         return
     workdir = Path(job["workdir"])
+    if (await state.get_data()).get("workdir") != str(workdir) or not Path(job["src"]).is_file():
+        cleanup(workdir)
+        await call.answer("این فایل منقضی شده است. از آخرین درخواست استفاده کنید.", show_alert=True)
+        await safe_clear_markup(call)
+        return
+    await state.update_data(workdir=None)
     if action == "no":
         await call.answer("عملیات لغو شد ❌")
         await safe_clear_markup(call)
         cleanup(workdir)
-        await state.update_data(workdir=None)
         if call.message:
             await call.message.answer(
                 step_card("❌", "تبدیل فایل لغو شد", ["◈ فایل موقت پاک‌سازی شد."]),
@@ -697,7 +705,6 @@ async def handle_converter_pending(call: CallbackQuery, state: FSMContext) -> No
         return
     await call.answer("شروع تبدیل…")
     await safe_clear_markup(call)
-    await state.update_data(workdir=None)
     if call.message:
         await run_job(call.message, uid, "تبدیل فایل", _run_single_conversion,
                       job["target"], Path(job["src"]), stage=2, workdir=workdir)

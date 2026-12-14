@@ -164,7 +164,8 @@ async def _notify_inviter(bot, inviter_id: int, invitee_name: str) -> None:
 
 
 @router.message(CommandStart())
-async def cmd_start(message: Message, state: FSMContext, membership_checked: bool = False, welcome_sent: bool = False) -> None:
+async def cmd_start(message: Message, state: FSMContext, membership_checked: bool = False, welcome_sent: bool = False,
+                    user_tracked: bool = False) -> None:
     from core.group_support import is_group
     if is_group(message):
         await cmd_menu(message, state)
@@ -185,7 +186,7 @@ async def cmd_start(message: Message, state: FSMContext, membership_checked: boo
                 lambda: cmd_start(message, state, membership_checked=True, welcome_sent=True), token,
             )
             return
-    if u:
+    if u and not user_tracked:
         await db.upsert_user(u.id, getattr(u, "username", None), getattr(u, "full_name", None))
     await clear_state(state)
 
@@ -265,8 +266,9 @@ async def cb_referral_card(call: CallbackQuery) -> None:
         try:
             await call.message.edit_text(text, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
             return
-        except Exception:
-            pass
+        except Exception as exc:
+            if "message is not modified" in str(exc).lower():
+                return
     if call.message:
         await call.message.answer(text, reply_markup=kb, parse_mode="HTML", disable_web_page_preview=True)
 
@@ -475,7 +477,10 @@ async def cmd_feature(message: Message, state: FSMContext, command: CommandObjec
             await mod.handle_link(content, state)
         elif key == "voice_to_text":
             await state.update_data(language=None)
-            await mod.handle_media(content, state)
+            if content.text and not (content.voice or content.audio or content.video or content.video_note or content.document):
+                await mod.handle_link_or_invalid_media(content, state)
+            else:
+                await mod.handle_media(content, state)
         elif key == "translator":
             if content.document:
                 await mod.translate_user_doc(content, state)
@@ -645,10 +650,11 @@ async def cb_quick_action(call: CallbackQuery, state: FSMContext) -> None:
         await call.answer("این میانبر منقضی شده است؛ دوباره ch را بفرستید.", show_alert=True)
         return
     await call.answer()
+    message = call.message.model_copy(update={"from_user": call.from_user}).as_(call.bot)
     if action == "movie":
-        await cmd_feature(call.message, state, CommandObject(command="movies", args=query))
+        await cmd_feature(message, state, CommandObject(command="movies", args=query))
     elif action == "crypto":
-        await cmd_feature(call.message, state, CommandObject(command="crypto", args=query))
+        await cmd_feature(message, state, CommandObject(command="crypto", args=query))
     elif action == "tools":
         await tools(call.message, state, inline=True)
 
@@ -761,7 +767,7 @@ async def cmd_help(message: Message, state: FSMContext) -> None:
             [
                 "◈ <b>۱. دسترسی سریع:</b> با <code>ch</code> یا <code>/ch</code> منوی چهار بخش را باز کنید؛ مثلاً <code>ch crypto BTC</code> یا <code>ch movie Interstellar</code>.",
                 "◈ <b>۲. دانلود سریع لینک‌ها:</b> هر لینک اینستاگرام، یوتیوب، تیک‌تاک یا لینک مستقیم فایل دارید، بدون رفتن به هیچ منویی مستقیم همین‌جا بفرستید!",
-                "◈ <b>۳. فیلم، سریال و انیمه:</b> از دکمه «🎬 فیلم و سریال» نوع نسخه (🔓 بدون سانسور یا 🛡️ با سانسور) را انتخاب کنید، اسم فیلم را بنویسید یا از لیست ترندها انتخاب کنید.",
+                "◈ <b>۳. فیلم، سریال و انیمه:</b> نام اثر را جست‌وجو کنید. برای سریال ابتدا فصل، نسخه و قسمت را انتخاب کنید و سپس «دریافت از بهترین منبع» را بزنید.",
                 "◈ <b>۴. ابزارهای روزمره:</b> از دکمه «🧰 ابزارها» می‌توانید ویس را به متن تبدیل کنید، نویز صدا را بگیرید، کیفیت عکس و ویدیو را بالا ببرید، فایل‌ها را به PDF تبدیل کنید یا آهنگ ناشناس را پیدا کنید.",
                 "◈ <b>۵. دعوت دوستان:</b> با دستور /invite لینک دعوت مخصوص خودتان را بگیرید و برای دوستانتان بفرستید.",
                 "◈ <b>۶. بازگشت و لغو:</b> هر جا منصرف شدید دکمه آبی «بازگشت»، دکمه قرمز «منوی اصلی» یا دستور /cancel را بزنید.",
@@ -776,6 +782,9 @@ async def cmd_help(message: Message, state: FSMContext) -> None:
 @router.message(Command("cancel"))
 async def cmd_cancel(message: Message, state: FSMContext) -> None:
     from core.group_support import is_group
+    from utils.job_queue import get_queue
+    if getattr(message, "from_user", None) and getattr(message, "chat", None):
+        get_queue().cancel_active(message.from_user.id, message.chat.id, getattr(message, "message_thread_id", None))
     if is_group(message):
         await cmd_menu(message, state)
         return
@@ -784,7 +793,7 @@ async def cmd_cancel(message: Message, state: FSMContext) -> None:
         step_card(
             "⏹",
             "عملیات لغو شد",
-            ["◈ کار فعلی متوقف شد و به صفحه اصلی برگشتید."],
+            ["درخواست لغو شد. به منوی اصلی برگشتید."],
             "یکی از گزینه‌های منوی اصلی را انتخاب کنید:",
         ),
         reply_markup=main_menu(),
@@ -807,10 +816,10 @@ async def cb_ctx_make_link(call: CallbackQuery) -> None:
     tok = call.data.split(":", 2)[2]
     uid = call.from_user.id if call.from_user else 0
     payload = get_ctx_payload(tok, uid)
-    if not payload:
+    if not payload or not payload.get("item_type"):
         await call.answer("این میانبر منقضی شده؛ از بخش «لینکسازی» اقدام کنید.", show_alert=True)
         return
-    from modules.link_maker import handler as lm_h, service as lm_s
+    from modules.link_maker import handler as lm_h
 
     await call.answer("در حال ساخت لینک اشتراکی…")
     item = {
@@ -819,30 +828,8 @@ async def cb_ctx_make_link(call: CallbackQuery) -> None:
         "text_content": payload.get("text_content"),
         "file_name": payload.get("file_name"),
     }
-    try:
-        link_token, url = await lm_s.create_link(uid, [item])
-    except ValueError as exc:
-        if "link_limit_reached" in str(exc):
-            await call.message.answer(
-                step_card(
-                    emoji("error"),
-                    "سقف مجاز لینک‌ها پر شد",
-                    ["◈ به سقف مجاز لینک‌ها رسیده‌اید. از «لینکسازی ← لینک‌های من» لینک‌های قدیمی را حذف کنید."],
-                ),
-                parse_mode="HTML",
-            )
-            return
-        await call.message.answer(
-            step_card(emoji("error"), "ساخت لینک ناموفق بود", ["◈ لطفاً دوباره تلاش کنید."]),
-            parse_mode="HTML",
-        )
-        return
-    title = lm_s.summarize_items([item])
-    await call.message.answer(
-        lm_h.format_link_card(url, title, 1, is_active=True, views=0),
-        reply_markup=lm_h.link_card_kb(link_token, url, is_active=True),
-        parse_mode="HTML",
-    )
+    if call.message:
+        await lm_h._create_item_link(call.message, uid, [item])
 
 
 @router.callback_query(F.data.startswith("ctx:goto:"))
@@ -865,33 +852,14 @@ async def cb_ctx_translate_text(call: CallbackQuery, state: FSMContext) -> None:
     if not payload or not payload.get("text_content"):
         await call.answer("متن منقضی شده؛ از ابزار ترجمه استفاده کنید.", show_alert=True)
         return
-    from modules.translator import service as tr_s
-    from utils.queue_manager import run_limited
-    from utils.tg_files import with_signature
+    from modules.translator import handler as translator, service as tr_s
 
     text = payload["text_content"]
     # Smart target language: if text contains Persian, translate to English; else to Persian
     target = "en" if any("\u0600" <= ch <= "\u06FF" for ch in text) else "fa"
     await call.answer(f"در حال ترجمه به {tr_s.LANGUAGES.get(target, target)}…")
-    try:
-        translated = await run_limited(tr_s.translate_text, text, target, user_id=uid)
-        lang_name = tr_s.LANGUAGES.get(target, target)
-        signed = with_signature(step_card("🌐", f"ترجمه ({lang_name})", [html.escape(translated)]))
-        if len(signed) > 4096:
-            from utils import limit_bypass
-
-            await limit_bypass.send_long_text_sequenced(
-                call.message,
-                translated,
-                title=f"ترجمه ({lang_name})",
-            )
-        else:
-            await call.message.answer(signed, parse_mode="HTML")
-    except Exception:
-        await call.message.answer(
-            step_card(emoji("error"), "ترجمه سریع ناموفق بود", ["◈ از ابزار ترجمه هوشمند دوباره امتحان کنید."]),
-            parse_mode="HTML",
-        )
+    if call.message:
+        await translator._deliver_text_translation(call.message, None, text, target, uid)
 
 
 # ---------- Universal Limit Bypass Engine Global Callbacks ----------

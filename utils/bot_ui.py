@@ -5,7 +5,7 @@ import html
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import TYPE_CHECKING, AsyncIterator
 
 from aiogram.types import CallbackQuery, CopyTextButton, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
@@ -13,6 +13,9 @@ from utils.cache import UserTokenStore
 from utils.errors import friendly_error
 from utils.http import extract_og_images
 from utils.tg_files import cleanup, new_workdir
+
+if TYPE_CHECKING:
+    from utils.job_queue import Job
 
 # ---------- 0. BiDi-Safe Typography & Modern Glassmorphic Card Helpers ----------
 
@@ -305,25 +308,36 @@ async def safe_clear_markup(call: CallbackQuery) -> None:
         pass
 
 
+async def current_media_input(call: CallbackQuery, state, expected) -> dict | None:
+    """An older preset panel must never operate on the next upload or another tool's source."""
+    data = await state.get_data()
+    upload = data.get('media_input_id')
+    panel = getattr(call.message, 'message_id', None)
+    if (await state.get_state() != expected.state or not data.get('src_path')
+            or (isinstance(upload, int) and isinstance(panel, int) and panel <= upload)):
+        await call.answer('این انتخاب مربوط به فایل فعلی نیست. از آخرین پیام استفاده کنید.', show_alert=True)
+        return None
+    return data
+
+
 @asynccontextmanager
 async def job_workdir(
     message: Message,
     wait_text: str,
     user_id: int | str | None = None,
-) -> AsyncIterator[tuple[Path, object]]:
-    """Create a per-job temp workdir + status message; bind live queue-position context; always clean both on exit."""
-    from utils.queue_manager import reset_active_status_context, set_active_status_context
+) -> AsyncIterator[tuple[Path, Job]]:
+    """Keep the workdir and the shared progress card alive through the awaited send."""
+    from utils.job_queue import progress
 
     uid = user_id if user_id is not None else (message.from_user.id if message.from_user else 0)
-    status = await message.answer(wait_text, parse_mode="HTML")
-    ctx_token = set_active_status_context(status, wait_text)
-    workdir = new_workdir(uid)
-    try:
-        yield workdir, status
-    finally:
-        reset_active_status_context(ctx_token)
-        cleanup(workdir)
-        await safe_delete(status)
+    # Older callers supply a complete HTML wait card, sometimes with a custom emoji.
+    title = re.sub(r"<[^>]+>", "", wait_text).strip().removeprefix("⏳").lstrip()
+    async with progress(message, uid, title) as status:
+        workdir = new_workdir(uid)
+        try:
+            yield workdir, status
+        finally:
+            cleanup(workdir)
 
 
 def ui_preview_notice_html() -> str:

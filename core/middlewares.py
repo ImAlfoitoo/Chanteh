@@ -380,6 +380,7 @@ class UserTrackingMiddleware(BaseMiddleware):
         if user and not user.is_bot:
             try:
                 await db.upsert_user(user.id, user.username, user.full_name)
+                data['user_tracked'] = True
             except Exception:  # tracking must never break the bot
                 log.exception("user tracking failed")
         return await handler(event, data)

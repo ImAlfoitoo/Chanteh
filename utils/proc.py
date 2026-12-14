@@ -72,13 +72,15 @@ async def run_cmd(
     )
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout)
-    except asyncio.TimeoutError:
-        kill_proc_tree(proc.pid)
+    except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+        await asyncio.to_thread(kill_proc_tree, proc.pid)
         try:
             proc.kill()
         except ProcessLookupError:
             pass
-        await proc.wait()
+        await proc.communicate()
+        if isinstance(exc, asyncio.CancelledError):
+            raise
         raise CommandError(args, -1, "timeout")
     o, e = out.decode(errors="replace"), err.decode(errors="replace")
     if proc.returncode not in ok_codes:

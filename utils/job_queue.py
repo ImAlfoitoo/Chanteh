@@ -1,7 +1,9 @@
-"""One FIFO ticket and one cancellable Telegram card per heavy request."""
+"""One cancellable Telegram card per request, with optional FIFO admission."""
 from __future__ import annotations
 
 import asyncio
+from collections import deque
+from contextlib import asynccontextmanager
 from contextvars import ContextVar, copy_context
 import html
 import logging
@@ -10,26 +12,27 @@ from pathlib import Path
 import secrets
 import subprocess
 import threading
-from typing import TYPE_CHECKING, Awaitable, Callable, TypeVar
+from typing import TYPE_CHECKING, AsyncIterator, Awaitable, Callable, TypeVar
 
 from core import config
 from database import db
 from utils.proc import CommandError, _nice_child, kill_proc_tree
-from utils.queue_manager import PreviewModeIdle, QueueManager, get_manager
+from utils.queue_manager import (
+    PreviewModeIdle, QueueManager, QueueProgress, get_manager, reset_active_status_context, set_active_status_context,
+)
 
 if TYPE_CHECKING:
     from aiogram.types import CallbackQuery, Message
 
 log = logging.getLogger("chanteh.jobs")
 T = TypeVar("T")
-try:
-    MAX_CONCURRENT_JOBS = max(1, int(os.getenv("MAX_CONCURRENT_JOBS") or 3))
-except ValueError:
-    MAX_CONCURRENT_JOBS = 3
+MAX_CONCURRENT_JOBS = config.settings.max_concurrent_jobs
 MAX_SUBPROCESS_SECONDS = 600
 EDIT_INTERVAL = 1.5
+_STATUS_TIMEOUT = 2.0
 _DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 _STAGES = ("۱/۳ دریافت", "۲/۳ پردازش", "۳/۳ ارسال")
+_NOTICES = ("درخواست شما دریافت شد.", "در حال پردازش درخواست شما…", "آماده‌سازی و ارسال نتیجه…")
 _current: ContextVar[Job | None] = ContextVar("heavy_job", default=None)
 
 
@@ -52,7 +55,7 @@ async def run_blocking(func: Callable[..., T], *args, **kwargs) -> T:
         return await asyncio.shield(worker)
     except asyncio.CancelledError:
         job = _current.get()
-        if job:
+        if job and job.task is asyncio.current_task():
             job.cancelled.set()
         await asyncio.gather(worker, return_exceptions=True)
         raise
@@ -111,21 +114,28 @@ async def run_cmd(args: list[str], timeout: float = MAX_SUBPROCESS_SECONDS, cwd:
     return 0, stdout, stderr
 
 
-class Job:
-    def __init__(self, message: Message, user_id: int, title: str, workdir: Path | None = None):
+class Job(QueueProgress):
+    def __init__(self, message: Message, user_id: int | str, title: str, workdir: Path | None = None,
+                 *, status_msg: Message | None = None):
         from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup
 
-        self.message, self.user_id, self.title = message, user_id, title
+        self.message, self.user_id = message, user_id
+        self.title = html.escape(html.unescape(title), quote=False)
         self.token = secrets.token_urlsafe(9)
         self.cancelled = threading.Event()
+        self._user_cancelled = False
+        self._closed = False
         self.task: asyncio.Task | None = None
         self._workdir = workdir
         self._loop = asyncio.get_running_loop()
         # FIFO notifications may run in another user's context (group/topic ownership).
         self._context = copy_context()
-        self._status = None
+        self._status = status_msg
+        self._started = status_msg is not None
         self._text = ""
-        self._last_edit = 0.0
+        self._stage_text = ""
+        self._last_detail = -float("inf")
+        self._pending: deque[str] = deque()
         self._publisher: asyncio.Task | None = None
         self._stage = 0
         self.waited = False
@@ -146,75 +156,126 @@ class Job:
         """Transfer a completed input/album to the FSM for a later user choice."""
         self._workdir = None
 
+    @property
+    def delete(self):
+        """Keep the original Message.delete available to legacy job_workdir callers."""
+        return self._status.delete
+
     async def queued(self, position: int) -> None:
         from utils.bot_ui import glass_box
 
         self.waited = True
         number = str(position).translate(_DIGITS)
-        self._update(glass_box([f"⏳ در صف پردازش — نفر {number}", self.title]))
+        step = max(1, self._stage)
+        self._update(glass_box([f"<b>{_STAGES[step - 1]}</b> · {self.title}",
+                                f"⏳ در صف پردازش — نفر {number}"]), waiting=True)
+
+    async def admitted(self) -> None:
+        """A run_limited pipeline may be admitted several times on one card."""
+        if self._stage < 2:
+            await self.advance(2)
+        elif self._stage_text != self._text:
+            self._update(self._stage_text)
+            await self._flush()
 
     def stage(self, number: int, detail: str = "") -> None:
+        """Non-blocking transition for synchronous service callbacks on the event loop."""
         from utils.bot_ui import step_card
 
+        if self._closed or number < self._stage or not 1 <= number <= len(_STAGES):
+            return
         checkpoint()
+        if number == self._stage:
+            if not detail or self._loop.time() - self._last_detail < EDIT_INTERVAL:
+                return
+        self._last_detail = self._loop.time() if detail else -float("inf")
         self._stage = number
-        steps = " ← ".join(f"<b>{s}</b>" if i == number else s for i, s in enumerate(_STAGES, 1))
-        self._update(step_card("⏳", self.title, [steps, detail] if detail else [steps]))
+        lines = [f"<b>{_STAGES[number - 1]}</b>", _NOTICES[number - 1]]
+        if detail:
+            lines.append(detail)
+        self._update(step_card("⏳", self.title, lines))
+
+    async def advance(self, number: int, detail: str = "") -> None:
+        """Order the stage edit before the operation, especially before actual delivery."""
+        self.stage(number, detail)
+        await self._flush()
+        checkpoint()
+
+    async def edit_text(self, text: str, *, parse_mode: str | None = None, **kwargs) -> None:
+        """Legacy byte/detail updates retain the glass step and its cancel button."""
+        if (self._closed or self.cancelled.is_set() or self._stage not in (1, 2)
+                or self._text != self._stage_text):
+            return
+        await self.advance(self._stage, text if parse_mode == "HTML" else html.escape(text))
 
     def download_progress(self, done: int, total: int) -> None:
         """Accept byte updates from a download worker without editing Telegram off-loop."""
-        if not self.cancelled.is_set():
+        if not self._closed and self._stage == 1 and not self.cancelled.is_set():
             self._loop.call_soon_threadsafe(self._download_detail, done, total)
 
     def _download_detail(self, done: int, total: int) -> None:
         from utils.tg_files import human_size
 
-        if self._stage == 1 and not self.cancelled.is_set():
+        if self._stage == 1 and not self.cancelled.is_set() and self._stage_text == self._text:
             detail = human_size(done)
             if total > 0:
-                detail += f" از {human_size(total)} ({min(100, done * 100 // total)}٪)"
+                detail += f" از {human_size(total)} ({min(99, done * 100 // total)}٪)"
             self.stage(1, detail)
 
-    def _update(self, text: str) -> None:
-        if self._text == text:
+    def _update(self, text: str, *, waiting: bool = False) -> None:
+        if self._closed or self.cancelled.is_set() or self._text == text:
             return
+        if not waiting:
+            self._stage_text = text
         self._text = text
+        self._pending.append(text)
         if self._publisher is None or self._publisher.done():
             self._publisher = asyncio.create_task(self._publish(), context=self._context.copy())
 
-    async def _publish(self) -> None:
-        from utils.bot_ui import safe_edit_text
+    async def _flush(self) -> None:
+        if self._publisher:
+            # Even if the request is cancelled, obtain the in-flight Message so close can delete it.
+            await asyncio.shield(self._publisher)
 
-        # Coalesce rapid position/byte changes. Never delay the work to show a frame.
-        sent = ""
-        while self._text != sent:
-            delay = self._last_edit + EDIT_INTERVAL - self._loop.time() if self._last_edit else 0
-            if delay > 0:
-                await asyncio.sleep(delay)
-            sent = self._text
+    async def _publish(self) -> None:
+        # Stage boundaries are never throttled or overwritten by a faster stage.
+        while self._pending:
+            text = self._pending.popleft()
             try:
-                if self._status is None:
-                    self._status = await self.message.answer(sent, reply_markup=self._buttons, parse_mode="HTML")
-                else:
-                    await safe_edit_text(self._status, sent, reply_markup=self._buttons, parse_mode="HTML")
+                async with asyncio.timeout(_STATUS_TIMEOUT):
+                    if not self._started:
+                        self._started = True
+                        self._status = await self.message.answer(text, reply_markup=self._buttons, parse_mode="HTML")
+                    elif self._status is not None:
+                        await self._status.edit_text(text, reply_markup=self._buttons, parse_mode="HTML")
             except Exception:
-                log.debug("Could not publish job status", exc_info=True)
-            self._last_edit = self._loop.time()
+                log.debug("Could not publish job status")
 
     async def close(self) -> None:
-        from utils.bot_ui import glass_box, safe_delete, safe_edit_text
+        from utils.bot_ui import glass_box, safe_edit_text
         from utils.tg_files import cleanup
 
+        if self._closed:
+            return
+        self._closed = True
         self._stage = 0
         cleanup(self._workdir)
-        if self._publisher:
-            self._publisher.cancel()
-            await asyncio.gather(self._publisher, return_exceptions=True)
-        if self.cancelled.is_set() and self._status:
+        if self.cancelled.is_set():
+            self._pending.clear()
+        await self._flush()
+        if self._status is None:
+            return
+        if self._user_cancelled:
             await safe_edit_text(self._status, glass_box(["❌ درخواست شما لغو شد."]),
                                  reply_markup=None, parse_mode="HTML")
-        else:
-            await safe_delete(self._status)
+        try:
+            await self.delete()
+        except Exception:
+            # A worker may have reported its own error or asked for confirmation.
+            # A normal return is never proof that Telegram delivered the result.
+            if not self._user_cancelled:
+                await safe_edit_text(self._status, glass_box(["این درخواست دیگر فعال نیست."]),
+                                     reply_markup=None, parse_mode="HTML")
 
 
 class JobQueue:
@@ -225,14 +286,23 @@ class JobQueue:
         self.fifo.limit = self.limit
         self._slots = asyncio.Semaphore(self.limit)
         self._users: dict[int, Job] = {}
+        self._cards: dict[str, Job] = {}
 
     def cancel(self, user_id: int, token: str) -> bool:
-        job = self._users.get(user_id)
-        if not job or job.token != token or not job.task or job.task.done() or job.cancelled.is_set():
+        job = self._cards.get(token) or self._users.get(user_id)
+        if (not job or job.user_id != user_id or job.token != token or not job.task
+                or job.task.done() or job.task.cancelling() or job.cancelled.is_set()):
             return False
+        job._user_cancelled = True
         job.cancelled.set()
         job.task.cancel()
         return True
+
+    def cancel_active(self, user_id: int, chat_id: int, thread_id: int | None) -> int:
+        """Cancel the sender's jobs in this conversation only, including FIFO waiters."""
+        return sum(self.cancel(user_id, job.token) for job in (*self._users.values(), *self._cards.values())
+                   if job.user_id == user_id and getattr(getattr(job.message, 'chat', None), 'id', None) == chat_id
+                   and getattr(job.message, 'message_thread_id', None) == thread_id)
 
     async def run(self, message: Message, user_id: int, title: str, worker: Callable[..., Awaitable[T]],
                   *args, stage: int = 1, workdir: Path | None = None,
@@ -258,10 +328,9 @@ class JobQueue:
             async with self._slots:
                 if job.waited and cache_key and await _send_hit(message, cache_key, caption, legacy_key, on_cache_hit):
                     return None
-                job.stage(stage)
-                if job._status is None and job._publisher is not None:
-                    await asyncio.wait({job._publisher}, timeout=2)
-                checkpoint()
+                if stage == 2 and not job.waited:
+                    job.stage(1)
+                await job.advance(stage)
                 return await worker(job, *args)
 
         async def dispatch() -> T | None:
@@ -274,7 +343,11 @@ class JobQueue:
                 result = await self.fifo.run(execute, user_id=user_id, on_queued=job.queued)
                 # A handoff may acquire its own FIFO ticket (e.g. Music Finder).
                 if job.after_release:
-                    await job.after_release()
+                    status_ctx = set_active_status_context(job, "")
+                    try:
+                        await job.after_release()
+                    finally:
+                        reset_active_status_context(status_ctx)
                 return result
             finally:
                 _current.reset(ctx)
@@ -283,7 +356,7 @@ class JobQueue:
             job.task = asyncio.create_task(dispatch())
             return await job.task
         except asyncio.CancelledError:
-            if not job.cancelled.is_set() or asyncio.current_task().cancelling():
+            if not job._user_cancelled or asyncio.current_task().cancelling():
                 raise
             return None
         finally:
@@ -304,6 +377,47 @@ def get_queue() -> JobQueue:
 
 async def run_job(*args, **kwargs):
     return await get_queue().run(*args, **kwargs)
+
+
+@asynccontextmanager
+async def progress(message: Message, uid: int | str, title: str, *,
+                   status_msg: Message | None = None) -> AsyncIterator[Job]:
+    """Own one cancellable status through delivery, without taking an extra FIFO slot.
+
+    Step 1 starts on entry. run_limited advances to 2 on admission, or use
+    ``await status.advance(2)`` before standalone processing. Call
+    ``await status.advance(3)`` before sending and await delivery inside the block.
+    A user cancel exits the outer block. Other exceptions propagate after cleanup.
+    Pass status_msg to adopt an already-sent status instead of posting a new one.
+    """
+    active = _current.get()
+    if active and not active._closed and active.user_id == uid:
+        # A nested delivery (e.g. Music Finder) shares its caller's lifecycle.
+        yield active
+        return
+
+    queue = get_queue()
+    job = Job(message, uid, title, status_msg=status_msg)
+    task = job.task = asyncio.current_task()
+    ctx = _current.set(job)
+    status_ctx = set_active_status_context(job, "")
+    try:
+        await job.advance(1)
+        queue._cards[job.token] = job
+        try:
+            yield job
+        except asyncio.CancelledError:
+            if not job._user_cancelled or task.cancelling() > 1:
+                raise
+        finally:
+            queue._cards.pop(job.token, None)
+            if job._user_cancelled:
+                # We cancelled the handler task itself, not a separate dispatch task.
+                task.uncancel()
+    finally:
+        reset_active_status_context(status_ctx)
+        _current.reset(ctx)
+        await job.close()
 
 
 async def cancel_job(call: CallbackQuery) -> None:

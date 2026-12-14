@@ -36,7 +36,7 @@ def test_uncensored_rows_auto_button_no_site_names():
 def test_censored_dub_buttons_conditional_on_availability():
     dubbed = {"soren": [_src()], "tehran_dubshow": [_src()], "filmnet": [_src()]}
     texts = {b.text for b in _buttons(handler._slot_rows(MOVIE, "censored", dubbed, 0, 0))}
-    assert texts == {"🎙 دیدن با دوبله سورن", "🎙 دیدن با دوبله تهران دابشو"}
+    assert texts == {"📥 دریافت از بهترین منبع", "🎙 دیدن با دوبله سورن", "🎙 دیدن با دوبله تهران دابشو"}
 
     no_dub = {"filmnet": [_src()], "filimo": [_src()]}
     btns = _buttons(handler._slot_rows(MOVIE, "censored", no_dub, 0, 0))
@@ -48,7 +48,9 @@ def test_censored_dub_buttons_conditional_on_availability():
 def test_dub_buttons_follow_user_rating_order():
     dubbed = {"soren": [_src()], "tehran_dubshow": [_src()]}
     rows = handler._slot_rows(MOVIE, "censored", dubbed, 0, 0, scores={"tehran_dubshow": (9, 0)})
-    assert _buttons(rows)[0].text == "🎙 دیدن با دوبله تهران دابشو"
+    assert [b.text for b in _buttons(rows) if b.text.startswith("🎙")] == [
+        "🎙 دیدن با دوبله تهران دابشو", "🎙 دیدن با دوبله سورن",
+    ]
 
 
 # ---------- provider key normalization ----------
@@ -83,6 +85,8 @@ def test_anime_base_prioritises_aniplus():
 
 async def test_race_fastest_wins_then_rating_wins_then_exclude():
     async def fake(key, item, season, episode):
+        if key not in ('zardfilm', 'zarrinfilm'):
+            return []
         await asyncio.sleep(0.06 if key == "zardfilm" else 0.01)
         return [_src()]
 

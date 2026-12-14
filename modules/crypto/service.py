@@ -1427,7 +1427,7 @@ def _format_conversion_summary(amount: float, src_label: str,
 # ---------- Clean Persian Formatting (UI-agnostic plain text; HTML cards built in handler.py) ----------
 
 
-def format_quote(q: CoinQuote) -> str:
+def format_quote(q: CoinQuote, *, unit: str = "USD") -> str:
     ico = COINS[q.symbol][2] if q.symbol in COINS else "🪙"
     lines = [
         f"{ico} {q.name_fa} ({q.symbol})",
@@ -1435,6 +1435,11 @@ def format_quote(q: CoinQuote) -> str:
     ]
     if q.toman_per_usd:
         lines.append(f"🇮🇷 معادل تومانی: {format_toman(q.price_usd * q.toman_per_usd)}")
+        if unit == "IRR":
+            lines[1:3] = [f"🇮🇷 قیمت لحظه‌ای: {format_toman(q.price_usd * q.toman_per_usd)}",
+                          f"💵 معادل دلاری: {format_usd(q.price_usd)}"]
+    elif unit == "IRR":
+        lines.insert(1, "نرخ تومانی فعلاً در دسترس نیست.")
 
     tf_parts: list[str] = []
     if q.change_24h is not None:

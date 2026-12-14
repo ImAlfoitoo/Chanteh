@@ -20,6 +20,7 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.noise_cancelling import service
 from utils.bot_ui import (
+    current_media_input,
     format_error_reply,
     ltr,
     register_ctx_payload,
@@ -130,12 +131,13 @@ async def _receive_media(job: Job, state: FSMContext) -> None:
     await state.update_data(
         workdir=str(workdir),
         src_path=str(src),
+        media_input_id=getattr(message, 'message_id', None),
         orig_size=orig_size,
         orig_dur=info.duration,
         is_video=is_vid,
     )
     await state.set_state(NoiseCancelSG.choose_level)
-    job.stage(3)
+    await job.advance(3)
     kind_fa = "ویدیو (حذف نویز صدا با حفظ کیفیت تصویر)" if is_vid else "فایل صوتی / ویس"
     await message.answer(
         step_card(
@@ -145,9 +147,9 @@ async def _receive_media(job: Job, state: FSMContext) -> None:
                 f"◈ <b>نوع فایل:</b> {kind_fa}.",
                 "",
                 "  ▸ <b>پاک‌سازی فوق‌سریع:</b> بسیار سریع و کم‌مصرف (ایده‌آل برای ویس‌های روزمره).",
-                "  ▸ <b>پاک‌سازی طبیعی (Natural 48kHz):</b> حفظ کامل لحن طبیعی صدا + حذف نویز ملایم.",
-                "  ▸ <b>حذف نویز قوی (Deep Neural 48kHz):</b> حذف باد، فن، کولر و نویز میکروفون.",
-                "  ▸ <b>حذف نویز حداکثری (Extreme):</b> قوی‌ترین حالت برای محیط‌های بسیار شلوغ.",
+                "  ▸ <b>پاک‌سازی طبیعی:</b> کاهش ملایم صدای زمینه برای حفظ لحن گوینده.",
+                "  ▸ <b>حذف نویز قوی:</b> کاهش صدای باد، فن و کولر.",
+                "  ▸ <b>حذف نویز حداکثری:</b> مناسب محیط‌های بسیار شلوغ.",
             ],
             "سطح نویز کنسلینگ را از دکمه‌های شیشه‌ای انتخاب کنید:",
         ),
@@ -163,8 +165,8 @@ def _levels_inline_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-async def _run_noise_cancel(message: Message, state: FSMContext, level: str, label_text: str, uid: int) -> None:
-    data = await state.get_data()
+async def _run_noise_cancel(message: Message, state: FSMContext, level: str, label_text: str, uid: int, *, data=None) -> None:
+    data = data or await state.get_data()
     src_str = data.get("src_path")
     workdir_str = data.get("workdir")
     if not src_str or not workdir_str or not Path(src_str).exists():
@@ -191,7 +193,7 @@ async def _process_noise(job: Job, src: Path, data: dict, level: str, label_text
         )
         cap = step_card("🔇", html.escape(label_text), cap_lines)
         kind = "video" if res.is_video else "audio"
-        job.stage(3)
+        await job.advance(3)
         fid, ftype = await send_path(message, res.output_path, display_name=res.output_path.name, caption=cap, kind=kind)
         ctx_tok = None
         if fid:
@@ -234,7 +236,9 @@ async def cb_apply_noise_cancel(call: CallbackQuery, state: FSMContext) -> None:
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
         return
-    data = await state.get_data()
+    data = await current_media_input(call, state, NoiseCancelSG.choose_level)
+    if not data:
+        return
     src_str = data.get("src_path")
     if not src_str or not Path(src_str).exists():
         await call.answer("این فایل منقضی شده است؛ لطفاً دوباره فایل بفرستید.", show_alert=True)
@@ -244,7 +248,7 @@ async def cb_apply_noise_cancel(call: CallbackQuery, state: FSMContext) -> None:
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")
     if call.message:
-        await _run_noise_cancel(call.message, state, level, label_text, uid)
+        await _run_noise_cancel(call.message, state, level, label_text, uid, data=data)
 
 
 @router.message(NoiseCancelSG.choose_level, F.text.in_(set(service.PRESETS)))

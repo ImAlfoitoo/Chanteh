@@ -10,9 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import html
-import inspect
 import logging
-import time
 from pathlib import Path
 
 from aiogram import F, Router
@@ -26,7 +24,6 @@ from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
 from modules.file_fetcher import catalog, service
 from utils import clam
 from utils.bot_ui import (
-    bidi_safe,
     format_error_reply,
     friendly_error as _ui_friendly_error,
     glass_box,
@@ -39,6 +36,7 @@ from utils.bot_ui import (
     tool_card,
 )
 from utils.http import is_public_http_url
+from utils.job_queue import progress
 from utils.queue_manager import run_limited
 from utils.tg_files import (
     MEDIA_FILTER,
@@ -275,12 +273,13 @@ async def fetch_abdm_latest(call: CallbackQuery, state: FSMContext) -> None:
     if os_key not in ("windows", "linux"):
         await call.message.answer("این برنامه برای سیستم‌عامل انتخابی شما در این مسیر فایل ندارد. Windows یا Linux را از تنظیمات انتخاب کنید.")
         return
-    status = await call.message.answer(
-        bidi_safe(f"{emoji('wait')} در حال بررسی آخرین نسخه در GitHub ({service.OS_LABELS[os_key]})…"),
-        parse_mode="HTML",
-    )
     try:
-        plan = await service.plan_from_url(ABDM_URL, os_key)
+        async with progress(call.message, call.from_user.id, "بررسی آخرین نسخهٔ برنامه") as status:
+            await status.advance(2)
+            plan = await service.plan_from_url(ABDM_URL, os_key)
+            if plan:
+                await status.advance(3)
+            await _show_plan(call.message, state, plan)
     except Exception as exc:
         log.warning("AB Download Manager release resolution failed: %s: %s", type(exc).__name__, exc)
         await call.message.answer(
@@ -293,9 +292,6 @@ async def fetch_abdm_latest(call: CallbackQuery, state: FSMContext) -> None:
             parse_mode="HTML",
         )
         return
-    finally:
-        await safe_delete(status)
-    await _show_plan(call.message, state, plan)
 
 
 # ---------- Plan & Input Resolution ----------
@@ -325,6 +321,7 @@ def _friendly_fetch_error(exc: Exception) -> str:
 
 async def _show_plan(message: Message, state: FSMContext, plan: list[dict], failed_count: int = 0) -> None:
     if not plan:
+        await state.update_data(plan=[], plan_message_id=None)
         await message.answer(
             f"{emoji('error')} فایل قابل دانلودی در این آدرس پیدا نشد (اگر صفحه برنامه است، سیستم‌عامل را از پنل شیشه‌ای تغییر دهید).",
             parse_mode="HTML",
@@ -332,7 +329,6 @@ async def _show_plan(message: Message, state: FSMContext, plan: list[dict], fail
         return
     order = service.order_parts([p["name"] for p in plan])
     plan = [plan[i] for i in order]
-    await state.update_data(plan=plan)
     lines = [
         f"▸ <code>{html.escape(p['name'])}</code>" + (f" ({human_size(p['size'])})" if p.get("size") else "")
         for p in plan[:15]
@@ -377,11 +373,35 @@ async def _show_plan(message: Message, state: FSMContext, plan: list[dict], fail
     extra = []
     if len((await state.get_data()).get("software_results") or []) > 1:
         extra = [[InlineKeyboardButton(text="🔄 گزینهٔ بررسی‌شدهٔ بعدی", callback_data="ff:next")]]
-    await message.answer(
+    sent = await message.answer(
         step_card("📋", f"فایل‌های آماده دریافت ({len(plan)} مورد)", lines, "آیا دانلود و ارسال آغاز شود؟"),
         reply_markup=_confirm_kb(extra),
         parse_mode="HTML",
     )
+    await state.update_data(plan=plan, plan_message_id=getattr(sent, "message_id", None))
+
+
+def _current_plan(call, data):
+    mid = data.get("plan_message_id")
+    return not isinstance(mid, int) or mid == getattr(call.message, "message_id", None)
+
+
+async def _probe_links(urls, os_key):
+    """Bound simultaneous probes, keep the submitted order and count missed links."""
+    slots = asyncio.Semaphore(4)
+
+    async def probe(url):
+        async with slots:
+            try:
+                rows = await service.plan_from_url(url, os_key)
+                return rows[0] if rows else None
+            except Exception as exc:
+                log.debug("File probe failed: %s", type(exc).__name__)
+                return None
+
+    rows = await asyncio.gather(*(probe(url) for url in urls[:20]))
+    found = [row for row in rows if row]
+    return found, len(urls) - len(found)
 
 
 @router.message(FetchSG.input, F.text, ~F.text.in_(MENU_TEXTS))
@@ -403,21 +423,21 @@ async def handle_input(message: Message, state: FSMContext) -> None:
             return
         urls = safe_urls
 
-    status = await message.answer(f"{emoji('wait')} در حال بررسی…", parse_mode="HTML")
+    async with progress(message, message.from_user.id, "بررسی لینک یا نام برنامه") as status:
+        await status.advance(2)
+        await _prepare_plan(message, state, status, urls, text, os_key)
+
+
+async def _prepare_plan(message, state, status, urls, text, os_key):
     try:
         if urls:
-            await state.update_data(software_results=[], software_index=0, plan=[])
             failed = 0
             if len(urls) == 1:
                 plan = await service.plan_from_url(urls[0], os_key)
             else:
-                plan = []
-                for u in urls[:20]:
-                    try:
-                        plan += (await service.plan_from_url(u, os_key))[:1]
-                    except Exception as exc:
-                        log.warning("fetch multi-url probe failed %s: %s", u, exc)
-                        failed += 1
+                plan, failed = await _probe_links(urls, os_key)
+            if plan:
+                await status.advance(3)
             await _show_plan(message, state, plan, failed_count=failed)
         else:
             if len(text) < 2:
@@ -449,6 +469,7 @@ async def handle_input(message: Message, state: FSMContext) -> None:
                 return
             if found["issues"]:
                 await message.answer("⚠️ بعضی منابع پاسخ قابل استفاده ندادند؛ گزینهٔ زیر جداگانه بررسی شده است.")
+            await status.advance(3)
             await _show_plan(message, state, [results[0]])
     except Exception as exc:
         log.warning("fetch plan failed: %s", exc)
@@ -457,8 +478,6 @@ async def handle_input(message: Message, state: FSMContext) -> None:
             await message.answer(step_card(emoji("error"), "بررسی درخواست ناموفق بود", [f"◈ {hint}"]), parse_mode="HTML")
         else:
             await message.answer(format_error_reply(emoji("error"), "بررسی درخواست ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        await safe_delete(status)
 
 
 # ---------- Uploaded File ClamAV Scan ----------
@@ -468,7 +487,7 @@ async def handle_input(message: Message, state: FSMContext) -> None:
 async def next_software_result(call: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
     results = data.get("software_results") or []
-    if not results:
+    if not results or not _current_plan(call, data):
         await call.answer("این فهرست منقضی شده؛ دوباره نام برنامه را بفرستید.", show_alert=True)
         return
     index = (int(data.get("software_index", 0)) + 1) % len(results)
@@ -496,13 +515,14 @@ async def handle_upload_scan(message: Message, state: FSMContext) -> None:
 
     if getattr(settings, "ui_preview_mode", False):
         raise PreviewModeIdle("ui_preview_mode_active")
-    status = await message.answer(f"{emoji('wait')} در حال بررسی فایل از نظر ویروس…", parse_mode="HTML")
     uid = message.from_user.id if message.from_user else 0
     workdir = new_workdir(uid)
     try:
-        path = await save_incoming(message.bot, message, workdir)
-        scan_status, detail = await run_limited(clam.scan_file, path, user_id=uid, status_msg=status)
-        await message.answer(_scan_text(path.name, scan_status, detail), parse_mode="HTML")
+        async with progress(message, uid, "بررسی فایل از نظر ویروس") as status:
+            path = await save_incoming(message.bot, message, workdir)
+            scan_status, detail = await run_limited(clam.scan_file, path, user_id=uid, status_msg=status)
+            await status.advance(3)
+            await message.answer(_scan_text(path.name, scan_status, detail), parse_mode="HTML")
     except FileTooBig:
         await message.answer(f"{emoji('error')} حداکثر حجم فایل ارسالی برای اسکن مستقیم ۲۰MB است.", parse_mode="HTML")
     except Exception as exc:
@@ -510,7 +530,6 @@ async def handle_upload_scan(message: Message, state: FSMContext) -> None:
         await message.answer(format_error_reply(emoji("error"), "ویروس‌یابی فایل ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
-        await safe_delete(status)
 
 
 # ---------- Search Result Selection & Download Execution ----------
@@ -538,9 +557,13 @@ async def pick_result(call: CallbackQuery, state: FSMContext) -> None:
             parse_mode="HTML",
         )
         return
-    status = await call.message.answer(f"{emoji('wait')} در حال بررسی صفحه دانلود…", parse_mode="HTML")
     try:
-        plan = await service.plan_from_url(results[i]["href"], data.get("os", "windows"))
+        async with progress(call.message, call.from_user.id, "بررسی صفحهٔ دانلود") as status:
+            await status.advance(2)
+            plan = await service.plan_from_url(results[i]["href"], data.get("os", "windows"))
+            if plan:
+                await status.advance(3)
+            await _show_plan(call.message, state, plan)
     except Exception as exc:
         hint = _friendly_fetch_error(exc)
         if hint:
@@ -548,32 +571,17 @@ async def pick_result(call: CallbackQuery, state: FSMContext) -> None:
         else:
             await call.message.answer(format_error_reply(emoji("error"), "بررسی صفحه ناموفق بود", exc), parse_mode="HTML")
         return
-    finally:
-        await safe_delete(status)
-    await _show_plan(call.message, state, plan)
 
 
 @router.callback_query(F.data == "ff:no")
 async def cancel(call: CallbackQuery, state: FSMContext) -> None:
-    await state.update_data(plan=[])
+    data = await state.get_data()
+    if not data.get("plan") or not _current_plan(call, data):
+        await call.answer("این درخواست دیگر فعال نیست.")
+        return
+    await state.update_data(plan=[], software_results=[])
     await call.answer("لغو شد")
-    await _clear_markup(call)
-    if call.message:
-        await safe_edit_text(
-            call.message,
-            step_card("❌", "دریافت فایل لغو شد", ["◈ می‌توانید لینک یا نام برنامه جدیدی ارسال کنید."]),
-            parse_mode="HTML",
-        )
-
-
-def _supported_dl_kwargs(func, **kwargs) -> dict:
-    try:
-        params = inspect.signature(func).parameters
-    except (TypeError, ValueError):
-        return {}
-    if any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
-        return kwargs
-    return {k: v for k, v in kwargs.items() if k in params}
+    await safe_delete(call.message)
 
 
 def _grouped_scan_report(scan_results: list[tuple[str, str, str]]) -> str:
@@ -603,14 +611,14 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
 
     data = await state.get_data()
     plan = data.get("plan") or []
-    if not plan:
+    if not plan or not _current_plan(call, data):
         await call.answer("این درخواست قبلاً اجرا یا لغو شده است.")
         await _clear_markup(call)
         return
     if getattr(settings, "ui_preview_mode", False):
         raise PreviewModeIdle("ui_preview_mode_active")
     # Clear plan immediately to prevent duplicate downloads on rapid double-tap
-    await state.update_data(plan=[])
+    await state.update_data(plan=[], software_results=[])
     await call.answer("در حال شروع دانلود…")
     await _clear_markup(call)
 
@@ -619,26 +627,12 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
     msg = call.message
     if not msg:
         return
+    async with progress(msg, uid, f"دریافت {len(plan)} فایل") as status:
+        await _download_plan(msg, uid, status, plan, scan)
+
+
+async def _download_plan(msg, uid, status, plan, scan):
     workdir = new_workdir(uid)
-    status = await msg.answer(f"{emoji('wait')} در حال دانلود ({len(plan)} فایل)…", parse_mode="HTML")
-    last_edit = [0.0]
-    loop = asyncio.get_running_loop()
-
-    def _make_progress(label_name: str):
-        def _cb(done: int, total: int) -> None:
-            now = time.monotonic()
-            if now - last_edit[0] < 4.0 or not hasattr(status, "edit_text"):
-                return
-            last_edit[0] = now
-            short = html.escape(label_name[:40])
-            if total > 0:
-                pct = min(99, int(done * 100 / total))
-                txt = bidi_safe(f"{emoji('wait')} دریافت <code>{short}</code>… {pct}% ({human_size(done)} / {human_size(total)})")
-            else:
-                txt = bidi_safe(f"{emoji('wait')} دریافت <code>{short}</code>… ({human_size(done)})")
-            asyncio.run_coroutine_threadsafe(safe_edit_text(status, txt, parse_mode="HTML"), loop)
-        return _cb
-
     try:
         from aiogram.types import FSInputFile
         from utils import limit_bypass
@@ -664,20 +658,13 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
 
         if len(plan) > limit_bypass.get_item_threshold():
             # Stream one file at a time (download -> optional scan -> send -> immediate unlink) to avoid buffering 20x500MB!
-            await safe_delete(status)
-            status = None
-
             def _make_lazy_sender(item: dict):
                 async def _send(idx: int, total: int):
                     item_dir = workdir / f"item_{idx}"
                     path: Path | None = None
                     try:
-                        dl_kw = _supported_dl_kwargs(
-                            service.download_file,
-                            on_progress=_make_progress(item.get("name") or "file"),
-                        )
                         try:
-                            path = await run_limited(service.download_file, item["url"], item_dir, user_id=uid, status_msg=status, **dl_kw)
+                            path = await run_limited(service.download_file, item["url"], item_dir, user_id=uid, status_msg=status)
                         except ValueError as exc:
                             if not str(exc).startswith("too_big:"):
                                 raise
@@ -688,6 +675,7 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
                             return None
                         if not await check_download(path, item):
                             return None
+                        await status.advance(3)
                         raw_cap = f"📁 فایل {idx} از {total}: {html.escape(path.name)}"
                         if path.stat().st_size > UPLOAD_LIMIT:
                             await limit_bypass.send_large_file_sequenced(
@@ -727,11 +715,7 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
                 item_dir = workdir / f"item_{idx}"
                 try:
                     try:
-                        dl_kw = _supported_dl_kwargs(
-                            service.download_file,
-                            on_progress=_make_progress(item.get("name") or "file"),
-                        )
-                        path = await run_limited(service.download_file, item["url"], item_dir, user_id=uid, status_msg=status, **dl_kw)
+                        path = await run_limited(service.download_file, item["url"], item_dir, user_id=uid, status_msg=status)
                     except ValueError as exc:
                         if not str(exc).startswith("too_big:"):
                             raise
@@ -745,6 +729,7 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
                         continue
                     if not await check_download(path, item):
                         continue
+                    await status.advance(3)
                     fid, ftype = await send_path(msg, path, display_name=path.name)
                     if item.get("computed_sha256"):
                         await msg.answer(
@@ -778,4 +763,3 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
             await msg.answer(format_error_reply(emoji("error"), "دانلود ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
-        await safe_delete(status)

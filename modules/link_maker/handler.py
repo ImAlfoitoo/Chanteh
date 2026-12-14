@@ -27,6 +27,7 @@ from utils.bot_ui import (
     step_card,
     tool_card,
 )
+from utils.job_queue import progress, run_blocking
 from utils.queue_manager import run_limited
 from utils.tg_files import cleanup, new_workdir, send_path, with_signature
 
@@ -735,8 +736,19 @@ async def receive_single_item(message: Message, state: FSMContext) -> None:
         )
         return
     uid = message.from_user.id if message.from_user else 0
+    await _create_item_link(message, uid, [item])
+
+
+async def _create_item_link(message, uid, items):
     try:
-        token, url = await service.create_link(uid, [item])
+        async with progress(message, uid, "ساخت لینک اشتراک‌گذاری") as status:
+            await status.advance(2)
+            token, url = await service.create_link(uid, items)
+            await status.advance(3)
+            await message.answer(
+                format_link_card(url, service.summarize_items(items), len(items), is_active=True, views=0),
+                reply_markup=link_card_kb(token, url, is_active=True), parse_mode="HTML",
+            )
     except ValueError as exc:
         if "link_limit_reached" in str(exc):
             await message.answer(
@@ -747,13 +759,6 @@ async def receive_single_item(message: Message, state: FSMContext) -> None:
             return
         await message.answer(f"{emoji('error')} ساخت لینک ناموفق بود.", parse_mode="HTML")
         return
-
-    title = service.summarize_items([item])
-    await message.answer(
-        format_link_card(url, title, 1, is_active=True, views=0),
-        reply_markup=link_card_kb(token, url, is_active=True),
-        parse_mode="HTML",
-    )
 
 
 @router.message(LinkMakerSG.bundle, F.text == BTN_DONE_BUNDLE)
@@ -766,25 +771,7 @@ async def finish_bundle(message: Message, state: FSMContext) -> None:
             await message.answer(f"{emoji('error')} هنوز هیچ محتوایی نفرستاده‌اید.", parse_mode="HTML")
             return
         await state.update_data(bundle_items=[])
-    try:
-        token, url = await service.create_link(uid, items)
-    except ValueError as exc:
-        if "link_limit_reached" in str(exc):
-            await message.answer(
-                f"{emoji('error')} به سقف مجاز ({service.MAX_LINKS_PER_USER} لینک) رسیده‌اید. "
-                "ابتدا از «📋 لینک‌های من» یک لینک قدیمی را حذف کنید.",
-                parse_mode="HTML",
-            )
-            return
-        await message.answer(f"{emoji('error')} ساخت لینک بسته ناموفق بود.", parse_mode="HTML")
-        return
-
-    title = service.summarize_items(items)
-    await message.answer(
-        format_link_card(url, title, len(items), is_active=True, views=0),
-        reply_markup=link_card_kb(token, url, is_active=True),
-        parse_mode="HTML",
-    )
+    await _create_item_link(message, uid, items)
 
 
 @router.message(LinkMakerSG.bundle, ~F.text.in_(MENU_TEXTS | {BTN_DONE_BUNDLE}))
@@ -833,6 +820,12 @@ async def _finalize_external_link(
     title: str = "",
     description: str = "",
 ) -> None:
+    async with progress(message, uid, "ثبت لینک عمومی") as status:
+        await status.advance(2)
+        await _save_external_link(message, state, uid, pending_url, title, description, status)
+
+
+async def _save_external_link(message, state, uid, pending_url, title, description, status):
     try:
         token, url = await service.create_external_link(uid, pending_url, title or None, description=description)
     except ValueError as exc:
@@ -857,6 +850,7 @@ async def _finalize_external_link(
 
     link = await db.link_get(token)
     saved_title = (link or {}).get("title") or title or url
+    await status.advance(3)
     await message.answer(
         format_link_card(
             url,
@@ -1325,20 +1319,7 @@ async def cb_finish_bundle(call: CallbackQuery, state: FSMContext) -> None:
     await safe_clear_markup(call)
     if not call.message:
         return
-    try:
-        token, url = await service.create_link(uid, items)
-    except ValueError as exc:
-        if "link_limit_reached" in str(exc):
-            await call.message.answer(f"{emoji('error')} به سقف مجاز ({service.MAX_LINKS_PER_USER} لینک) رسیده‌اید.", parse_mode="HTML")
-            return
-        await call.message.answer(f"{emoji('error')} ساخت لینک بسته ناموفق بود.", parse_mode="HTML")
-        return
-    title = service.summarize_items(items)
-    await call.message.answer(
-        format_link_card(url, title, len(items), is_active=True, views=0),
-        reply_markup=link_card_kb(token, url, is_active=True),
-        parse_mode="HTML",
-    )
+    await _create_item_link(call.message, uid, items)
 
 
 @router.callback_query(F.data == "lm:qbundle:done")
@@ -1570,9 +1551,15 @@ async def cb_link_qr(call: CallbackQuery) -> None:
     if not call.message:
         return
     url = service.link_target_url(link)
+    async with progress(call.message, uid, "ساخت کد QR لینک") as status:
+        await _send_link_qr(call, uid, url, link, status)
+
+
+async def _send_link_qr(call, uid, url, link, status):
     workdir = new_workdir(uid)
     try:
-        qr_path = await run_limited(asyncio.to_thread, qr_service.generate_qr, url, workdir, user_id=uid)
+        qr_path = await run_limited(run_blocking, qr_service.generate_qr, url, workdir, user_id=uid)
+        await status.advance(3)
         await send_path(
             call.message,
             qr_path,

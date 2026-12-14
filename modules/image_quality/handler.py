@@ -17,6 +17,7 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.image_quality import service
 from utils.bot_ui import (
+    current_media_input,
     format_error_reply,
     ltr,
     register_ctx_payload,
@@ -135,9 +136,10 @@ async def _receive_image(job: Job, state: FSMContext) -> None:
         return
 
     dims = f"{info.width}×{info.height}"
-    await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=info.size_bytes, orig_dims=dims)
+    await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=info.size_bytes, orig_dims=dims,
+                            media_input_id=getattr(message, 'message_id', None))
     await state.set_state(ImageQualitySG.choose_quality)
-    job.stage(3)
+    await job.advance(3)
     await message.answer(
         step_card(
             emoji("ok"),
@@ -159,8 +161,8 @@ async def _receive_image(job: Job, state: FSMContext) -> None:
 register_back(ImageQualitySG.choose_quality, _ask_image)
 
 
-async def _run_image_preset(message: Message, state: FSMContext, preset: str, label_text: str, uid: int) -> None:
-    data = await state.get_data()
+async def _run_image_preset(message: Message, state: FSMContext, preset: str, label_text: str, uid: int, *, data=None) -> None:
+    data = data or await state.get_data()
     src_str = data.get("src_path")
     workdir_str = data.get("workdir")
     if not src_str or not workdir_str or not Path(src_str).exists():
@@ -194,7 +196,7 @@ async def _process_image(job: Job, src: Path, data: dict, preset: str, label_tex
             cap_lines.append("ℹ️ چهره‌ای در تصویر تشخیص داده نشد؛ کل تصویر با موتور ارتقای وضوح بهبود یافت.")
         cap = step_card("🖼", html.escape(label_text), cap_lines)
         # Send as document so Telegram does not re-compress and alter the chosen quality
-        job.stage(3)
+        await job.advance(3)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="document")
         ctx_tok = None
         if fid:
@@ -230,7 +232,10 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
         return
-    src_str = (await state.get_data()).get("src_path")
+    data = await current_media_input(call, state, ImageQualitySG.choose_quality)
+    if not data:
+        return
+    src_str = data.get("src_path")
     if not src_str or not Path(src_str).exists():
         await call.answer("این تصویر منقضی شده است؛ لطفاً دوباره عکس بفرستید.", show_alert=True)
         if call.message:
@@ -239,7 +244,7 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")
     if call.message:
-        await _run_image_preset(call.message, state, preset, label_text, uid)
+        await _run_image_preset(call.message, state, preset, label_text, uid, data=data)
 
 
 @router.message(ImageQualitySG.choose_quality, F.text.in_(set(service.PRESETS)))

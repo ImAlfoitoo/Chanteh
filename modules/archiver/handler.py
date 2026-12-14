@@ -36,7 +36,7 @@ from utils.bot_ui import (
     tool_card,
 )
 from utils.queue_manager import run_limited
-from utils.job_queue import run_blocking
+from utils.job_queue import progress, run_blocking
 from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_workdir, save_incoming, send_path
 
 log = logging.getLogger("chanteh.archiver")
@@ -656,8 +656,10 @@ async def cb_zip(call: CallbackQuery, state: FSMContext) -> None:
         await state.update_data(workdir=None, **_empty_zip())
     try:
         await call.answer('انتخاب لغو شد.' if action == 'cancel' else 'در حال آماده‌سازی فایل‌ها…')
-        await safe_clear_markup(call)
-        if action != 'cancel':
+        if action == 'cancel':
+            await safe_delete(call.message)
+        else:
+            await safe_clear_markup(call)
             await _process(call.message, state, [path], folder, uid=uid, action='extract',
                            selected=list(range(len(names))) if action == 'all' else selected)
     finally:
@@ -791,10 +793,20 @@ async def _process(
         action, fmt = data["action"], data.get("fmt")
         compress_level = data.get("compress_level") or compress_level
     uid = uid if uid is not None else (message.from_user.id if message.from_user else 0)
-    status = await message.answer(f"{emoji('wait')} در حال پردازش…", parse_mode="HTML")
+    try:
+        async with progress(message, uid, "کار با فایل فشرده") as status:
+            await _process_files(message, files, workdir, action, fmt, compress_level, uid, selected, status)
+    finally:
+        cleanup(workdir)
+        if selected is None and (await state.get_data()).get('workdir') == str(workdir):
+            await state.update_data(files=[], workdir=None)
+
+
+async def _process_files(message, files, workdir, action, fmt, compress_level, uid, selected, status):
     try:
         if action in ("zip", "7z"):
             out = await run_limited(service.make_archive, files, workdir / "out" / "chanteh", fmt, user_id=uid, status_msg=status)
+            await status.advance(3)
             cap = bidi_safe(f"📦 آرشیو {fmt.upper()} ساخته شد ({len(files)} فایل | {human_size(out.stat().st_size)})")
             fid, ftype = await send_path(message, out, caption=cap)
             if fid:
@@ -813,6 +825,7 @@ async def _process(
                 extracted = await run_limited(service.extract, files[0], workdir / "ex", user_id=uid, status_msg=status)
             from utils import limit_bypass
 
+            await status.advance(3)
             if len(extracted) > limit_bypass.get_item_threshold():
                 await message.answer(
                     step_card(
@@ -820,7 +833,7 @@ async def _process(
                         f"{len(extracted)} فایل استخراج شد",
                         [
                             f"◈ <b>آرشیو:</b> <code>{html.escape(files[0].name)}</code>",
-                            "⏳ ارسال مرحله‌ای با حذف خودکار برای عبور از محدودیت تلگرام آغاز می‌شود…",
+                            "فایل‌ها را به‌ترتیب ذخیره کنید. هر بخش پس از زمان اعلام‌شده پاک می‌شود.",
                         ],
                     ),
                     parse_mode="HTML",
@@ -856,6 +869,7 @@ async def _process(
                 raise service.Unsupported("not archive")
             out_name = "merged" if action == "merge" else service._clean_stem(files[0])
             out = await run_limited(service.merge_or_convert, files, workdir, fmt, out_name, user_id=uid, status_msg=status)
+            await status.advance(3)
             sz = human_size(out.stat().st_size)
             cap = bidi_safe(
                 f"🧩 {len(files)} آرشیو در یک فایل {fmt.upper()} ادغام شد ({sz})"
@@ -872,13 +886,14 @@ async def _process(
                 )
         elif action == "compress":
             out, note = await run_limited(service.smart_compress, files[0], workdir / "out", compress_level, user_id=uid, status_msg=status)
+            await status.advance(3)
             orig_sz, out_sz = files[0].stat().st_size, out.stat().st_size
             if orig_sz > 0 and out_sz < orig_sz:
                 pct = round((1 - out_sz / orig_sz) * 100, 1)
                 saved = human_size(orig_sz - out_sz)
                 delta = f"<b>{pct}% کاهش حجم</b> ({saved} صرفه‌جویی)"
             else:
-                delta = "فایل از قبل بهینه بوده است"
+                delta = "حجم فایل کمتر نشد"
             cap = step_card(
                 "📉",
                 "کاهش حجم هوشمند",
@@ -939,8 +954,3 @@ async def _process(
     except Exception as exc:
         log.warning("archiver failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "عملیات آرشیو ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(workdir)
-        if selected is None and (await state.get_data()).get('workdir') == str(workdir):
-            await state.update_data(files=[], workdir=None)
-        await safe_delete(status)

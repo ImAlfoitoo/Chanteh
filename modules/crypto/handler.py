@@ -23,7 +23,8 @@ from core.emoji_helper import emoji
 from core.handlers import back as core_back, clear_state, register_back
 from core.keyboards import BTN_CRYPTO, MENU_TEXTS, PRICES_URL, nav_row, site_button
 from modules.crypto import chart_renderer, service
-from utils.bot_ui import safe_delete, safe_edit_text, step_card, tool_card
+from utils.bot_ui import safe_edit_text, step_card, tool_card
+from utils.job_queue import progress, run_blocking
 from utils.queue_manager import get_manager
 from utils.tg_files import cleanup, new_workdir, send_path, with_signature
 
@@ -31,6 +32,10 @@ log = logging.getLogger("chanteh.crypto")
 router = Router(name="crypto")
 LABEL = BTN_CRYPTO
 _RENDER_TIMEOUT_SEC = 20.0
+
+
+def _uid(event) -> int:
+    return getattr(getattr(event, "from_user", None), "id", 0)
 
 # Only implemented actions are offered.
 BTN_STATUS = "📈 وضعیت بازار"
@@ -200,7 +205,7 @@ def quote_inline_kb(symbol: str) -> InlineKeyboardMarkup:
 
 def chart_inline_kb(symbol: str, active_days: int = 7) -> InlineKeyboardMarkup:
     """Neutral inline timeframe selector & quick actions for crypto chart cards."""
-    tfs = ((1, "24h"), (7, "۷ روز"), (30, "۳۰ روز"), (365, "همه"))
+    tfs = ((1, "۲۴ ساعت"), (7, "۷ روز"), (30, "۳۰ روز"), (365, "یک سال"))
     tf_row = [
         InlineKeyboardButton(
             text=f"● {lbl}" if d == active_days else lbl,
@@ -273,7 +278,7 @@ async def _show_menu(message: Message, state: FSMContext) -> None:
             [
                 "<b>وضعیت بازار:</b> روند کلی، ترس و طمع و نرخ‌های روزمره",
                 "<b>قیمت لحظه‌ای:</b> رمزارزها، طلا و فلزات با نمایش دلار یا تومان",
-                "<b>حسابگر فوری:</b> تبدیل مبلغ با آخرین snapshot معتبر بازار",
+                "<b>حسابگر فوری:</b> تبدیل مبلغ با آخرین نرخ معتبر بازار",
             ],
             "هنگام تأخیر منبع، زمان آخرین نرخ را بررسی کنید. قیمت‌ها توصیهٔ مالی نیستند.",
             "برای دیدن نمودارها در سایت، «بازار و حسابگر» را بزنید.",
@@ -286,7 +291,7 @@ async def _show_menu(message: Message, state: FSMContext) -> None:
     )
 
 
-async def _show_prices(message: Message, state: FSMContext, page: int = 0, unit: str | None = None) -> None:
+async def _show_prices(message: Message, state: FSMContext, page: int = 0, unit: str | None = None, *, edit=False) -> None:
     page = max(0, min(page, TOTAL_COIN_PAGES - 1))
     data = await state.get_data()
     unit = unit or data.get("crypto_unit") or "USD"
@@ -295,26 +300,16 @@ async def _show_prices(message: Message, state: FSMContext, page: int = 0, unit:
     await state.set_state(CryptoSG.prices)
     start, end = _page_bounds(page)
     end_n = min(len(service.COINS), end)
-    extra = (
-        "◈ نمای کلی بازار، طلا، مس و نقره و پیشرفت و افت در همین صفحه قرار دارند."
-        if page == 0
-        else "◈ این صفحه به‌صورت اختصاصی به لیست رمزارزها اختصاص دارد."
-    )
-    await message.answer(
-        step_card(
-            "📊",
-            f"قیمت لحظه‌ای (صفحه {page + 1} از {TOTAL_COIN_PAGES})",
-            [
-                f"◉ نمایش ارزهای {start + 1} تا {end_n} از {len(service.COINS)} رمزارز برتر.",
-                f"◉ واحد فهرست: {'دلار' if unit == 'USD' else 'تومان'}؛ برای جزئیات هر ارز روی آن بزنید.",
-                "",
-                extra,
-            ],
-            "ارز مورد نظر را انتخاب کنید یا نماد دلخواه را تایپ کنید:",
-        ),
-        reply_markup=_prices_inline_kb(page, unit),
-        parse_mode="HTML",
-    )
+    text = step_card("📊", f"قیمت لحظه‌ای (صفحه {page + 1} از {TOTAL_COIN_PAGES})", [
+        f"◉ نمایش ارزهای {start + 1} تا {end_n} از {len(service.COINS)} رمزارز.",
+        f"◉ قیمت اصلی هر ارز به {'دلار' if unit == 'USD' else 'تومان'} نمایش داده می‌شود.",
+    ], "یک ارز انتخاب کنید یا نماد آن را بنویسید، مثلاً BTC.")
+    send = message.edit_text if edit and hasattr(message, "edit_text") else message.answer
+    try:
+        await send(text, reply_markup=_prices_inline_kb(page, unit), parse_mode="HTML")
+    except Exception as exc:
+        if "message is not modified" not in str(exc).lower():
+            raise
 
 
 def _prices_inline_kb(page: int, unit: str = "USD") -> InlineKeyboardMarkup:
@@ -346,7 +341,7 @@ async def cb_prices_page(call: CallbackQuery, state: FSMContext) -> None:
     raw = (call.data or "").rsplit(":", 1)[-1]
     await call.answer()
     if call.message:
-        await _show_prices(call.message, state, int(raw) if raw.isdigit() else 0)
+        await _show_prices(call.message, state, int(raw) if raw.isdecimal() else 0, edit=True)
 
 
 @router.callback_query(F.data.startswith("cr:unit:"))
@@ -356,7 +351,7 @@ async def cb_price_unit(call: CallbackQuery, state: FSMContext) -> None:
     page = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
     await call.answer("واحد قیمت تغییر کرد")
     if call.message:
-        await _show_prices(call.message, state, page, unit)
+        await _show_prices(call.message, state, page, unit, edit=True)
 
 
 register_back(CryptoSG.menu, core_back)
@@ -375,14 +370,24 @@ async def _calculator_card(message: Message) -> None:
     ]), parse_mode="HTML")
 
 
-async def _send_market_overview_text(target_msg: Message, *, force: bool = False) -> None:
+async def _send_market_overview_text(target_msg: Message, *, force: bool = False, uid: int | None = None) -> None:
     """Fast text-first market status; image rendering remains optional."""
-    quotes, snap, mood = await asyncio.gather(
-        service.get_market_overview(force=force),
-        service.get_metals_and_gold(force=force),
-        service.get_market_mood(force=force),
-    )
-    if not quotes:
+    async with progress(target_msg, uid or _uid(target_msg), "وضعیت بازار") as status:
+        await status.advance(2)
+        quotes, snap, mood = await asyncio.gather(
+            service.get_market_overview(force=force),
+            service.get_metals_and_gold(force=force),
+            service.get_market_mood(force=force),
+        )
+        if quotes:
+            await status.advance(3)
+            await target_msg.answer(
+                with_signature(_card_from_plain(
+                    service.format_overview(quotes, dollar_toman=snap.dollar_toman, mood=mood, snap=snap),
+                    default_icon="🌐", default_title="وضعیت بازار زنده",
+                )), reply_markup=overview_inline_kb(), parse_mode="HTML",
+            )
+            return
         await target_msg.answer(
             step_card(emoji("error"), "وضعیت بازار در دسترس نیست", [
                 "◈ منابع عمومی بازار فعلاً پاسخ کامل ندادند؛ عدد ساختگی نمایش داده نمی‌شود.",
@@ -391,48 +396,46 @@ async def _send_market_overview_text(target_msg: Message, *, force: bool = False
             reply_markup=_retry_overview_kb(), parse_mode="HTML",
         )
         return
-    await target_msg.answer(
-        with_signature(_card_from_plain(
-            service.format_overview(quotes, dollar_toman=snap.dollar_toman, mood=mood, snap=snap),
-            default_icon="🌐", default_title="وضعیت بازار زنده",
-        )),
-        reply_markup=overview_inline_kb(), parse_mode="HTML",
-    )
 
 
-async def _send_coin_quote_text(target_msg: Message, symbol: str) -> None:
-    q = await service.get_quote(symbol)
-    if not q:
+async def _send_coin_quote_text(target_msg: Message, symbol: str, *, uid: int = 0, unit: str = "USD") -> None:
+    async with progress(target_msg, uid or _uid(target_msg), f"قیمت {html.escape(symbol)}") as status:
+        await status.advance(2)
+        q = await service.get_quote(symbol)
+        if q:
+            await status.advance(3)
+            await target_msg.answer(
+                with_signature(_card_from_plain(service.format_quote(q, unit=unit), default_icon="🪙", default_title=f"{q.name_fa} ({q.symbol})")),
+                reply_markup=quote_inline_kb(q.symbol), parse_mode="HTML",
+            )
+            return
         await target_msg.answer(
             step_card(emoji("error"), f"قیمت {html.escape(symbol)} در دسترس نیست", [
-                "◈ هیچ snapshot معتبر و کاملی از منابع عمومی دریافت نشد.",
+                "◈ منابع بازار فعلاً قیمت معتبری اعلام نکرده‌اند.",
                 "◉ کمی بعد دوباره تلاش کنید.",
             ]),
             reply_markup=_retry_coin_kb(symbol), parse_mode="HTML",
         )
         return
-    await target_msg.answer(
-        with_signature(_card_from_plain(service.format_quote(q), default_icon="🪙", default_title=f"{q.name_fa} ({q.symbol})")),
-        reply_markup=quote_inline_kb(q.symbol), parse_mode="HTML",
-    )
 
 
 @router.callback_query(F.data == "cr:status")
 async def cb_market_status(call: CallbackQuery) -> None:
     await call.answer("در حال دریافت وضعیت بازار…")
     if call.message:
-        await _send_market_overview_text(call.message)
+        await _send_market_overview_text(call.message, uid=_uid(call))
 
 
 @router.callback_query(F.data.startswith("cr:quote:"))
-async def cb_text_quote(call: CallbackQuery) -> None:
+async def cb_text_quote(call: CallbackQuery, state: FSMContext | None = None) -> None:
     symbol = (call.data or "").split(":", 2)[-1].strip().upper()
     if not symbol or len(symbol) > 10 or not symbol.isascii() or not symbol.isalnum():
         await call.answer("نماد نامعتبر است.", show_alert=True)
         return
     await call.answer("در حال دریافت قیمت…")
     if call.message:
-        await _send_coin_quote_text(call.message, symbol)
+        unit = (await state.get_data()).get("crypto_unit", "USD") if state else "USD"
+        await _send_coin_quote_text(call.message, symbol, uid=_uid(call), unit=unit)
 
 
 @router.callback_query(F.data == "cr:calc")
@@ -447,7 +450,7 @@ async def cb_calculator_example(call: CallbackQuery) -> None:
     await call.answer("در حال محاسبه…")
     query = {"usd": "100 دلار به تومان", "gold": "1 گرم طلا به تتر", "coins": "1 BTC به ETH"}.get((call.data or "").split(":")[-1])
     if query and call.message:
-        await _handle_live_conversion(call.message, query)
+        await _handle_live_conversion(call.message, query, uid=_uid(call))
 
 
 @router.message(CryptoSG.menu, F.text == BTN_CALCULATOR)
@@ -474,10 +477,13 @@ async def pick_prices_menu(message: Message, state: FSMContext) -> None:
 
 
 @router.message(CryptoSG.menu, ~F.text.in_(MENU_TEXTS | _MAIN_CRYPTO_BTNS))
-async def invalid_crypto_menu(message: Message) -> None:
+async def invalid_crypto_menu(message: Message, state: FSMContext | None = None) -> None:
     raw_txt = (message.text or "").strip()
     if service.parse_conversion_query(raw_txt):
         await _handle_live_conversion(message, raw_txt)
+        return
+    if state and raw_txt and (service.resolve_unit_token(raw_txt) or raw_txt.upper().lstrip("$") in service.COINS):
+        await lookup_custom_symbol(message, state)
         return
     await message.answer(
         step_card(
@@ -496,9 +502,9 @@ async def invalid_crypto_menu(message: Message) -> None:
     )
 
 
-async def _handle_live_conversion(message: Message, query_text: str) -> None:
-    status = await message.answer(f"{emoji('wait')} در حال محاسبه تبدیل زنده از منابع بازار…", parse_mode="HTML")
-    try:
+async def _handle_live_conversion(message: Message, query_text: str, *, uid: int = 0) -> None:
+    async with progress(message, uid or _uid(message), "تبدیل مبلغ با نرخ روز") as status:
+        await status.advance(2)
         res = await service.convert_value(query_text)
         if not res:
             await message.answer(
@@ -515,13 +521,12 @@ async def _handle_live_conversion(message: Message, query_text: str) -> None:
                 parse_mode="HTML",
             )
             return
+        await status.advance(3)
         await message.answer(
             with_signature(_card_from_plain(service.format_conversion(res), default_icon="💱", default_title="نتیجه تبدیل لحظه‌ای")),
             reply_markup=overview_inline_kb(),
             parse_mode="HTML",
         )
-    finally:
-        await safe_delete(status)
 
 
 # ---------- 2. Live Prices (34 Coins + Market Overview + Metals + Gainers) ----------
@@ -543,6 +548,12 @@ async def _image_history(symbol: str, source: str = "") -> tuple[list[float], st
 
 
 async def _send_market_overview_with_image(target_msg: Message, uid: int, *, force: bool = False) -> None:
+    async with progress(target_msg, uid, "نمای کلی بازار") as status:
+        await status.advance(2)
+        await _render_market_overview(target_msg, uid, status, force)
+
+
+async def _render_market_overview(target_msg, uid, status, force):
     quotes, snap, mood = await asyncio.gather(
         service.get_market_overview(force=force),
         service.get_metals_and_gold(force=force),
@@ -578,7 +589,7 @@ async def _send_market_overview_with_image(target_msg: Message, uid: int, *, for
     try:
         img_path = await asyncio.wait_for(
             get_manager().run(
-                asyncio.to_thread,
+                run_blocking,
                 chart_renderer.render_market_overview_image,
                 quotes,
                 snap,
@@ -590,6 +601,7 @@ async def _send_market_overview_with_image(target_msg: Message, uid: int, *, for
             ),
             timeout=_RENDER_TIMEOUT_SEC,
         )
+        await status.advance(3)
         if len(text_body) <= 1020:
             await send_path(
                 target_msg,
@@ -608,11 +620,12 @@ async def _send_market_overview_with_image(target_msg: Message, uid: int, *, for
         log.warning("overview image fallback to text: %s", exc)
     finally:
         cleanup(wd)
+    await status.advance(3)
     await target_msg.answer(text_body, reply_markup=overview_inline_kb(), parse_mode="HTML")
 
 
-async def _send_coin_quote_with_image(target_msg: Message, uid: int, q: service.CoinQuote) -> None:
-    card = _card_from_plain(service.format_quote(q), default_icon="🪙", default_title=f"{q.name_fa} ({q.symbol})")
+async def _send_coin_quote_with_image(target_msg: Message, uid: int, q: service.CoinQuote, *, status=None, unit="USD") -> None:
+    card = _card_from_plain(service.format_quote(q, unit=unit), default_icon="🪙", default_title=f"{q.name_fa} ({q.symbol})")
     caption = with_signature(card)
     kb = quote_inline_kb(q.symbol)
     wd = new_workdir(uid)
@@ -622,7 +635,7 @@ async def _send_coin_quote_with_image(target_msg: Message, uid: int, q: service.
             history = None
         img_path = await asyncio.wait_for(
             get_manager().run(
-                asyncio.to_thread,
+                run_blocking,
                 chart_renderer.render_coin_quote_image,
                 q,
                 wd / f"{q.symbol.lower()}_quote.png",
@@ -632,6 +645,8 @@ async def _send_coin_quote_with_image(target_msg: Message, uid: int, q: service.
             ),
             timeout=_RENDER_TIMEOUT_SEC,
         )
+        if status:
+            await status.advance(3)
         if len(caption) <= 1024:
             await send_path(
                 target_msg,
@@ -650,10 +665,12 @@ async def _send_coin_quote_with_image(target_msg: Message, uid: int, q: service.
         log.warning("coin quote image fallback to text: %s", exc)
     finally:
         cleanup(wd)
+    if status:
+        await status.advance(3)
     await target_msg.answer(caption, reply_markup=kb, parse_mode="HTML")
 
 
-async def _send_stock_card(target_msg: Message, symbol: str, *, edit_in_place: bool = False) -> None:
+async def _send_stock_card(target_msg: Message, symbol: str, *, edit_in_place: bool = False, status=None) -> None:
     st = await service.get_stock_quote(symbol, force=True)
     if not st:
         err_card = step_card(
@@ -673,6 +690,8 @@ async def _send_stock_card(target_msg: Message, symbol: str, *, edit_in_place: b
         st_lines.append(f"📊 <b>تغییر روزانه:</b> <code>{service._fmt_pct(chg)}</code>")
     st_lines.append(f"📡 <b>منبع:</b> <code>{html.escape(src)}</code>")
     text = with_signature(step_card(ico, f"{html.escape(name_fa)} ({html.escape(symbol)})", st_lines))
+    if status:
+        await status.advance(3)
     if edit_in_place:
         await safe_edit_text(target_msg, text, reply_markup=stock_inline_kb(symbol), parse_mode="HTML")
     else:
@@ -682,57 +701,51 @@ async def _send_stock_card(target_msg: Message, symbol: str, *, edit_in_place: b
 @router.message(CryptoSG.prices, F.text == service.BTN_ALL)
 async def show_overview(message: Message) -> None:
     uid = message.from_user.id if message.from_user else 0
-    status = await message.answer(
-        f"{emoji('wait')}  در حال دریافت نمای کلی بازار و ساخت تصویر زنده…",
-        parse_mode="HTML",
-    )
-    try:
-        await _send_market_overview_with_image(message, uid, force=False)
-    finally:
-        await safe_delete(status)
+    await _send_market_overview_with_image(message, uid)
 
 
 @router.message(CryptoSG.prices, F.text == service.BTN_METALS)
 async def show_metals(message: Message) -> None:
-    status = await message.answer(
-        f"{emoji('wait')}  در حال دریافت قیمت زنده طلا، مس و نقره (جهانی و ایران)…",
-        parse_mode="HTML",
-    )
-    try:
-        snap = await service.get_metals_and_gold()
-        await message.answer(
-            with_signature(_card_from_plain(service.format_metals(snap), default_icon="🥇", default_title="قیمت لحظه‌ای طلا، مس و نقره")),
-            reply_markup=metals_inline_kb(),
-            parse_mode="HTML",
-        )
-    finally:
-        await safe_delete(status)
+    await _metals(message, _uid(message))
+
+
+async def _metals(message, uid, *, force=False):
+    async with progress(message, uid, "قیمت طلا، مس و نقره") as status:
+        await status.advance(2)
+        snap = await service.get_metals_and_gold(force=force)
+        await status.advance(3)
+        text = with_signature(_card_from_plain(service.format_metals(snap), default_icon="🥇", default_title="قیمت لحظه‌ای طلا، مس و نقره"))
+        if force:
+            await safe_edit_text(message, text, reply_markup=metals_inline_kb(), parse_mode="HTML")
+        else:
+            await message.answer(text, reply_markup=metals_inline_kb(), parse_mode="HTML")
 
 
 @router.message(CryptoSG.prices, F.text == service.BTN_GAINERS)
 async def show_gainers(message: Message) -> None:
-    status = await message.answer(
-        f"{emoji('wait')} در حال بررسی بهترین‌ها و بدترین‌های ۲۴ ساعته…",
-        parse_mode="HTML",
-    )
-    try:
-        quotes = await service.get_market_overview()
+    await _gainers(message, _uid(message))
+
+
+async def _gainers(message, uid, *, force=False):
+    async with progress(message, uid, "بیشترین رشد و افت در ۲۴ ساعت") as status:
+        await status.advance(2)
+        quotes = await service.get_market_overview(force=force)
         has_movers = any(q.change_24h is not None and q.symbol != "USDT" for q in quotes)
+        if has_movers:
+            await status.advance(3)
         await message.answer(
             with_signature(_card_from_plain(service.format_gainers(quotes), default_icon="📈", default_title="پیشرفت و افت ۲۴ ساعته")),
             reply_markup=overview_inline_kb() if has_movers else _retry_gainers_kb(),
             parse_mode="HTML",
         )
-    finally:
-        await safe_delete(status)
 
 
 @router.message(CryptoSG.prices, F.text.in_(set(service.COIN_BUTTONS)))
-async def pick_coin(message: Message) -> None:
+async def pick_coin(message: Message, state: FSMContext | None = None) -> None:
     symbol = service.COIN_BUTTONS[message.text]
     uid = message.from_user.id if message.from_user else 0
-    status = await message.answer(f"{emoji('wait')}  در حال دریافت قیمت لحظه‌ای <b>{symbol}</b>…", parse_mode="HTML")
-    try:
+    async with progress(message, uid, f"قیمت {symbol}") as status:
+        await status.advance(2)
         q = await service.get_quote(symbol)
         if not q:
             await message.answer(
@@ -748,9 +761,8 @@ async def pick_coin(message: Message) -> None:
                 parse_mode="HTML",
             )
             return
-        await _send_coin_quote_with_image(message, uid, q)
-    finally:
-        await safe_delete(status)
+        unit = (await state.get_data()).get("crypto_unit", "USD") if state else "USD"
+        await _send_coin_quote_with_image(message, uid, q, status=status, unit=unit)
 
 
 @router.message(CryptoSG.prices, F.text, ~F.text.in_(MENU_TEXTS | _PAGE_BTNS))
@@ -789,10 +801,10 @@ async def lookup_custom_symbol(message: Message, state: FSMContext) -> None:
             )
             return
 
-    status = await message.answer(f"{emoji('wait')}  در حال جست‌وجوی قیمت زنده <b>{html.escape(raw)}</b>…", parse_mode="HTML")
-    try:
+    async with progress(message, uid, f"قیمت {html.escape(raw)}") as status:
+        await status.advance(2)
         if raw in service.STOCKS:
-            await _send_stock_card(message, raw, edit_in_place=False)
+            await _send_stock_card(message, raw, status=status)
             return
         q = await service.get_quote(raw)
         if not q:
@@ -809,9 +821,8 @@ async def lookup_custom_symbol(message: Message, state: FSMContext) -> None:
                 parse_mode="HTML",
             )
             return
-        await _send_coin_quote_with_image(message, uid, q)
-    finally:
-        await safe_delete(status)
+        unit = (await state.get_data()).get("crypto_unit", "USD")
+        await _send_coin_quote_with_image(message, uid, q, status=status, unit=unit)
 
 
 # ---------- 3. Inline Callbacks (Prices / Refresh Quote / Overview / Metals / Gainers / Charts / Convert) ----------
@@ -825,7 +836,7 @@ async def cb_open_prices(call: CallbackQuery, state: FSMContext) -> None:
 
 
 @router.callback_query(F.data.startswith("cr:ref:"))
-async def cb_refresh_coin(call: CallbackQuery) -> None:
+async def cb_refresh_coin(call: CallbackQuery, state: FSMContext | None = None) -> None:
     symbol = call.data.split(":", 2)[2].strip().upper()
     if not symbol or len(symbol) > 10 or not (symbol.isascii() and symbol.isalnum()):
         await call.answer("نماد نامعتبر است.", show_alert=True)
@@ -834,11 +845,11 @@ async def cb_refresh_coin(call: CallbackQuery) -> None:
     await call.answer(f"در حال بروزرسانی {symbol}…")
     if not call.message:
         return
-    if symbol in service.STOCKS:
-        await _send_stock_card(call.message, symbol, edit_in_place=True)
-        return
-    status = await call.message.answer(f"{emoji('wait')} در حال بروزرسانی قیمت لحظه‌ای <b>{html.escape(symbol)}</b>…", parse_mode="HTML")
-    try:
+    async with progress(call.message, uid, f"به‌روزرسانی {html.escape(symbol)}") as status:
+        await status.advance(2)
+        if symbol in service.STOCKS:
+            await _send_stock_card(call.message, symbol, edit_in_place=True, status=status)
+            return
         q = await service.get_quote(symbol, force=True)
         if not q:
             await call.message.answer(
@@ -854,9 +865,8 @@ async def cb_refresh_coin(call: CallbackQuery) -> None:
                 parse_mode="HTML",
             )
             return
-        await _send_coin_quote_with_image(call.message, uid, q)
-    finally:
-        await safe_delete(status)
+        unit = (await state.get_data()).get("crypto_unit", "USD") if state else "USD"
+        await _send_coin_quote_with_image(call.message, uid, q, status=status, unit=unit)
 
 
 @router.callback_query(F.data.startswith("cr:all"))
@@ -866,11 +876,7 @@ async def cb_overview(call: CallbackQuery) -> None:
     await call.answer("در حال دریافت بازار و ساخت تصویر زنده…")
     if not call.message:
         return
-    status = await call.message.answer(f"{emoji('wait')} در حال دریافت نمای کلی بازار و ساخت تصویر زنده…", parse_mode="HTML")
-    try:
-        await _send_market_overview_with_image(call.message, uid, force=force)
-    finally:
-        await safe_delete(status)
+    await _send_market_overview_with_image(call.message, uid, force=force)
 
 
 @router.callback_query(F.data.startswith("cr:gainers"))
@@ -879,17 +885,7 @@ async def cb_gainers(call: CallbackQuery) -> None:
     await call.answer("در حال دریافت پیشرفت و افت…")
     if not call.message:
         return
-    status = await call.message.answer(f"{emoji('wait')} در حال بررسی بهترین‌ها و بدترین‌های ۲۴ ساعته…", parse_mode="HTML")
-    try:
-        quotes = await service.get_market_overview(force=force)
-        has_movers = any(q.change_24h is not None and q.symbol != "USDT" for q in quotes)
-        await call.message.answer(
-            with_signature(_card_from_plain(service.format_gainers(quotes), default_icon="📈", default_title="پیشرفت و افت ۲۴ ساعته")),
-            reply_markup=overview_inline_kb() if has_movers else _retry_gainers_kb(),
-            parse_mode="HTML",
-        )
-    finally:
-        await safe_delete(status)
+    await _gainers(call.message, _uid(call), force=force)
 
 
 @router.callback_query(F.data.startswith("cr:metals"))
@@ -898,18 +894,7 @@ async def cb_metals(call: CallbackQuery) -> None:
     await call.answer("در حال دریافت طلا، مس و نقره…")
     if not call.message:
         return
-    if force:
-        snap = await service.get_metals_and_gold(force=True)
-        txt = with_signature(_card_from_plain(service.format_metals(snap), default_icon="🥇", default_title="قیمت لحظه‌ای طلا، مس و نقره"))
-        await safe_edit_text(call.message, txt, reply_markup=metals_inline_kb(), parse_mode="HTML")
-        return
-    status = await call.message.answer(f"{emoji('wait')} در حال دریافت قیمت زنده طلا، مس و نقره…", parse_mode="HTML")
-    try:
-        snap = await service.get_metals_and_gold(force=False)
-        txt = with_signature(_card_from_plain(service.format_metals(snap), default_icon="🥇", default_title="قیمت لحظه‌ای طلا، مس و نقره"))
-        await call.message.answer(txt, reply_markup=metals_inline_kb(), parse_mode="HTML")
-    finally:
-        await safe_delete(status)
+    await _metals(call.message, _uid(call), force=force)
 
 
 @router.callback_query(F.data.startswith("cr:chart:"))
@@ -931,10 +916,12 @@ async def cb_coin_chart(call: CallbackQuery) -> None:
     if not call.message:
         return
 
-    status = await call.message.answer(
-        f"{emoji('wait')} در حال دریافت کندل‌های زنده و ساخت نمودار {tf_fa} <b>{html.escape(symbol)}</b>…",
-        parse_mode="HTML",
-    )
+    async with progress(call.message, uid, f"نمودار {tf_fa} {html.escape(symbol)}") as status:
+        await status.advance(2)
+        await _send_chart(call, uid, status, symbol, days, tf_fa, force)
+
+
+async def _send_chart(call, uid, status, symbol, days, tf_fa, force):
     wd = None
     try:
         # Refresh prices first, then pin history to that exchange throughout this card.
@@ -946,7 +933,7 @@ async def cb_coin_chart(call: CallbackQuery) -> None:
             hist = await service.fetch_coin_history(symbol, days=days, force=force, source=quote.source if quote else "")
         except Exception:
             hist = None
-        if not hist or (quote and hist[1] != quote.source):
+        if not hist or len(hist[0]) < 2 or (quote and hist[1] != quote.source):
             await call.message.answer(
                 step_card(
                     emoji("error"),
@@ -990,7 +977,7 @@ async def cb_coin_chart(call: CallbackQuery) -> None:
         try:
             img_path = await asyncio.wait_for(
                 get_manager().run(
-                    asyncio.to_thread,
+                    run_blocking,
                     chart_renderer.render_coin_history_chart_image,
                     symbol,
                     points,
@@ -1010,6 +997,7 @@ async def cb_coin_chart(call: CallbackQuery) -> None:
                 ),
                 timeout=_RENDER_TIMEOUT_SEC,
             )
+            await status.advance(3)
             await send_path(
                 call.message,
                 img_path,
@@ -1021,6 +1009,7 @@ async def cb_coin_chart(call: CallbackQuery) -> None:
             )
         except Exception as exc:
             log.warning("crypto %sd chart render failed (%s): %s", days, symbol, exc)
+            await status.advance(3)
             await call.message.answer(
                 cap,
                 reply_markup=_retry_chart_kb(symbol, days),
@@ -1028,7 +1017,6 @@ async def cb_coin_chart(call: CallbackQuery) -> None:
             )
     finally:
         cleanup(wd)
-        await safe_delete(status)
 
 
 @router.callback_query(F.data.startswith("cr:conv:"))
@@ -1040,8 +1028,8 @@ async def cb_coin_convert(call: CallbackQuery) -> None:
     await call.answer(f"در حال تبدیل لحظه‌ای ۱ {symbol}…")
     if not call.message:
         return
-    status = await call.message.answer(f"{emoji('wait')} در حال محاسبه تبدیل جامع لحظه‌ای <b>{html.escape(symbol)}</b>…", parse_mode="HTML")
-    try:
+    async with progress(call.message, _uid(call), f"تبدیل {html.escape(symbol)}") as status:
+        await status.advance(2)
         if symbol in service.COINS:
             label = f"{service.COINS[symbol][0]} ({symbol})"
         elif symbol in service.STOCKS:
@@ -1063,6 +1051,7 @@ async def cb_coin_convert(call: CallbackQuery) -> None:
                 parse_mode="HTML",
             )
             return
+        await status.advance(3)
         await call.message.answer(
             with_signature(
                 _card_from_plain(summary, default_icon="🌐", default_title="تبدیل جامع لحظه‌ای")
@@ -1071,5 +1060,3 @@ async def cb_coin_convert(call: CallbackQuery) -> None:
             reply_markup=stock_inline_kb(symbol) if symbol in service.STOCKS else quote_inline_kb(symbol),
             parse_mode="HTML",
         )
-    finally:
-        await safe_delete(status)

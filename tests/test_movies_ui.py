@@ -498,7 +498,7 @@ async def test_sqlite_votes_hierarchical_ui_checkmarks_and_persistence(isolated_
     await mv_h.cb_title_detail(_sim_call("mv:t:tt_0903747", uid=uid1, msg=msg_t2))
     t2_kb = msg_t2.edit_text.await_args.kwargs["reply_markup"]
     t2_texts = [b.text for r in t2_kb.inline_keyboard for b in r]
-    assert "📁 فصل 1 (1/2)" in t2_texts and "📁 فصل 2" in t2_texts
+    assert "📁 فصل ۱ (۱/۲)" in t2_texts and "📁 فصل ۲" in t2_texts
 
     # 5. Mark whole Season 1 (`mv:ms:`) -> Season 1 gets `📁 فصل 1 ✅`, title still NOT complete
     await mv_h.cb_mark_season_watched(_sim_call("mv:ms:tt_0903747:1", uid=uid1, msg=msg_ep))
@@ -506,7 +506,7 @@ async def test_sqlite_votes_hierarchical_ui_checkmarks_and_persistence(isolated_
     await mv_h.cb_title_detail(_sim_call("mv:t:tt_0903747", uid=uid1, msg=msg_t3))
     t3_cap = msg_t3.edit_text.await_args.args[0]
     t3_texts = [b.text for r in msg_t3.edit_text.await_args.kwargs["reply_markup"].inline_keyboard for b in r]
-    assert "📁 فصل 1 ✅" in t3_texts
+    assert "📁 فصل ۱ ✅" in t3_texts
     assert "✅" not in t3_cap.splitlines()[0]
 
     # 6. Mark whole Season 2 -> BOTH seasons complete -> Title gets ✅ EVERYWHERE (Title, Search, Follow, Watch History)!

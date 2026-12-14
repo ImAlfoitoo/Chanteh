@@ -1,7 +1,6 @@
 """Smart Translator handler: instant auto-detect, clean Inline language switcher, .txt/.docx/.pdf/.srt translation & limit_bypass routing."""
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 
@@ -24,10 +23,11 @@ from utils.bot_ui import (
     register_ctx_payload,
     related_actions_kb,
     safe_copy_btn,
-    safe_delete,
     step_card,
     tool_card,
 )
+from utils.cache import UserTokenStore
+from utils.job_queue import progress, run_blocking
 from utils.queue_manager import run_limited
 from utils.tg_files import FileTooBig, cleanup, new_workdir, save_incoming, send_path, with_signature
 
@@ -36,6 +36,7 @@ router = Router(name="translator")
 LABEL = TOOL_LABELS["translator"]
 
 MAX_CHAT_CHARS = 3800
+_ORIGINALS: UserTokenStore[str] = UserTokenStore(ttl_seconds=1800, max_size=250, token_nbytes=6)
 
 
 class TransSG(StatesGroup):
@@ -59,7 +60,7 @@ def target_inline_kb(active: str = service.AUTO_TARGET) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def _result_inline_kb(uid: int, translated: str, eff_target: str) -> InlineKeyboardMarkup:
+def _result_inline_kb(uid: int, translated: str, eff_target: str, *, original: str = "") -> InlineKeyboardMarkup:
     """Neutral Inline bar under a translation: instant re-translate to other languages + copy + share link."""
     rows: list[list[InlineKeyboardButton]] = []
     copy_btn = safe_copy_btn("📋 کپی ترجمه", translated, allow_truncate=False)
@@ -72,13 +73,14 @@ def _result_inline_kb(uid: int, translated: str, eff_target: str) -> InlineKeybo
     ]).inline_keyboard)
 
     # 1-tap instant re-translation pills (always neutral)
+    suffix = f":{_ORIGINALS.register(uid, original)}" if original else ""
     alts = [c for c in ("fa", "en", "ar", "de", "tr", "fr") if c != eff_target][:4]
     rows.append([
-        InlineKeyboardButton(text=f"🔁 {service.LANGUAGES[c]}", callback_data=f"tr:re:{c}")
+        InlineKeyboardButton(text=f"🔁 {service.LANGUAGES[c]}", callback_data=f"tr:re:{c}{suffix}")
         for c in alts[:2]
     ])
     rows.append([
-        InlineKeyboardButton(text=f"🔁 {service.LANGUAGES[c]}", callback_data=f"tr:re:{c}")
+        InlineKeyboardButton(text=f"🔁 {service.LANGUAGES[c]}", callback_data=f"tr:re:{c}{suffix}")
         for c in alts[2:4]
     ])
     return InlineKeyboardMarkup(inline_keyboard=rows)
@@ -153,8 +155,9 @@ async def pick_language(call: CallbackQuery, state: FSMContext) -> None:
                 parse_mode="HTML",
             )
             return
-        except Exception:
-            pass
+        except Exception as exc:
+            if "message is not modified" in str(exc).lower():
+                return
         await call.message.answer(
             step_card(
                 "🌐",
@@ -176,12 +179,16 @@ def _friendly_translate_error(exc: Exception) -> str:
 
 async def _deliver_text_translation(
     message: Message,
-    state: FSMContext,
+    state: FSMContext | None,
     source_text: str,
     target_setting: str,
     uid: int,
 ) -> None:
-    status = await message.answer(f"{emoji('wait')} در حال ترجمه هوشمند…", parse_mode="HTML")
+    async with progress(message, uid, "ترجمهٔ متن") as status:
+        await _translate_text(message, state, source_text, target_setting, uid, status)
+
+
+async def _translate_text(message, state, source_text, target_setting, uid, status):
     workdir = new_workdir(uid)
     try:
         eff_target = service.resolve_target_language(source_text, target_setting)
@@ -200,16 +207,18 @@ async def _deliver_text_translation(
             )
             return
 
-        await state.update_data(last_source_text=source_text, last_eff_target=eff_target)
+        if state is not None:
+            await state.update_data(last_source_text=source_text, last_eff_target=eff_target)
         lang_fa = service.LANGUAGES.get(eff_target, eff_target)
         body = step_card("🌐", f"ترجمه به {html.escape(lang_fa)}", [html.escape(translated)])
         signed = with_signature(body)
+        await status.advance(3)
 
         if len(translated) > MAX_CHAT_CHARS or len(signed) > 4096:
             from utils import limit_bypass
 
             out = workdir / f"translation_{eff_target}.txt"
-            await asyncio.to_thread(out.write_text, translated, encoding="utf-8-sig")
+            await run_blocking(out.write_text, translated, encoding="utf-8-sig")
             fid, ftype = await send_path(
                 message,
                 out,
@@ -237,7 +246,7 @@ async def _deliver_text_translation(
         else:
             await message.answer(
                 signed,
-                reply_markup=_result_inline_kb(uid, translated, eff_target),
+                reply_markup=_result_inline_kb(uid, translated, eff_target, original=source_text),
                 parse_mode="HTML",
             )
     except Exception as exc:
@@ -245,24 +254,24 @@ async def _deliver_text_translation(
         await message.answer(format_error_reply(emoji("error"), "ترجمه ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
-        await safe_delete(status)
 
 
 @router.callback_query(F.data.startswith("tr:re:"))
 async def cb_retranslate_last(call: CallbackQuery, state: FSMContext) -> None:
-    new_code = call.data.split(":", 2)[2]
+    new_code, _, token = call.data.split(":", 2)[2].partition(":")
     if new_code not in service.LANGUAGES:
         await call.answer()
         return
-    src = (await state.get_data()).get("last_source_text")
+    uid = call.from_user.id if call.from_user else 0
+    src = _ORIGINALS.get(token, uid) if token else (await state.get_data()).get("last_source_text")
     if not src:
         await call.answer("متن قبلی منقضی شده؛ دوباره متن را بفرستید.", show_alert=True)
         return
-    uid = call.from_user.id if call.from_user else 0
-    await state.update_data(target=new_code)
+    if not token:
+        await state.update_data(target=new_code)
     await call.answer(f"در حال ترجمه به {service.LANGUAGES[new_code]}…")
     if call.message:
-        await _deliver_text_translation(call.message, state, src, new_code, uid)
+        await _deliver_text_translation(call.message, None if token else state, src, new_code, uid)
 
 
 @router.message(TransSG.target, F.text, ~F.text.in_(MENU_TEXTS))
@@ -291,12 +300,17 @@ async def translate_user_doc(message: Message, state: FSMContext) -> None:
     await state.set_state(TransSG.input)
     target = (await state.get_data()).get("target") or service.AUTO_TARGET
     uid = message.from_user.id if message.from_user else 0
-    status = await message.answer(f"{emoji('wait')} در حال استخراج و ترجمه سند…", parse_mode="HTML")
+    async with progress(message, uid, "ترجمهٔ سند") as status:
+        await _translate_document(message, target, uid, status)
+
+
+async def _translate_document(message, target, uid, status):
     workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
         out = await run_limited(service.translate_file, src, workdir / "out", target, user_id=uid, status_msg=status)
         lbl = "تشخیص خودکار" if target == service.AUTO_TARGET else service.LANGUAGES.get(target, target)
+        await status.advance(3)
         fid, ftype = await send_path(
             message,
             out,
@@ -335,7 +349,6 @@ async def translate_user_doc(message: Message, state: FSMContext) -> None:
         await message.answer(format_error_reply(emoji("error"), "ترجمه فایل ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
-        await safe_delete(status)
 
 
 @router.message(TransSG.target, ~F.text.in_(MENU_TEXTS))

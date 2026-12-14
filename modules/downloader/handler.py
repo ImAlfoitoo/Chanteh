@@ -35,7 +35,7 @@ from utils.bot_ui import (
     step_card,
     tool_card,
 )
-from utils.job_queue import Job, cache_sent, checkpoint, deliver_files, run_job, send_path
+from utils.job_queue import Job, cache_sent, checkpoint, deliver_files, progress, run_job, send_path
 from utils.tg_files import FileTooBig, cleanup, human_size
 
 log = logging.getLogger("chanteh.downloader")
@@ -214,25 +214,26 @@ async def handle_link(message: Message, state: FSMContext) -> None:
         )
         return
     uid = message.from_user.id if message.from_user else 0
-    status = await message.answer(step_card("⏳", "بررسی لینک", ["در حال شناسایی نوع محتوا…"]), parse_mode="HTML")
-    try:
-        info = await resolver.analyze(url)
-    except Exception as exc:  # resolver is fail-soft, this is the last safety net
-        log.warning("analyze failed %s: %s", url, exc)
-        platform = service.detect_platform(url)
-        info = resolver.LinkInfo(url, platform or "web", "video" if platform else "web", note="metadata_unavailable")
-    finally:
-        await safe_delete(status)
-    tok = resolver.register_link(uid, info)
-    kb = menu_kb(tok, info, await db.pref_get(uid, QUALITY_PREF))
-    card = info_card(info)
-    if info.thumb and len(card) <= 1024:
-        try:
-            await message.answer_photo(info.thumb, caption=card, reply_markup=kb, parse_mode="HTML")
-            return
-        except Exception:
-            pass
-    await message.answer(card, reply_markup=kb, parse_mode="HTML")
+    async with progress(message, uid, "بررسی لینک") as status:
+        await status.advance(2)
+        info, quality = await asyncio.gather(resolver.analyze(url), db.pref_get(uid, QUALITY_PREF), return_exceptions=True)
+        if isinstance(info, asyncio.CancelledError):
+            raise info
+        if isinstance(info, Exception):
+            log.warning("Link analysis failed: %s", type(info).__name__)
+            platform = service.detect_platform(url)
+            info = resolver.LinkInfo(url, platform or "web", "video" if platform else "web", note="metadata_unavailable")
+        tok = resolver.register_link(uid, info)
+        kb = menu_kb(tok, info, quality if isinstance(quality, str) else None)
+        card = info_card(info)
+        await status.advance(3)
+        if info.thumb and len(card) <= 1024:
+            try:
+                await message.answer_photo(info.thumb, caption=card, reply_markup=kb, parse_mode="HTML")
+                return
+            except Exception:
+                pass
+        await message.answer(card, reply_markup=kb, parse_mode="HTML")
 
 
 @router.message(DownloaderSG.link, ~F.text.in_(MENU_TEXTS))
@@ -402,14 +403,6 @@ class DownloaderJob(Job):
     def download_progress(self, done: int, total: int) -> None:
         """Byte counts can reset between streams. Only stage transitions edit the card."""
         checkpoint()
-
-    async def advance(self, number: int) -> None:
-        """Keep even fast transitions on the same cancellable, rate-limited card."""
-        if self._publisher:
-            await self._publisher
-        self.stage(number)
-        if self._publisher:
-            await self._publisher
 
 
 async def _suggest(message: Message, uid: int, fid: str, kind: str, name: str = "") -> None:
@@ -627,8 +620,7 @@ async def _find_music(job: DownloaderJob, state: FSMContext, url: str, platform:
                 parse_mode="HTML",
             )
             return
-        await job.advance(3)
-        job.after_release = lambda: mf_h._send_track_result(message, state, info, workdir)
+        job.after_release = lambda: mf_h._send_track_result(message, state, info, workdir, uid=job.user_id, status=job)
     except FileTooBig as exc:
         await message.answer(f"{emoji('error')} حجم فایل ({human_size(exc.args[0])}) بیش از سقف مجاز است.", parse_mode="HTML")
     except Exception as exc:
@@ -670,8 +662,8 @@ async def _download(job: DownloaderJob, state: FSMContext, url: str, platform: s
         videos = [f for f in files if service.file_kind(f) == "video"]
         photos = [f for f in files if service.file_kind(f) == "photo"]
         if code not in service.AUDIO_CODES and videos and photos:
-            await state.update_data(workdir=str(workdir), pending_files=[str(f) for f in files])
-            await message.answer(
+            await job.advance(3)
+            picker = await message.answer(
                 step_card(
                     "📦",
                     "آلبوم ترکیبی شناسایی شد",
@@ -681,6 +673,8 @@ async def _download(job: DownloaderJob, state: FSMContext, url: str, platform: s
                 reply_markup=_mixed_media_kb(len(videos), len(photos)),
                 parse_mode="HTML",
             )
+            await state.update_data(workdir=str(workdir), pending_files=[str(f) for f in files],
+                                    album_picker_id=getattr(picker, 'message_id', None))
             job.retain_workdir()
             return
 
@@ -744,14 +738,14 @@ async def pick_mixed_media(call: CallbackQuery, state: FSMContext) -> None:
     choice = call.data.split(":")[2]
     data = await state.get_data()
     pending = [Path(p) for p in data.get("pending_files", [])]
-    workdir = data.get("workdir")
-    await state.update_data(pending_files=[], workdir=None)
-    if not pending:
+    picker_id = data.get('album_picker_id')
+    if (not pending or choice not in {'photo', 'video', 'all', 'cancel'}
+            or isinstance(picker_id, int) and picker_id != getattr(call.message, 'message_id', None)):
         await call.answer("این درخواست قبلاً انجام یا لغو شده است.")
         await safe_clear_markup(call)
-        if workdir:
-            cleanup(workdir)
         return
+    workdir = data.get("workdir")
+    await state.update_data(pending_files=[], workdir=None, album_picker_id=None)
     if choice == "cancel":
         await call.answer("لغو شد")
         await safe_clear_markup(call)
@@ -777,7 +771,9 @@ async def pick_mixed_media(call: CallbackQuery, state: FSMContext) -> None:
 
         selected = [f for f in pending if f.exists() and (choice == "all" or service.file_kind(f) == choice)]
         if not selected:
+            await call.message.answer(step_card("📦", "فایل‌های آلبوم در دسترس نیستند", ["لینک را دوباره بفرستید."]), parse_mode="HTML")
             return
+        await job.advance(3)
         fid, kind, name = "", "document", ""
         if len(selected) > limit_bypass.get_item_threshold():
             await deliver_files(
@@ -802,4 +798,4 @@ async def pick_mixed_media(call: CallbackQuery, state: FSMContext) -> None:
         if name:
             await _suggest(call.message, uid, fid if len(selected) == 1 else "", kind, name)
 
-    await _run_download(call.message, uid, "ارسال آلبوم", deliver, stage=3, workdir=Path(workdir) if workdir else None)
+    await _run_download(call.message, uid, "ارسال آلبوم", deliver, stage=2, workdir=Path(workdir) if workdir else None)

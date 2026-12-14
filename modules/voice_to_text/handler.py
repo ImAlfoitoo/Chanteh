@@ -349,7 +349,7 @@ async def _run_transcription(
         dur_part = f" | {service.format_mmss(dur)}" if dur > 0 else ""
         src_line = f'\n🔗 <a href="{html.escape(source_url, quote=True)}">منبع لینک</a>' if source_url else ""
 
-        job.stage(3)
+        await job.advance(3)
         await state.update_data(
             last_transcript=text,
             last_ts_transcript=ts_text,
@@ -496,8 +496,11 @@ async def _receive_media(job: Job, state: FSMContext) -> None:
 
     size_bytes = src.stat().st_size if src.exists() else 0
     if size_bytes >= HEAVY_CONFIRM_BYTES:
+        job.stage(2)
         tok = register_pending_job(uid, {"src": str(src), "workdir": str(workdir), "language": language})
+        await cleanup_state_workdir(state)
         await state.update_data(workdir=str(workdir))
+        await job.advance(3)
         await message.answer(
             step_card(
                 "📋",
@@ -542,11 +545,16 @@ async def handle_voice_pending(call: CallbackQuery, state: FSMContext) -> None:
         await safe_clear_markup(call)
         return
     workdir = Path(job["workdir"])
+    if (await state.get_data()).get("workdir") != str(workdir) or not Path(job["src"]).is_file():
+        cleanup(workdir)
+        await call.answer("این فایل منقضی شده است. از آخرین درخواست استفاده کنید.", show_alert=True)
+        await safe_clear_markup(call)
+        return
+    await state.update_data(workdir=None)
     if action == "no":
         await call.answer("عملیات لغو شد ❌")
         await safe_clear_markup(call)
         cleanup(workdir)
-        await state.update_data(workdir=None)
         if call.message:
             await call.message.answer(
                 step_card("❌", "عملیات لغو شد", ["◈ تبدیل گفتار به متن لغو شد و فایل موقت پاک گردید."]),
@@ -555,7 +563,6 @@ async def handle_voice_pending(call: CallbackQuery, state: FSMContext) -> None:
         return
     await call.answer("شروع پردازش…")
     await safe_clear_markup(call)
-    await state.update_data(workdir=None)
     if call.message:
         await run_job(call.message, uid, "تبدیل گفتار به متن", _run_transcription,
                       state, Path(job["src"]), job.get("language"), stage=2, workdir=workdir)
@@ -593,7 +600,7 @@ async def _voice_to_audio(job: Job, fmt: str) -> None:
             f"فایل صوتی ({fmt.upper()})",
             [f"◉ {ltr(human_size(out.stat().st_size))}{dur_txt}  |  ⏱ {ltr(f'{elapsed:.1f}s')}"],
         )
-        job.stage(3)
+        await job.advance(3)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="audio")
         ctx_tok = None
         if fid:
@@ -786,7 +793,7 @@ async def _export_document(job: Job, data: dict, extension: str) -> None:
             title="متن استخراج‌شده از صوت",
             lang_label=lang_label,
         )
-        job.stage(3)
+        await job.advance(3)
         await send_path(
             job.message,
             out_path,

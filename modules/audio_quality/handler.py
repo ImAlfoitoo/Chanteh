@@ -17,6 +17,7 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.audio_quality import service
 from utils.bot_ui import (
+    current_media_input,
     format_error_reply,
     glass_box,
     ltr,
@@ -127,9 +128,10 @@ async def _receive_audio(job: Job, state: FSMContext) -> None:
         return
 
     dur_note = f" | {int(summary.duration)}s" if summary.duration > 0 else ""
-    await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=summary.size_bytes, orig_dur=summary.duration)
+    await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=summary.size_bytes,
+                            orig_dur=summary.duration, media_input_id=getattr(message, 'message_id', None))
     await state.set_state(AudioQualitySG.choose_quality)
-    job.stage(3)
+    await job.advance(3)
     await message.answer(
         step_card(
             emoji("ok"),
@@ -175,7 +177,7 @@ async def _execute_audio_enhance(
                 f"◉ {ltr(human_size(orig_sz))} ← {ltr(human_size(out_sum.size_bytes))}  |  ⏱ {ltr(f'{elapsed:.1f}s')}",
             ],
         )
-        job.stage(3)
+        await job.advance(3)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="audio")
         ctx_tok = None
         if fid:
@@ -211,8 +213,8 @@ async def _execute_audio_enhance(
         await message.answer(format_error_reply(emoji("error"), "افزایش کیفیت صوت ناموفق بود", exc), parse_mode="HTML")
 
 
-async def _dispatch_audio_preset(message: Message, state: FSMContext, preset: str, label_text: str, uid: int) -> None:
-    data = await state.get_data()
+async def _dispatch_audio_preset(message: Message, state: FSMContext, preset: str, label_text: str, uid: int, *, data=None) -> None:
+    data = data or await state.get_data()
     src_str = data.get("src_path")
     workdir_str = data.get("workdir")
     if not src_str or not workdir_str or not Path(src_str).exists():
@@ -252,7 +254,10 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     if not label_text:
         await call.answer("این گزینه معتبر نیست.", show_alert=True)
         return
-    src_str = (await state.get_data()).get("src_path")
+    data = await current_media_input(call, state, AudioQualitySG.choose_quality)
+    if not data:
+        return
+    src_str = data.get("src_path")
     if not src_str or not Path(src_str).exists():
         await call.answer("این فایل منقضی شده است؛ لطفاً دوباره فایل صوتی بفرستید.", show_alert=True)
         if call.message:
@@ -261,7 +266,7 @@ async def cb_apply_quality(call: CallbackQuery, state: FSMContext) -> None:
     uid = call.from_user.id if call.from_user else 0
     await call.answer(f"انتخاب شد: {label_text}")
     if call.message:
-        await _dispatch_audio_preset(call.message, state, preset, label_text, uid)
+        await _dispatch_audio_preset(call.message, state, preset, label_text, uid, data=data)
 
 
 @router.message(AudioQualitySG.choose_quality, F.text.in_(set(service.PRESETS)))

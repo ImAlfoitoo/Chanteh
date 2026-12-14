@@ -899,6 +899,25 @@ async def movie_mark_watched(
         await conn.commit()
 
 
+async def movie_set_season_watched(user_id: int, slug: str, season: int, total: int, watched: bool) -> None:
+    """One SQLite statement per season, preserving the quality of previously watched releases."""
+    if season < 1 or total < 1:
+        raise ValueError("invalid_season")
+    async with _connect() as conn:
+        if watched:
+            await conn.execute(
+                """WITH RECURSIVE episodes(ep) AS (
+                       VALUES(1) UNION ALL SELECT ep+1 FROM episodes WHERE ep < ?
+                   ) INSERT OR IGNORE INTO movies_watched (user_id, slug, season, episode, quality, watched_at)
+                     SELECT ?, ?, ?, ep, '', CURRENT_TIMESTAMP FROM episodes""",
+                (total, user_id, slug[:64], season),
+            )
+        else:
+            await conn.execute("DELETE FROM movies_watched WHERE user_id=? AND slug=? AND season=? AND episode BETWEEN 1 AND ?",
+                               (user_id, slug[:64], season, total))
+        await conn.commit()
+
+
 async def movie_unmark_watched(user_id: int, slug: str, season: int = 0, episode: int = 0) -> bool:
     async with _connect() as conn:
         cur = await conn.execute(

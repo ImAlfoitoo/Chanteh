@@ -1,7 +1,6 @@
 """QR tool handler (Overhauled): clean Inline mode controls, Text/URL/Wi-Fi/vCard/Photo/File-to-QR, and Smart QR Reader with instant file restore & 1-tap copy."""
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 
@@ -27,10 +26,10 @@ from utils.bot_ui import (
     register_ctx_payload,
     related_actions_kb,
     safe_copy_btn,
-    safe_delete,
     step_card,
     tool_card,
 )
+from utils.job_queue import progress, run_blocking
 from utils.queue_manager import PreviewModeIdle, run_limited
 from utils.tg_files import FileTooBig, cleanup, new_workdir, save_incoming, send_path, with_signature
 
@@ -176,10 +175,15 @@ async def invalid_mode(message: Message) -> None:
 @router.message(QRSG.wait_text, F.text, ~F.text.in_(MENU_TEXTS))
 async def make_qr(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id if message.from_user else 0
+    async with progress(message, uid, "ساخت کد QR") as status:
+        await _make_qr(message, uid, status)
+
+
+async def _make_qr(message, uid, status):
     workdir = new_workdir(uid)
     try:
         normalized = service.normalize_qr_input(message.text or "")
-        out = await run_limited(asyncio.to_thread, service.generate_qr, normalized, workdir, user_id=uid)
+        out = await run_limited(run_blocking, service.generate_qr, normalized, workdir, user_id=uid)
         kind, _ = service.classify_qr_payload(normalized)
         kind_fa = {
             "wifi": "شبکه Wi-Fi",
@@ -198,6 +202,7 @@ async def make_qr(message: Message, state: FSMContext) -> None:
         )
         copy_btn = safe_copy_btn("📋 کپی محتوای QR", normalized, allow_truncate=False)
         kb = InlineKeyboardMarkup(inline_keyboard=[[copy_btn]]) if copy_btn else None
+        await status.advance(3)
         await send_path(message, out, kind="photo", caption=caption, reply_markup=kb)
     except ValueError as exc:
         if "too_long" in str(exc):
@@ -273,10 +278,15 @@ async def make_qr_from_media(message: Message, state: FSMContext) -> None:
     uid = message.from_user.id if message.from_user else 0
     if getattr(settings, "ui_preview_mode", False):
         raise PreviewModeIdle("ui_preview_mode_active")
+    async with progress(message, uid, "ساخت کد QR برای فایل") as status:
+        await _media_qr(message, uid, item, status)
+
+
+async def _media_qr(message, uid, item, status):
     workdir = new_workdir(uid)
     try:
         token, deep_url, title = await service.create_media_qr_link(uid, item)
-        out = await run_limited(asyncio.to_thread, service.generate_qr, deep_url, workdir, "media_qr.png", user_id=uid)
+        out = await run_limited(run_blocking, service.generate_qr, deep_url, workdir, "media_qr.png", user_id=uid)
         copy_btn = safe_copy_btn("📋 کپی لینک QR", deep_url, allow_truncate=False)
         row_qr = ([copy_btn] if copy_btn else []) + [InlineKeyboardButton(text="🔗 باز کردن در چنته", url=deep_url)]
         kb = InlineKeyboardMarkup(inline_keyboard=[row_qr])
@@ -289,6 +299,7 @@ async def make_qr_from_media(message: Message, state: FSMContext) -> None:
                 "💡 <b>راهنما:</b> با اسکن این QR Code توسط دوربین گوشی یا بخش «خواندن QR» چنته، عکس یا فایل اصلی مستقیماً تحویل داده می‌شود.",
             ],
         )
+        await status.advance(3)
         await send_path(message, out, kind="photo", caption=caption, reply_markup=kb)
     except Exception as exc:
         log.warning("media qr generate failed: %s", exc)
@@ -350,10 +361,15 @@ async def read_qr(message: Message, state: FSMContext) -> None:
         await message.answer(f"{emoji('error')} فقط تصویر ثابت (عکس، فایل تصویری یا استیکر ثابت) قابل اسکن است.", parse_mode="HTML")
         return
     uid = message.from_user.id if message.from_user else 0
+    async with progress(message, uid, "خواندن کد QR") as status:
+        await _read_qr(message, uid, status)
+
+
+async def _read_qr(message, uid, status):
     workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir)
-        codes = await run_limited(asyncio.to_thread, service.decode_qr, src, user_id=uid)
+        codes = await run_limited(run_blocking, service.decode_qr, src, user_id=uid)
         if not codes:
             await message.answer(
                 f"{emoji('error')} هیچ QR کدی در تصویر شناسایی نشد. عکس واضح‌تر و بدون بریدگی بفرستید.",
@@ -363,6 +379,8 @@ async def read_qr(message: Message, state: FSMContext) -> None:
         if len(codes) == 1:
             code = codes[0]
             kind, meta = service.classify_qr_payload(code)
+            if kind not in {"video_url", "web_url"}:
+                await status.advance(3)
 
             if kind == "chanteh_qr":
                 await deliver_qr_media(message, meta["token"])
@@ -403,7 +421,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                     parse_mode="HTML",
                 )
                 vcf_path = workdir / "contact.vcf"
-                vcf_path.write_text(code, encoding="utf-8")
+                await run_blocking(vcf_path.write_text, code, encoding="utf-8")
                 await send_path(message, vcf_path, display_name="contact.vcf", caption=bidi_safe("👤 فایل مخاطب آماده ذخیره (vCard)"))
                 return
 
@@ -426,7 +444,6 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                             [
                                 f'🎬 <a href="{esc_url}">{host}</a>' if is_pub else f"🎬 <b>{host}</b>",
                                 f"<code>{html.escape(url)}</code>",
-                                "⏳ در حال دریافت و ارسال خودکار ویدیو…",
                             ],
                         ),
                         max_len=4096,
@@ -435,7 +452,6 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                     parse_mode="HTML",
                     disable_web_page_preview=True,
                 )
-                dl_status = await message.answer(bidi_safe(f"{emoji('wait')} در حال دانلود ویدیو از لینک QR…"), parse_mode="HTML")
                 try:
                     if not is_pub:
                         raise ValueError("private_url_blocked")
@@ -446,6 +462,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                         files = await run_limited(dl_service.download, url, meta["platform"], "720", workdir / "qr_vid", user_id=uid)
                     if not files:
                         raise RuntimeError("no video")
+                    await status.advance(3)
                     fid, ftype = await send_path(message, files[0], kind=dl_service.file_kind(files[0]))
                     if fid:
                         ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": files[0].name})
@@ -465,8 +482,6 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                         "ℹ️ دریافت مستقیم ویدیو ممکن نشد (ممکن است خصوصی یا محدود باشد)؛ لینک مستقیم بالا آماده استفاده است.",
                         parse_mode="HTML",
                     )
-                finally:
-                    await safe_delete(dl_status)
                 return
 
             if kind == "web_url":
@@ -474,6 +489,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 host = html.escape(meta.get("host") or "وب‌سایت")
                 is_pub = service.is_public_http_url(url)
                 title = await service.fetch_page_title(url) if is_pub else ""
+                await status.advance(3)
                 box_lines = [f'🌍 <a href="{html.escape(url, quote=True)}">{host}</a>' if is_pub else f"🌍 <b>{host}</b>"]
                 if title:
                     box_lines.append(f"🏷 <b>عنوان صفحه:</b> {html.escape(title)}")
@@ -502,7 +518,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 from utils import limit_bypass
 
                 txt_path = workdir / "qr_content.txt"
-                txt_path.write_text(code, encoding="utf-8-sig")
+                await run_blocking(txt_path.write_text, code, encoding="utf-8-sig")
                 await send_path(message, txt_path, display_name="qr_content.txt", caption=bidi_safe("📱 محتوای QR Code"))
                 lb_tok = limit_bypass.register_long_text(uid, code, title="محتوای QR Code")
                 await message.answer(
@@ -532,6 +548,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 kb = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
                 await message.answer(reply, reply_markup=kb, parse_mode="HTML")
         else:
+            await status.advance(3)
             joined_plain = "\n\n".join(f"{idx}. {c}" for idx, c in enumerate(codes, 1))
             body = "\n\n".join(f"<b>{idx}.</b> {_format_qr_item(c)}" for idx, c in enumerate(codes, 1))
             reply = with_signature(step_card(emoji("ok"), f"{len(codes)} کد QR در تصویر شناسایی شد", [body]))
@@ -539,7 +556,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 from utils import limit_bypass
 
                 txt_path = workdir / "qr_content.txt"
-                txt_path.write_text(joined_plain, encoding="utf-8-sig")
+                await run_blocking(txt_path.write_text, joined_plain, encoding="utf-8-sig")
                 await send_path(message, txt_path, display_name="qr_content.txt", caption=bidi_safe(f"📱 محتوای {len(codes)} کد QR"))
                 lb_tok = limit_bypass.register_long_text(uid, joined_plain, title="محتوای QR Code")
                 await message.answer(

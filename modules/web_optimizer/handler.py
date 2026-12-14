@@ -24,10 +24,10 @@ from utils.bot_ui import (
     output_actions_kb,
     register_ctx_payload,
     safe_copy_btn,
-    safe_delete,
     step_card,
     tool_card,
 )
+from utils.job_queue import progress
 from utils.queue_manager import run_limited
 from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_workdir, save_incoming, send_path
 
@@ -247,10 +247,15 @@ async def cb_run_batch(call: CallbackQuery, state: FSMContext) -> None:
     if not call.message:
         cleanup(workdir)
         return
-    status = await call.message.answer(
-        bidi_safe(f"{emoji('wait')} در حال بهینه‌سازی دسته‌ای {len(files)} فایل برای وب ({preset.upper()})…"),
-        parse_mode="HTML",
-    )
+    try:
+        async with progress(call.message, uid, f"بهینه‌سازی {len(files)} فایل برای وب") as status:
+            await _run_batch(call, uid, status, files, workdir, preset, max_w)
+    finally:
+        cleanup(workdir)
+        await _refresh_dashboard(call, state)
+
+
+async def _run_batch(call, uid, status, files, workdir, preset, max_w):
     try:
         bundle, results, metrics = await run_limited(
             service.optimize_batch,
@@ -269,6 +274,7 @@ async def cb_run_batch(call: CallbackQuery, state: FSMContext) -> None:
             f"بسته بهینه‌سازی وب ({len(results)} فایل)",
             [f"◉ {ltr(human_size(orig_sz))} ← {ltr(human_size(new_sz))} ({pct:.1f}% کاهش حجم)"],
         )
+        await status.advance(3)
         fid, ftype = await send_path(call.message, bundle, display_name=bundle.name, caption=cap, kind="document")
         summary_lines = [
             f"📦 <b>مجموع حجم:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(new_sz))} (<b>{pct:.1f}%</b> صرفه‌جویی)",
@@ -294,10 +300,6 @@ async def cb_run_batch(call: CallbackQuery, state: FSMContext) -> None:
     except Exception as exc:
         log.warning("web_optimizer batch failed: %s", exc)
         await call.message.answer(format_error_reply(emoji("error"), "بهینه‌سازی دسته‌ای ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(workdir)
-        await safe_delete(status)
-        await _refresh_dashboard(call, state)
 
 
 @router.message(WebOptSG.ready, MEDIA_FILTER)
@@ -359,8 +361,12 @@ async def handle_asset(message: Message, state: FSMContext) -> None:
         return
 
     # Single-asset instant optimization
+    async with progress(message, uid, "بهینه‌سازی فایل برای وب") as status:
+        await _run_single(message, uid, status, preset, max_w)
+
+
+async def _run_single(message, uid, status, preset, max_w):
     workdir = new_workdir(uid)
-    status = await message.answer(f"{emoji('wait')} در حال بهینه‌سازی تخصصی برای وب…", parse_mode="HTML")
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
         res = await run_limited(
@@ -375,13 +381,14 @@ async def handle_asset(message: Message, state: FSMContext) -> None:
         delta_txt = (
             f"<b>{res.saved_pct:.1f}%</b> کاهش ({human_size(res.saved_bytes)} صرفه‌جویی)"
             if res.saved_bytes > 0
-            else "فایل از قبل کاملاً بهینه بوده است"
+            else "حجم فایل کمتر نشد"
         )
         cap = step_card(
             "🌐",
             f"بهینه‌سازی وب ({res.effective_format.upper()})",
             [f"◉ {ltr(human_size(res.orig_bytes))} ← {ltr(human_size(res.new_bytes))}  |  {delta_txt}"],
         )
+        await status.advance(3)
         fid, ftype = await send_path(message, res.out_path, display_name=res.out_path.name, caption=cap, kind="document")
 
         report_lines = [
@@ -429,7 +436,6 @@ async def handle_asset(message: Message, state: FSMContext) -> None:
         await message.answer(format_error_reply(emoji("error"), "بهینه‌سازی وب ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
-        await safe_delete(status)
 
 
 @router.message(WebOptSG.ready, ~F.text.in_(MENU_TEXTS))
