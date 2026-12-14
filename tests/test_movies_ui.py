@@ -105,7 +105,7 @@ async def isolated_db(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_movies_entry_menu_exact_4_buttons_and_dispatcher_mount(isolated_db):
+async def test_movies_entry_menu_and_dispatcher_mount(isolated_db):
     dp = main.build_dispatcher()
     assert "movies" in {r.name for r in dp.sub_routers}
     assert keyboards.BTN_MOVIES not in keyboards.COMING_SOON_MAIN_BTNS
@@ -123,8 +123,71 @@ async def test_movies_entry_menu_exact_4_buttons_and_dispatcher_mount(isolated_d
     assert flat == [keyboards.BTN_PREV, keyboards.BTN_BACK]
     inline = m.answer.await_args.kwargs["reply_markup"]
     _assert_neutral_inline(inline)
-    assert {"mv:ver:u", "mv:ver:c", "mv:search", "mv:trend"}.issubset(
-        {b.callback_data for row in inline.inline_keyboard for b in row})
+    assert [b.text for row in inline.inline_keyboard for b in row] == [
+        "محبوب‌ها و ترندها", "جستجوی نام", "فیلم‌های ترند", "سریال‌های ترند", "انیمه‌های ترند",
+        "جستجوی پیشرفته و فیلترها", "در حال تماشا", "دیده‌شده‌ها و دنبال‌شده‌ها", "افزودن به آرشیو",
+    ]
+    assert "سانسور" not in txt and "آخرین جستجوها" not in txt
+    library = _sim_call("mv:library")
+    await mv_h.cb_library(library)
+    kb = library.message.edit_text.await_args.kwargs["reply_markup"]
+    assert {b.callback_data for row in kb.inline_keyboard for b in row} == {"mv:wh", "mv:fl", "mv:home"}
+
+
+@pytest.mark.asyncio
+async def test_search_new_message_history_scoped_and_one_tap(isolated_db, monkeypatch):
+    await db.movie_search_save(9101, "Arrival")
+    await db.movie_search_save(9102, "Other")
+    st = SimState()
+    call = _sim_call("mv:search", msg=_sim_msg(uid=999))
+    await mv_h.cb_search_start(call, st)
+    call.message.edit_text.assert_not_awaited()
+    assert "آخرین جستجوها" in call.message.answer.await_args.args[0]
+    kb = call.message.answer.await_args.kwargs["reply_markup"]
+    _assert_neutral_inline(kb)
+    assert "Arrival" in kb.inline_keyboard[0][0].text
+    assert all("Other" not in b.text for row in kb.inline_keyboard for b in row)
+    replay = kb.inline_keyboard[0][0].callback_data
+    search = AsyncMock(return_value=[])
+    monkeypatch.setattr(mv_s, "search_titles", search)
+    await mv_h.cb_recent_search(_sim_call(replay, uid=9102), st)
+    search.assert_not_awaited()
+    await mv_h.cb_recent_search(_sim_call(replay), st)
+    assert search.await_args.args == ("Arrival",)
+    await mv_h.cb_clear_search_history(_sim_call("mv:rh:clear"), st)
+    assert not await db.movie_search_list(9101) and await db.movie_search_list(9102)
+
+
+@pytest.mark.asyncio
+async def test_advanced_filters_with_and_without_title(isolated_db, monkeypatch):
+    st = SimState()
+    seed = mv_s.TitleItem(slug="match", title_en="Blue", title_fa="آبی", kind="انیمه",
+                          genres="اکشن", year="2025", imdb_rating="۸٫۱/۱۰", seasons=(12,))
+    pool = [seed, replace(seed, slug="low", imdb_rating="7.9/10"), replace(seed, slug="unknown", imdb_rating=""),
+            replace(seed, slug="long", seasons=(13,)), replace(seed, slug="old", year="2020"),
+            replace(seed, slug="other", genres="درام"), replace(seed, slug="film", kind="فیلم")]
+    monkeypatch.setattr(mv_s, "_TRENDING_SWR_POOL", {"items": pool, "updated_at": mv_s.time.monotonic()})
+    search = AsyncMock(return_value=pool)
+    monkeypatch.setattr(mv_s, "search_titles", search)
+    for action in ("type:a", "g:action", "y:e2025", "r:8", "a:short"):
+        await mv_h.cb_filter(_sim_call("mv:flt:" + action), st)
+    for named in (False, True):
+        if named:
+            await mv_h.cb_filter(_sim_call("mv:flt:title"), st)
+            assert await st.get_state() == mv_h.MoviesSG.filter_title.state
+            msg = _sim_msg("Blue & <Red>")
+            await mv_h.receive_filter_title(msg, st)
+            assert "&lt;\u2066Red\u2069&gt;" in msg.answer.await_args.args[0]
+        call = _sim_call("mv:flt:apply")
+        await mv_h.cb_filter(call, st)
+        kb = call.message.edit_text.await_args.kwargs["reply_markup"]
+        assert [b.callback_data for row in kb.inline_keyboard for b in row if b.callback_data.startswith("mv:t:")] == ["mv:t:match"]
+        assert search.await_count == int(named)
+    assert search.await_args.args == ("Blue & <Red>",)
+    await mv_h.cb_filter(_sim_call("mv:flt:untitle"), st)
+    await mv_h.cb_filter(_sim_call("mv:flt:type:s"), st)
+    filters = st.data["movie_filters"]
+    assert "anime_attr" not in filters and "title" not in filters and filters["min_rating"] == 8
 
 
 def test_movies_service_ui_agnostic_and_zero_hardcoded_catalog():
@@ -832,6 +895,7 @@ def test_zarfilm_search_and_detail_html_parsers():
 
 @pytest.mark.asyncio
 async def test_multi_source_fallback_ttl_cache_and_head_size_hydration(monkeypatch):
+    monkeypatch.setenv('MOVIES_PERSIAN_MIRRORS', 'https://www.uptvs.com')
     # Portal probing is mocked here to exercise fallback/cache/size mechanics;
     # the live disabled-portal policy is asserted in the dedicated policy tests.
     monkeypatch.setattr(mv_s, "DISABLED_DEFAULT_PORTALS", {})
@@ -1087,7 +1151,7 @@ async def test_trending_and_filter_inline_ux(isolated_db, monkeypatch):
     flt_kb = m_flt.edit_text.await_args.kwargs["reply_markup"]
     _assert_neutral_inline(flt_kb)
     flt_cbs = {b.callback_data for r in flt_kb.inline_keyboard for b in r if b.callback_data}
-    assert {"mv:flt:genres", "mv:flt:years", "mv:flt:k:m"}.issubset(flt_cbs)
+    assert {"mv:flt:genres", "mv:flt:years", "mv:flt:type:m", "mv:flt:ratings", "mv:flt:anime", "mv:flt:title"}.issubset(flt_cbs)
     assert "mv:flt:g:scifi" in {b.callback_data for row in mv_h._filter_menu_kb(panel="genres").inline_keyboard for b in row}
 
     # 3. Trending & genre filter callbacks render cached live results cleanly
@@ -1214,8 +1278,8 @@ def test_portal_registry_censorship_badges_and_anime_priority(monkeypatch):
     # Live audit (2026-12-11): every uncensored portal is paywalled/gated, so
     # none enter the default rotation; the registry/adapters stay for parsers.
     assert len(mv_s.UNCENSORED_MIRRORS) == 0
-    assert len(mv_s.CENSORED_MIRRORS) == 2
-    assert len(mv_s.DEFAULT_PERSIAN_MIRRORS) == 2
+    assert mv_s.CENSORED_MIRRORS == ()
+    assert mv_s.DEFAULT_PERSIAN_MIRRORS == ()
     assert len(mv_s.PORTAL_REGISTRY) == 10
     assert mv_s.portal_display_name("zardfilm.in") == "زردفیلم"
     assert "https://zardfilm.in" not in mv_s.get_persian_mirrors()
@@ -1251,7 +1315,7 @@ def test_portal_registry_censorship_badges_and_anime_priority(monkeypatch):
 
     # Default rotation excludes every gated portal (incl. AniPlus).
     assert mv_s.get_persian_mirrors(censorship="uncensored") == ()
-    assert len(mv_s.get_persian_mirrors(censorship="censored")) == 2
+    assert mv_s.get_persian_mirrors(censorship="censored") == ()
     assert "https://aniplus.my" not in mv_s.get_persian_mirrors(prefer_anime=True)
 
     # Anime prioritization still places AniPlus first when it is configured
@@ -2132,14 +2196,14 @@ def test_trailer_matching_rejects_sequels_reactions_and_wrong_seasons():
 
 
 @pytest.mark.asyncio
-async def test_kinocheck_rejects_other_installments_even_with_a_matching_imdb_parent(monkeypatch):
+async def test_kitsu_rejects_other_installments(monkeypatch):
     from modules.movies import trailers
-    item = mv_s.TitleItem("tt_0816692", "Interstellar", "", imdb_id="tt0816692")
-    monkeypatch.setattr(mv_s, "_fetch_json", AsyncMock(return_value={"imdb_id": item.imdb_id, "videos": [
-        {"title": "Interstellar: Nolan's Odyssey Official Trailer", "categories": ["Trailer"], "youtube_video_id": "x7uLutVRBfI"},
-        {"title": "Interstellar Official Trailer", "categories": ["Trailer"], "youtube_video_id": "VQGCKyvzIM4"},
+    item = mv_s.TitleItem('a', 'Attack on Titan', '', kind='انیمه')
+    monkeypatch.setattr(mv_s, "_fetch_json", AsyncMock(return_value={"data": [
+        {'attributes': {'titles': {'en': 'Attack on Titan Season 2'}, 'youtubeVideoId': 'x7uLutVRBfI'}},
+        {'attributes': {'titles': {'en': 'Attack on Titan'}, 'youtubeVideoId': 'VQGCKyvzIM4'}},
     ]}))
-    assert [candidate.url for candidate in await trailers._kinocheck(item, 0)] == ["https://www.youtube.com/watch?v=VQGCKyvzIM4"]
+    assert [candidate.url for candidate in await trailers._anime(item, 0, 'Kitsu')] == ["https://www.youtube.com/watch?v=VQGCKyvzIM4"]
 
 
 @pytest.mark.asyncio

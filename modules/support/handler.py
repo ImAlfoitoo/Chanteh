@@ -11,6 +11,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from core import admin_auth
 from core.config import settings
 from core.emoji_helper import emoji
 from core.handlers import back as core_back, clear_state, is_admin, register_back
@@ -174,6 +175,7 @@ async def _notify_admin_text(
     text: str,
     *,
     attachment_note: str | None = None,
+    recipient: int | None = None,
 ) -> bool:
     if not settings.admin_id or bot is None:
         return False
@@ -188,13 +190,14 @@ async def _notify_admin_text(
             ),
             4096,
         )
-        await bot.send_message(
-            settings.admin_id,
-            card,
-            reply_markup=_admin_ticket_kb(ticket_id),
-            parse_mode="HTML",
-        )
-        return True
+        delivered = False
+        for uid in ((recipient,) if recipient else await admin_auth.admin_ids()):
+            try:
+                await bot.send_message(uid, card, reply_markup=_admin_ticket_kb(ticket_id), parse_mode="HTML")
+                delivered = True
+            except Exception as exc:
+                log.warning('Support ticket %s notification failed: %s', ticket_id, type(exc).__name__)
+        return delivered
     except Exception as exc:
         log.warning("support: admin text notify failed for ticket %s: %s", ticket_id, exc)
         return False
@@ -229,35 +232,18 @@ async def _notify_admin_media(
         1024,
     )
     kb = _admin_ticket_kb(ticket_id)
-    try:
-        if media_kind == "photo":
-            await bot.send_photo(
-                settings.admin_id,
-                file_id,
-                caption=admin_cap,
-                reply_markup=kb,
-                parse_mode="HTML",
+    delivered = media_sent = False
+    for uid in await admin_auth.admin_ids():
+        try:
+            send = bot.send_photo if media_kind == 'photo' else bot.send_document
+            await send(uid, file_id, caption=admin_cap, reply_markup=kb, parse_mode='HTML')
+            delivered = media_sent = True
+        except Exception:
+            delivered |= await _notify_admin_text(
+                bot, ticket_id, user_id, username, caption, recipient=uid,
+                attachment_note=f'{attachment_label} (ارسال مستقیم فایل ناموفق بود)',
             )
-        else:
-            await bot.send_document(
-                settings.admin_id,
-                file_id,
-                caption=admin_cap,
-                reply_markup=kb,
-                parse_mode="HTML",
-            )
-        return True, True
-    except Exception as exc:
-        log.warning("support: admin %s notify failed for ticket %s: %s", media_kind, ticket_id, exc)
-        fallback_ok = await _notify_admin_text(
-            bot,
-            ticket_id,
-            user_id,
-            username,
-            caption,
-            attachment_note=f"{attachment_label} (ارسال مستقیم فایل ناموفق بود)",
-        )
-        return fallback_ok, False
+    return delivered, media_sent
 
 
 async def _finish_ticket_submission(
@@ -367,7 +353,7 @@ async def open_tool(message: Message, state: FSMContext) -> None:
 @router.message(Command("reply"))
 async def admin_reply(message: Message, command: CommandObject) -> None:
     uid = _uid_from(message)
-    if not uid or not (is_admin(uid) or (settings.admin_id != 0 and uid == settings.admin_id)):
+    if getattr(getattr(message, 'chat', None), 'type', 'private') != 'private' or not await is_admin(uid):
         return  # hidden: silently ignore
     raw_args = (command.args or "").strip()
     parts = raw_args.split(maxsplit=1)
@@ -390,7 +376,7 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
     ticket = await db.ticket_answer(int(tid_raw), reply_text)
     if not ticket:
         await message.answer(
-            step_card(emoji("error"), "درخواست پیدا نشد", [f"◈ تیکتی با شماره <code>#{tid_raw}</code> در سیستم وجود ندارد."]),
+            step_card(emoji("error"), "پاسخ ثبت نشد", [f"تیکت <code>#{tid_raw}</code> پیدا نشد یا قبلاً پاسخ گرفته است."]),
             parse_mode="HTML",
         )
         return

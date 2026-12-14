@@ -10,6 +10,7 @@ from typing import Any, Awaitable, Callable
 from aiogram import BaseMiddleware
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message, TelegramObject, Update
 
+from core import admin_auth
 from core.config import settings
 from core.keyboards import MENU_TEXTS
 from database import db
@@ -111,13 +112,6 @@ async def check_user_joined_official_channel(bot: Any, user_id: int, channel_cfg
     return is_member
 
 
-def _is_configured_admin(uid: int) -> bool:
-    if not uid:
-        return False
-    admin_ids = getattr(settings, "admin_ids", ()) or ()
-    return uid in admin_ids or (bool(getattr(settings, "admin_id", 0)) and uid == settings.admin_id)
-
-
 def _is_media_message(event: TelegramObject) -> bool:
     """Return True for media/file/album messages that must never be throttled."""
     if not isinstance(event, Message):
@@ -187,8 +181,7 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
         if not user or getattr(user, "is_bot", False):
             return await handler(event, data)
         uid = user.id
-        # Never block configured admins
-        if _is_configured_admin(uid):
+        if admin_auth.is_owner(uid):
             return await handler(event, data)
         # Enforce DB ban flag if set
         try:
@@ -197,7 +190,7 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
         except Exception:
             pass
         # Enforce Maintenance Mode for non-admin users
-        if await self._check_maintenance():
+        if await self._check_maintenance() and not await admin_auth.is_admin(uid):
             answer = getattr(event, "answer", None)
             if answer:
                 try:
@@ -239,7 +232,7 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
         is_start_or_verify = raw_txt.startswith("/start") or cb_data == "core:chkjoin"
         if not is_start_or_verify:
             chan_cfg = await self._get_channel_cfg()
-            if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel"):
+            if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and not await admin_auth.is_admin(uid):
                 bot = data.get("bot") or getattr(event, "bot", None)
                 joined = await check_user_joined_official_channel(bot, uid, chan_cfg)
                 if not joined:

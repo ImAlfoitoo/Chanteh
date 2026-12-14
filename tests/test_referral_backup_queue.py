@@ -104,13 +104,14 @@ async def test_backup_delivery_to_primary_admin_sets_timestamp(isolated_db, tmp_
     monkeypatch.setattr(
         db_backup,
         "settings",
-        SimpleNamespace(admin_id=999, admin_ids=()),
+        SimpleNamespace(admin_id=999, admin_ids=(999, 888)),
     )
     monkeypatch.setattr(db, "is_turso_enabled", lambda: False)
 
     seen: dict[str, object] = {}
 
     async def fake_send_document(*, chat_id, document, caption, parse_mode):
+        assert chat_id == 999
         path = Path(document.path)
         seen["chat_id"] = chat_id
         seen["exists"] = path.is_file()

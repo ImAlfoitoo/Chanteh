@@ -106,9 +106,12 @@ async def test_admin_and_start_handlers(tmpdb, monkeypatch):
     from core import handlers
 
     monkeypatch.setattr(handlers, "settings", SimpleNamespace(admin_id=42, support_username="@sup"))
-    assert handlers.is_admin(42) and not handlers.is_admin(7)
+    from dataclasses import replace
+    from core import config
+    monkeypatch.setattr(config, 'settings', replace(config.settings, admin_id=42, admin_ids=(42,)))
+    assert await handlers.is_admin(42) and not await handlers.is_admin(7)
     monkeypatch.setattr(handlers, "settings", SimpleNamespace(admin_id=0, support_username=""))
-    assert not handlers.is_admin(0)
+    assert not await handlers.is_admin(0)
 
     sent = []
 

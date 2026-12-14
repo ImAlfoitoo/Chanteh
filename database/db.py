@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 from contextlib import asynccontextmanager
+import hashlib
 import os
 from pathlib import Path
 import re
@@ -520,6 +521,21 @@ async def count_links() -> int:
         return await _scalar("SELECT COUNT(*) FROM shared_links")
     except Exception:
         return 0
+
+
+def file_cache_key(source_key: str, quality: str) -> str:
+    return hashlib.sha256(f"{source_key}|{quality}".encode("utf-8")).hexdigest()
+
+
+async def get_cached_file(key: str) -> tuple[str, str] | None:
+    """Read both typed Telegram IDs and the original downloader's `id|type` rows."""
+    async with _connect() as conn:
+        async with conn.execute("SELECT file_id, file_type FROM file_cache WHERE cache_key=?", (key,)) as cur:
+            row = await cur.fetchone()
+    if not row:
+        return None
+    file_id, _, kind = row[0].partition("|")
+    return (file_id, kind or row[1] or "document") if file_id else None
 
 
 async def cache_get(key: str) -> str | None:
@@ -1340,7 +1356,7 @@ async def admin_list_open_movie_requests(limit: int = 12) -> list[dict]:
 async def admin_resolve_movie_request(req_id: int, status: str = "done") -> dict | None:
     st = status if status in ("done", "rejected", "open") else "done"
     async with _connect() as conn:
-        cur = await conn.execute("UPDATE movies_requests SET status=? WHERE id=?", (st, req_id))
+        cur = await conn.execute("UPDATE movies_requests SET status=? WHERE id=? AND (status='open' OR ?='open')", (st, req_id, st))
         await conn.commit()
         if cur.rowcount <= 0:
             return None
@@ -1354,11 +1370,29 @@ async def admin_resolve_movie_request(req_id: int, status: str = "done") -> dict
     return {"id": int(r[0]), "user_id": int(r[1]), "query": r[2] or "", "status": r[3] or st, "created_at": r[4] or ""}
 
 
+async def admin_basic_counts() -> dict[str, int]:
+    """Read the operational dashboard in one snapshot without copying user records."""
+    async with _connect() as conn:
+        async with conn.execute("""SELECT COUNT(*), COUNT(CASE WHEN date(last_seen)=date('now') THEN 1 END),
+            (SELECT COUNT(*) FROM support_tickets WHERE status='open'),
+            (SELECT COUNT(*) FROM movies_requests WHERE status='open') FROM users""") as cur:
+            row = await cur.fetchone()
+    return dict(zip(('users', 'active_today', 'open_tickets', 'open_movie_requests'), map(int, row)))
+
+
+async def admin_broadcast_counts() -> tuple[int, int]:
+    async with _connect() as conn:
+        async with conn.execute("""SELECT COUNT(*),
+            COUNT(CASE WHEN datetime(last_seen) >= datetime('now', '-7 days') THEN 1 END)
+            FROM users WHERE COALESCE(is_banned, 0)=0""") as cur:
+            all_users, active = await cur.fetchone()
+    return int(all_users), int(active)
+
+
 async def admin_dashboard_counts() -> dict:
     chan_info = await get_official_channel()
     return {
-        "users": await _scalar("SELECT COUNT(*) FROM users"),
-        "active_today": await _scalar("SELECT COUNT(*) FROM users WHERE date(last_seen)=date('now')"),
+        **await admin_basic_counts(),
         "active_7d": await _scalar("SELECT COUNT(*) FROM users WHERE datetime(last_seen) >= datetime('now', '-7 days')"),
         "banned": await _scalar("SELECT COUNT(*) FROM users WHERE is_banned=1"),
         "referrals": await count_referrals(),
@@ -1366,8 +1400,6 @@ async def admin_dashboard_counts() -> dict:
         "official_channel_force": chan_info["force_join"],
         "links": await _scalar("SELECT COUNT(*) FROM shared_links"),
         "file_cache": await _scalar("SELECT COUNT(*) FROM file_cache"),
-        "open_tickets": await _scalar("SELECT COUNT(*) FROM support_tickets WHERE status='open'"),
-        "open_movie_requests": await _scalar("SELECT COUNT(*) FROM movies_requests WHERE status='open'"),
         "tracker_sources": await _scalar("SELECT COUNT(*) FROM tracker_sources WHERE is_active=1"),
         "tracker_items": await _scalar("SELECT COUNT(*) FROM tracker_items"),
         "movies_cached": await _scalar("SELECT COUNT(*) FROM movies_catalog_cache"),
@@ -1663,7 +1695,7 @@ async def ticket_get(ticket_id: int) -> dict | None:
 async def ticket_answer(ticket_id: int, answer: str) -> dict | None:
     async with _connect() as conn:
         cur = await conn.execute(
-            "UPDATE support_tickets SET answer=?, status='answered', answered_at=CURRENT_TIMESTAMP WHERE id=?",
+            "UPDATE support_tickets SET answer=?, status='answered', answered_at=CURRENT_TIMESTAMP WHERE id=? AND status='open'",
             ((answer or "").strip()[:3000], ticket_id),
         )
         await conn.commit()

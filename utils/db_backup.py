@@ -73,14 +73,8 @@ async def create_sqlite_backup_zip(
 
 
 def _target_admin_ids() -> list[int]:
-    ids: list[int] = []
-    for aid in getattr(settings, "admin_ids", ()) or ():
-        if int(aid) > 0 and int(aid) not in ids:
-            ids.append(int(aid))
     primary = int(getattr(settings, "admin_id", 0) or 0)
-    if primary > 0 and primary not in ids:
-        ids.insert(0, primary)
-    return ids
+    return [primary] if primary > 0 else []
 
 
 async def send_backup_to_admin(
@@ -96,7 +90,7 @@ async def send_backup_to_admin(
 
 
 async def _send_backup_to_admin(bot, *, reason: str, db_path: Path | None = None) -> tuple[bool, str]:
-    """Generate a live compressed SQLite backup and send it to configured `ADMIN_ID` / `ADMIN_IDS`."""
+    """Send automatic and manual SQLite backups exclusively to the owner."""
     admins = _target_admin_ids()
     if not admins:
         return False, "شناسه مدیر (ADMIN_ID) در تنظیمات ثبت نشده است."

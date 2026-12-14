@@ -287,6 +287,9 @@ async def test_4_crypto_live_chart_conversion_and_support_photo_ticket(tmp_path:
 
     # B. Support photo+caption ticket flow -> stored in SQLite + forwarded to admin + /reply works
     monkeypatch.setattr(sp_h, "settings", SimpleNamespace(admin_id=77777, support_username="@test"))
+    from dataclasses import replace
+    from core import config
+    monkeypatch.setattr(config, 'settings', replace(config.settings, admin_id=77777, admin_ids=(77777,)))
     st_sp = SimState(sp_h.SupportSG.compose)
     m_shot = _sim_msg(uid=905, caption="دکمه دانلود در بخش موزیک خطا می‌دهد")
     m_shot.photo = [SimpleNamespace(file_id="SHOT_FID_1")]

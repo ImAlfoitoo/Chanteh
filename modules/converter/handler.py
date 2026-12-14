@@ -38,6 +38,9 @@ from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_wo
 
 log = logging.getLogger("chanteh.converter")
 router = Router(name="converter")
+from utils.job_queue import cancel_job
+# One state-independent callback for progress cards across all heavy modules.
+router.callback_query.register(cancel_job, F.data.startswith("job:cancel:"))
 LABEL = TOOL_LABELS["converter"]
 
 DONE_PDF = "✅ ساخت PDF"

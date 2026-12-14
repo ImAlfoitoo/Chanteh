@@ -68,14 +68,9 @@ async def clear_state(state: FSMContext) -> None:
     await state.clear()
 
 
-def is_admin(user_id: int | None) -> bool:
-    if not user_id:
-        return False
-    admin_ids = getattr(settings, "admin_ids", ()) or ()
-    if user_id in admin_ids:
-        return True
-    admin_id = getattr(settings, "admin_id", 0) or 0
-    return bool(admin_id) and user_id == admin_id
+async def is_admin(user_id: int | None) -> bool:
+    from core import admin_auth
+    return await admin_auth.is_admin(user_id)
 
 
 async def _resolve_bot_username(bot) -> str:
@@ -200,7 +195,7 @@ async def cmd_start(message: Message, state: FSMContext) -> None:
 
     # Check if Official Channel Force-Join is active for non-admin users
     chan_cfg = await db.get_official_channel()
-    if u and not is_admin(u.id) and chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and bot is not None:
+    if u and chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and bot is not None and not await is_admin(u.id):
         joined = await check_user_joined_official_channel(bot, u.id, chan_cfg)
         if not joined:
             prompt_html, join_kb = build_channel_join_prompt(chan_cfg)
@@ -690,6 +685,7 @@ async def idle_fallback(message: Message, state: FSMContext | None = None) -> No
 from core import admin_panel as _admin_panel
 
 register_back(_admin_panel.AdminSG.search_user, _admin_panel._back_to_admin_dashboard)
+register_back(_admin_panel.AdminSG.change_admin, _admin_panel._back_to_admin_dashboard)
 register_back(_admin_panel.AdminSG.broadcast_compose, _admin_panel._back_to_admin_dashboard)
 register_back(_admin_panel.AdminSG.reply_ticket, _admin_panel._back_to_admin_dashboard)
 register_back(_admin_panel.AdminSG.set_official_channel, _admin_panel._back_to_admin_dashboard)

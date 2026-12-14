@@ -62,10 +62,7 @@ CENSORSHIP_CENSORED = "censored"
 
 UNCENSORED_MIRRORS: tuple[str, ...] = ()
 
-CENSORED_MIRRORS: tuple[str, ...] = (
-    "https://www.uptvs.com",
-    "https://www.doostihaa.com",
-)
+CENSORED_MIRRORS: tuple[str, ...] = ()
 
 DEFAULT_PERSIAN_MIRRORS: tuple[str, ...] = UNCENSORED_MIRRORS + CENSORED_MIRRORS
 # Retain adapters for diagnostics/explicit configuration; never probe these in default user jobs.
@@ -80,6 +77,8 @@ DISABLED_DEFAULT_PORTALS = {
     "film2serial.ir": "TLS certificate expired (container probe 2026-12-11)",
     "hexdownload.co": "301 to hexdl.com; HTTP 200 Bot Verification requires reCAPTCHA even with Chrome TLS (container probe 2026-12-11)",
     "hexdl.com": "HTTP 200 Bot Verification requires reCAPTCHA (container probe 2026-12-11)",
+    "upera.uptv.ir": "403 HTML: broken Uptvs mirror host (live audit); never return its links as download options",
+    "upera.tv": "403 HTML: broken Uptvs mirror host (live audit); never return its links as download options",
     "zardfilm.in": "Public catalog; sampled foreign details HTTP 451, Iranian download redirects unavailable (container probe 2026-12-11)",
 }
 
@@ -650,7 +649,8 @@ def is_title_complete(
     """Return True iff standalone movie `(0, 0)` is watched OR every season of a series/anime is complete."""
     if not seasons:
         return (0, 0) in watched_set
-    return all(is_season_complete(watched_set, seasons, s) for s in range(1, len(seasons) + 1))
+    return any(seasons) and all(is_season_complete(watched_set, seasons, s)
+                                for s, count in enumerate(seasons, 1) if count)
 
 
 def next_unwatched_episode(
@@ -1381,8 +1381,16 @@ def sort_sources(sources: Iterable[MediaSource]) -> list[MediaSource]:
     )
 
 
+def valid_selection(item: TitleItem, season: int, episode: int) -> bool:
+    if item.is_movie:
+        return (season, episode) == (0, 0)
+    return 1 <= season <= len(item.seasons) and 1 <= episode <= item.seasons[season - 1]
+
+
 def select_episode_sources(item: TitleItem, season: int, episode: int) -> list[MediaSource]:
     """Return sorted direct downloadable media sources for `(season, episode)` (or movie `(0, 0)`)."""
+    if not valid_selection(item, season, episode):
+        return []
     direct = [s for s in item.sources if s.is_direct_media and _source_matches_title(s, item)]
     if not direct:
         return []
@@ -1558,7 +1566,7 @@ def parse_tvmaze_show_episodes(payload: object) -> tuple[int, ...]:
     if not by_season:
         return ()
     max_s = max(by_season)
-    return tuple(len(by_season.get(s, ())) for s in range(1, max_s + 1) if len(by_season.get(s, ())) > 0)
+    return tuple(max(by_season.get(s, ()), default=0) for s in range(1, max_s + 1))
 
 
 def _optimize_imdb_poster(url: str) -> str:
@@ -3282,8 +3290,10 @@ def filter_titles(
     kind: str | None = None,
     censorship: str | None = None,
     include_unknown_versions: bool = False,
+    min_rating: int | None = None,
+    anime_attr: str | None = None,
 ) -> list[TitleItem]:
-    """Filter `TitleItem` records by combined `kind` + `genre` (18 genres incl. Iranian/Anime) + `year_spec`/`min_year` + `censorship`."""
+    """Combine catalogue filters, excluding unknown scores or episode counts when required."""
     kind_target = ""
     if kind:
         k_low = normalize_text(kind)
@@ -3311,6 +3321,22 @@ def filter_titles(
     for it in items:
         if kind_target and it.kind != kind_target:
             continue
+        if min_rating is not None:
+            score = to_ascii_digits(str(it.imdb_rating)).strip().replace('٫', '.').replace(',', '.')
+            match = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:/\s*10)?', score)
+            if not match or not min_rating <= float(match[1]) <= 10:
+                continue
+        if anime_attr:
+            if it.kind != "انیمه" or not it.seasons:
+                continue
+            episodes = sum(it.seasons)
+            if not {
+                "short": 1 <= episodes <= 12 and min(it.seasons) > 0,
+                "medium": 13 <= episodes <= 26 and min(it.seasons) > 0,
+                "long": episodes >= 27,
+                "multi": len(it.seasons) >= 2,
+            }.get(anime_attr, False):
+                continue
         if is_iranian_filter and not _is_iranian_title(it):
             continue
         if is_anime_genre:
@@ -3758,8 +3784,9 @@ async def fetch_tvmaze_seasons(*, tvmaze_id: int = 0, imdb_id: str = "", title_e
         hits = await fetch_tvmaze_search(title_en)
         if hits:
             norm_t = normalize_text(title_en)
-            best = next((h for h in hits if normalize_text(h.title_en) == norm_t), hits[0])
-            show_id = best.tvmaze_id
+            best = next((h for h in hits if normalize_text(h.title_en) == norm_t
+                         and (not imdb_id or h.imdb_id == imdb_id)), None)
+            show_id = best.tvmaze_id if best else 0
 
     if show_id <= 0:
         return (), "", "", ""
@@ -3977,18 +4004,16 @@ async def search_persian_mirrors(
     if isinstance(cached, list):
         return [dict(h) for h in cached]
 
-    per_portal_timeout = max(1.2, min(3.0, float(race_deadline_s)))
-
     async def _one(base: str) -> list[dict]:
         search_url = build_mirror_search_url(base, q)
-        page = await _fetch_html(search_url, timeout_s=per_portal_timeout)
+        page = await _fetch_html(search_url, timeout_s=min(3.0, race_deadline_s))
         hits = await _parse_html(parse_persian_search_results_html, page, base) if page else []
         # Only relevant hits may shorten the race. Unrelated sidebar cards used
         # to cancel slower providers and then get filtered to an empty result.
         return [hit for hit in hits if _mirror_hit_matches_query(hit, q, prefer_anime=prefer_anime)
                 and (expected is None or _matches_title(expected, hit))]
 
-    batches = await _race_results({m: _one(m) for m in mirrors}, timeout=race_deadline_s, grace=0.15)
+    batches = await _race_results({m: _one(m) for m in mirrors}, timeout=race_deadline_s)
 
     merged: list[dict] = []
     seen: set[str] = set()
@@ -4278,6 +4303,8 @@ async def fetch_trending_page(
     page: int = 1,
     per_page: int = 8,
     force_refresh: bool = False,
+    min_rating: int | None = None,
+    anime_attr: str | None = None,
 ) -> tuple[list[TitleItem], int]:
     """Return `(page_items, total_matching)` from the fresh deduplicated SWR trending pool (`< 0.05s` warm)."""
     pool_key = f"trending:pool:{','.join(get_persian_mirrors()[:6])}"
@@ -4310,6 +4337,8 @@ async def fetch_trending_page(
         kind=kind,
         censorship=censorship,
         include_unknown_versions=True,
+        min_rating=min_rating,
+        anime_attr=anime_attr,
     )
     eff_per_page = max(1, int(per_page))
     total = len(filtered)
@@ -4611,7 +4640,11 @@ async def search_titles(
     if is_anime_query and not is_host_on_cooldown("https://api.jikan.moe/v4/anime"):
         meta_tasks["jikan"] = asyncio.create_task(fetch_jikan_anime(en_query))
 
-    completed_meta = await _race_results(meta_tasks, timeout=max(0.01, deadline - loop.time()), grace=0.12)
+    budgets = {"imdb": 1.2, "tvm": 1.5, "kitsu": 2.0, "jikan": 2.6, "mirrors": 3.4}
+    remaining = max(0.01, deadline - loop.time())
+    batches = await asyncio.gather(*(asyncio.wait_for(task, min(remaining, budgets[name]))
+                                     for name, task in meta_tasks.items()), return_exceptions=True)
+    completed_meta = dict(zip(meta_tasks, batches))
 
     def _task_list(name: str) -> list:
         result = completed_meta.get(name)
@@ -4791,7 +4824,12 @@ def _is_media_header(head: bytes) -> bool:
     )
 
 
-async def verify_media_source(source: MediaSource, *, timeout_s: float = 4.0) -> MediaSource | None:
+def _media_mime(value: str) -> bool:
+    mime = value.partition(';')[0].strip().lower()
+    return mime.startswith('video/') or mime in {'application/octet-stream', 'application/x-matroska', 'application/mp4'}
+
+
+async def verify_media_source(source: MediaSource, *, timeout_s: float = 4.0, fresh: bool = False) -> MediaSource | None:
     """Read 32 real media bytes and an exact HTTP size; never trust a portal's size label.
 
     Redirects are checked before following, TLS stays verified, and even servers ignoring
@@ -4799,7 +4837,7 @@ async def verify_media_source(source: MediaSource, *, timeout_s: float = 4.0) ->
     """
     cache_key = f"verified_media:v2:{source.title_key}:{source.season}:{source.episode}:{source.page_url}:{source.url}"
     cached = _ttl_cache_get(cache_key)
-    if isinstance(cached, int):
+    if not fresh and isinstance(cached, int):
         return _with_verified_size(source, cached) if cached else None
 
     async def probe() -> int:
@@ -4822,7 +4860,7 @@ async def verify_media_source(source: MediaSource, *, timeout_s: float = 4.0) ->
                     if response.status not in (200, 206):
                         raise ValueError(f"Movie binary probe HTTP {response.status}")
                     ctype = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
-                    if ctype.startswith("text/") or ctype in ("application/xhtml+xml", "application/json"):
+                    if not _media_mime(ctype):
                         raise ValueError(f"Movie source is not binary media: {ctype}")
                     if response.headers.get("Content-Encoding", "identity").lower() != "identity":
                         raise ValueError("Encoded movie response has no exact decoded size")
@@ -5013,7 +5051,7 @@ async def enrich_title(item: TitleItem, *, censorship: str = "", include_sizes: 
             return
         if mp_res.get("sources"):
             sources.extend(replace(s, title_key=_title_cache_key(item)) for s in mp_res["sources"]
-                           if _source_matches_title(s, item))
+                           if _source_matches_title(s, item) and download_source_enabled(s))
         if mp_res.get("plot_fa") and not plot_fa:
             plot_fa = mp_res["plot_fa"]
         if mp_res.get("imdb_rating") and not imdb_rating:
@@ -5111,12 +5149,26 @@ async def enrich_title(item: TitleItem, *, censorship: str = "", include_sizes: 
                                            if _source_matches_title(replace(s, title_key=""), enriched)))
 
 
-async def _fetch_and_parse_mirror_page(page_url: str, *, expected: TitleItem | None = None) -> dict | None:
+async def refresh_release(item: TitleItem, old: MediaSource) -> MediaSource | None:
+    """Refresh a previously delivered legacy release without switching versions."""
+    if not old.page_url or not valid_selection(item, old.season, old.episode):
+        return None
+    page = await _fetch_and_parse_mirror_page(old.page_url, expected=item, fresh=True)
+    for row in (page or {}).get('sources', []):
+        if (row.season, row.episode, row.quality, row.effective_censorship, row.audio_tag) != (
+                old.season, old.episode, old.quality, old.effective_censorship, old.audio_tag):
+            continue
+        if row.url != old.url and row.is_direct_media and row.page_url == old.page_url:
+            return row
+    return None
+
+
+async def _fetch_and_parse_mirror_page(page_url: str, *, expected: TitleItem | None = None, fresh: bool = False) -> dict | None:
     if not is_public_http_url(page_url, require_tld=True) or not download_portal_enabled(page_url):
         return None
     cache_key = f"mpage:v2:{_title_cache_key(expected) if expected else 'unbound'}:{page_url}"
     cached = _ttl_cache_get(cache_key)
-    if isinstance(cached, dict):
+    if not fresh and isinstance(cached, dict):
         return {**cached, "sources": list(cached.get("sources", []))}
     page_html = await _fetch_html(page_url, timeout_s=4.0)
     if not page_html:
@@ -5127,7 +5179,7 @@ async def _fetch_and_parse_mirror_page(page_url: str, *, expected: TitleItem | N
             _record_provider_failure(page_url, "Detail page title/ID does not match the requested title; releases rejected")
             return None
         parsed["sources"] = [replace(s, title_key=_title_cache_key(expected)) for s in parsed.get("sources", [])
-                             if _source_matches_title(s, expected)]
+                             if _source_matches_title(s, expected) and download_source_enabled(s)]
     if not any(source.is_direct_media for source in parsed.get("sources", [])):
         access = parsed.get("access_status") or "no_public_links"
         _record_provider_failure(page_url, f"HTTP 200 metadata page; {access}; no public direct media links exposed")
@@ -5246,14 +5298,18 @@ async def probe_and_download_media(
                 if resp.status != 200:
                     return None, 0, "error"
                 ctype = (resp.headers.get("Content-Type") or "").lower()
-                if "text/html" in ctype or "application/xhtml" in ctype:
+                if not _media_mime(ctype):
                     return None, 0, "html_page"
                 clen = int(resp.headers.get("Content-Length") or 0)
                 if clen > max_bytes:
                     return None, clen, "too_large"
 
-                written = 0
+                prefix = await resp.content.readexactly(32)
+                if not _is_media_header(prefix) or len(prefix) > max_bytes:
+                    return None, 0, "error"
+                written = len(prefix)
                 with target.open("wb") as fout:
+                    fout.write(prefix)
                     async for chunk in resp.content.iter_chunked(1024 * 1024):
                         if not chunk:
                             continue
@@ -5263,11 +5319,13 @@ async def probe_and_download_media(
                             target.unlink(missing_ok=True)
                             return None, written, "too_large"
                         fout.write(chunk)
-                if written <= 0:
+                from utils.media_probe import probe_media
+                info = await asyncio.to_thread(probe_media, target)
+                if (clen and written != clen) or not info or not info.has_video or info.duration <= 0:
                     target.unlink(missing_ok=True)
                     return None, 0, "error"
                 return target, written, "ok"
     except Exception as exc:
-        log.warning("movies direct media download failed (%s): %s", url, exc)
+        log.warning("Movie download failed (%s): %s", _host_key(url), type(exc).__name__)
         target.unlink(missing_ok=True)
         return None, 0, "error"

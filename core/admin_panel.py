@@ -8,7 +8,7 @@ Features:
   5. Queues (`adm:queues`, `adm:mreqs`, `adm:mreq:<id>:done|rej`, `adm:tix`, `adm:tix:<id>`, `adm:treply:<id>`): 1-tap Movie Request resolve + user notification, and Support Ticket detail + inline reply + guarded `safe_copy_btn` `/reply`.
 
 Strict invariants:
-  - Strictly gated via `core.handlers.is_admin(uid)` on every command, message, and callback.
+  - Owner-only by default. Queue actions explicitly allow operational admins.
   - Strictly neutral inline buttons (`style=None`), `adm:` callback prefix, `callback_data <= 64` UTF-8 bytes.
   - All `CopyTextButton` created exclusively via `utils.bot_ui.safe_copy_btn()`.
   - BiDi-safe, non-nested `<blockquote>` glass cards.
@@ -25,12 +25,13 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
+from core import admin_auth
 from core.config import TEMP_DIR, settings
 from core.emoji_helper import emoji
 from core.keyboards import MENU_TEXTS
 from core.middlewares import clear_channel_cache, clear_maintenance_cache
 from database import db
-from utils.bot_ui import glass_box, safe_copy_btn, step_card
+from utils.bot_ui import bidi_safe, glass_box, safe_copy_btn, step_card
 from utils.sys_health import format_health_html
 from utils.temp_cleaner import clean_once, enforce_disk_watermark
 
@@ -38,10 +39,12 @@ log = logging.getLogger("chanteh.admin")
 router = Router(name="admin_panel")
 
 UNAUTHORIZED_ALERT = "دسترسی غیرمجاز"
+OWNER_ONLY = "این بخش فقط در دسترس مالک اصلی است. لطفاً از پنل ادمین کمکی استفاده کنید."
 BROADCAST_DELAY_SECONDS = 0.05
 
 
 class AdminSG(StatesGroup):
+    change_admin = State()
     search_user = State()
     broadcast_compose = State()
     reply_ticket = State()
@@ -49,12 +52,6 @@ class AdminSG(StatesGroup):
 
 
 # ---------- Gatekeeper & Safe Helpers ----------
-
-
-def _is_admin(user_id: int | None) -> bool:
-    from core import handlers as core_handlers
-
-    return core_handlers.is_admin(user_id)
 
 
 def _uid_from(obj: Message | CallbackQuery) -> int:
@@ -93,11 +90,28 @@ async def _get_data_safe(state: FSMContext | None) -> dict:
         return {}
 
 
-async def _guard_callback(call: CallbackQuery) -> bool:
-    if not _is_admin(_uid_from(call)):
-        await call.answer(UNAUTHORIZED_ALERT, show_alert=True)
+async def _guard_callback(call: CallbackQuery, *, operational: bool = False) -> bool:
+    uid = _uid_from(call)
+    if getattr(getattr(call.message, 'chat', None), 'type', 'private') != 'private':
+        await call.answer('پنل مدیریت را در گفت‌وگوی خصوصی ربات باز کنید.', show_alert=True)
         return False
-    return True
+    if admin_auth.is_owner(uid):
+        return True
+    member = await admin_auth.is_admin(uid)
+    if member and operational:
+        return True
+    await call.answer(OWNER_ONLY if member else UNAUTHORIZED_ALERT, show_alert=True)
+    return False
+
+
+async def _guard_input(message: Message, state: FSMContext, *, operational: bool = False) -> bool:
+    uid = _uid_from(message)
+    if getattr(getattr(message, 'chat', None), 'type', 'private') == 'private':
+        if admin_auth.is_owner(uid) or (operational and await admin_auth.is_admin(uid)):
+            return True
+    await _clear_state_safe(state)
+    await message.answer(step_card('🔒', 'دسترسی محدود', [UNAUTHORIZED_ALERT if operational else OWNER_ONLY]), parse_mode='HTML')
+    return False
 
 
 def _not_menu_or_cmd(msg: Message) -> bool:
@@ -197,6 +211,7 @@ def dashboard_kb(maintenance: bool) -> InlineKeyboardMarkup:
     maint_lbl = f"🔧 حالت تعمیر: {'روشن' if maintenance else 'خاموش'}"
     return InlineKeyboardMarkup(
         inline_keyboard=[
+            [InlineKeyboardButton(text="👥 مدیریت ادمین‌ها", callback_data="adm:admins")],
             [
                 InlineKeyboardButton(text="👥 مدیریت کاربران", callback_data="adm:users"),
                 InlineKeyboardButton(text="📢 ارسال همگانی", callback_data="adm:bc"),
@@ -217,7 +232,7 @@ def dashboard_kb(maintenance: bool) -> InlineKeyboardMarkup:
     )
 
 
-def users_list_kb(users: list[dict], *, show_retry_search: bool = False) -> InlineKeyboardMarkup:
+def users_list_kb(users: list[dict], *, show_retry_search: bool = False, protected=()) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(
@@ -227,7 +242,7 @@ def users_list_kb(users: list[dict], *, show_retry_search: bool = False) -> Inli
         ]
     ]
     for u in users[:10]:
-        badge = "🚫" if u.get("is_banned") else ("🛡️" if _is_admin(u.get("user_id")) else "👤")
+        badge = "🚫" if u.get("is_banned") else ("🛡️" if u.get("user_id") in protected else "👤")
         lbl = f"{badge} {_fmt_user_label(u)} · {u['user_id']}"[:52]
         rows.append([InlineKeyboardButton(text=lbl, callback_data=f"adm:u:{u['user_id']}")])
     rows.append(
@@ -239,9 +254,9 @@ def users_list_kb(users: list[dict], *, show_retry_search: bool = False) -> Inli
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def user_detail_kb(user_id: int, *, is_banned: bool) -> InlineKeyboardMarkup:
+def user_detail_kb(user_id: int, *, is_banned: bool, protected: bool = False) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
-    if not _is_admin(user_id):
+    if not protected and not admin_auth.is_owner(user_id):
         if is_banned:
             rows.append([InlineKeyboardButton(text="✅ رفع مسدودیت (Unban)", callback_data=f"adm:unban:{user_id}")])
         else:
@@ -346,15 +361,16 @@ def tickets_list_kb(tickets: list[dict]) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def ticket_detail_kb(ticket: dict) -> InlineKeyboardMarkup:
+def ticket_detail_kb(ticket: dict, *, owner: bool = False) -> InlineKeyboardMarkup:
     tid = ticket["id"]
     uid = ticket["user_id"]
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(text="💬 پاسخ سریع", callback_data=f"adm:treply:{tid}"),
-            InlineKeyboardButton(text="👤 پروفایل کاربر", callback_data=f"adm:u:{uid}"),
         ]
     ]
+    if owner:
+        rows[0].append(InlineKeyboardButton(text="👤 پروفایل کاربر", callback_data=f"adm:u:{uid}"))
     cp = safe_copy_btn(f"📋 کپی دستور /reply {tid}", f"/reply {tid} ")
     if cp is not None:
         rows.append([cp])
@@ -370,7 +386,16 @@ def ticket_detail_kb(ticket: dict) -> InlineKeyboardMarkup:
 # ---------- 1. Main Dashboard Rendering ----------
 
 
-async def _build_dashboard_view(*, banner: str = "") -> tuple[str, InlineKeyboardMarkup]:
+async def _build_dashboard_view(*, banner: str = "", owner: bool = True) -> tuple[str, InlineKeyboardMarkup]:
+    if not owner:
+        stats = await db.admin_basic_counts()
+        text = step_card('📊', 'پنل مدیریت چنته · ادمین کمکی', [
+            f"کاربران: <code>{stats['users']}</code> · فعال امروز: <code>{stats['active_today']}</code>",
+            f"تیکت‌های باز: <code>{stats['open_tickets']}</code> · درخواست‌های آرشیو: <code>{stats['open_movie_requests']}</code>",
+        ])
+        kb = queues_kb(stats['open_tickets'], stats['open_movie_requests'])
+        kb.inline_keyboard[-1] = [InlineKeyboardButton(text='🔄 به‌روزرسانی آمار', callback_data='adm:home')]
+        return bidi_safe(text), kb
     counts, health_html = await asyncio.gather(
         db.admin_dashboard_counts(),
         asyncio.to_thread(format_health_html),
@@ -395,27 +420,88 @@ async def _build_dashboard_view(*, banner: str = "") -> tuple[str, InlineKeyboar
             f"🔧 <b>حالت تعمیر:</b> {maint_badge}",
         ]
     )
-    text = f"{emoji('admin')}  <b>پنل مدیریت چنته</b>\n\n" + glass_box(top_lines) + "\n\n" + glass_box([health_html])
+    text = f"{emoji('admin')}  <b>پنل مدیریت چنته · مالک اصلی</b>\n\n" + glass_box(top_lines) + "\n\n" + glass_box([health_html])
     return text, dashboard_kb(bool(counts["maintenance"]))
 
 
 async def open_admin_dashboard(message: Message, state: FSMContext | None = None) -> None:
     """Entry point for hidden `/admin` command (backwards-compatible when `state` is omitted)."""
-    if not message.from_user or not _is_admin(message.from_user.id):
+    if getattr(getattr(message, 'chat', None), 'type', 'private') != 'private' or not await admin_auth.is_admin(_uid_from(message)):
         return  # hidden: silently ignore non-admins
     await _clear_state_safe(state)
-    text, kb = await _build_dashboard_view()
+    text, kb = await _build_dashboard_view(owner=admin_auth.is_owner(_uid_from(message)))
     await message.answer(text, reply_markup=kb, parse_mode="HTML")
 
 
 @router.callback_query(F.data == "adm:home")
 async def cb_admin_home(call: CallbackQuery, state: FSMContext | None = None) -> None:
-    if not await _guard_callback(call):
+    if not await _guard_callback(call, operational=True):
         return
     await _clear_state_safe(state)
     await call.answer()
-    text, kb = await _build_dashboard_view()
+    text, kb = await _build_dashboard_view(owner=admin_auth.is_owner(_uid_from(call)))
     await _render_message(call.message, text, reply_markup=kb, edit=True)
+
+
+async def _render_admins(msg, *, page=0, banner='', edit=True):
+    ids = [uid for uid in await admin_auth.admin_ids() if not admin_auth.is_owner(uid)]
+    page = min(max(0, page), max(0, (len(ids) - 1) // 40))
+    lines = [banner] if banner else []
+    lines.extend([f'مالک اصلی: <code>{settings.admin_id}</code>', f'ادمین‌های کمکی: {len(ids)}'])
+    lines.extend(f'• <code>{uid}</code>' for uid in ids[page * 40:(page + 1) * 40])
+    rows = [
+        [InlineKeyboardButton(text='➕ افزودن ادمین کمکی', callback_data='adm:admins:add')],
+        [InlineKeyboardButton(text='➖ حذف ادمین کمکی', callback_data='adm:admins:remove')],
+        [InlineKeyboardButton(text='📋 لیست ادمین‌ها', callback_data='adm:admins:0')],
+    ]
+    if len(ids) > 40:
+        rows.append([InlineKeyboardButton(text=label, callback_data=f'adm:admins:{target}')
+                     for target, label in ((page - 1, 'قبلی'), (page + 1, 'بعدی')) if 0 <= target * 40 < len(ids)])
+    rows.append([InlineKeyboardButton(text='🔙 بازگشت', callback_data='adm:home')])
+    await _render_message(msg, bidi_safe(step_card('👥', 'مدیریت ادمین‌ها', lines)),
+                          reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), edit=edit)
+
+
+@router.callback_query(F.data == 'adm:admins')
+@router.callback_query(F.data.startswith('adm:admins:'))
+async def cb_admin_roles(call: CallbackQuery, state: FSMContext) -> None:
+    if not await _guard_callback(call):
+        return
+    await call.answer()
+    await state.clear()
+    action = call.data.split(':')[-1]
+    if action not in ('add', 'remove'):
+        await _render_admins(call.message, page=int(action) if action.isdecimal() else 0)
+        return
+    await state.update_data(admin_action=action)
+    await state.set_state(AdminSG.change_admin)
+    label = 'افزودن' if action == 'add' else 'حذف'
+    await _render_message(call.message, step_card('👤', f'{label} ادمین کمکی', [
+        'شناسهٔ عددی کاربر تلگرام را بفرستید. نام کاربری پذیرفته نمی‌شود.',
+        'ادمین کمکی فقط به آمار پایه، تیکت‌ها و درخواست‌های آرشیو دسترسی دارد.',
+    ]), reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text='🔙 بازگشت', callback_data='adm:admins')]]))
+
+
+@router.message(AdminSG.change_admin, _not_menu_or_cmd)
+async def msg_admin_roles(message: Message, state: FSMContext) -> None:
+    if not await _guard_input(message, state):
+        return
+    action = (await state.get_data()).get('admin_action')
+    uid = admin_auth.parse_user_id(message.text or '')
+    if not uid or admin_auth.is_owner(uid):
+        await message.answer(step_card('⚠️', 'شناسه نامعتبر', ['شناسهٔ عددی مثبت کاربری غیر از مالک اصلی را بفرستید.']), parse_mode='HTML')
+        return
+    await state.clear()
+    if action not in ('add', 'remove'):
+        return
+    add = action == 'add'
+    changed = await admin_auth.set_sub_admin(uid, add)
+    if add:
+        note = 'اضافه شد' if changed else 'از قبل ادمین کمکی بود'
+    else:
+        note = 'حذف شد' if changed else 'ادمین کمکی نبود'
+    await _render_admins(message, banner=f'کاربر <code>{uid}</code> {note}.', edit=False)
 
 
 # ---------- 2. User Management ----------
@@ -466,7 +552,7 @@ async def _render_users_list(
     await _render_message(
         msg,
         step_card("👥", title, lines),
-        reply_markup=users_list_kb(users, show_retry_search=bool(query)),
+        reply_markup=users_list_kb(users, show_retry_search=bool(query), protected=await admin_auth.admin_ids()),
         edit=edit,
     )
 
@@ -483,7 +569,8 @@ async def _render_user_detail(
         return False
     uname = f"@{html.escape(detail['username'])}" if detail["username"] else "ندارد"
     full_name = html.escape(detail["full_name"] or "—")
-    if _is_admin(user_id):
+    protected = await admin_auth.is_admin(user_id)
+    if protected:
         status_txt = "🛡️ مدیر سیستم (محافظت‌شده)"
     elif detail["is_banned"]:
         status_txt = "🚫 مسدودشده (Banned)"
@@ -504,7 +591,7 @@ async def _render_user_detail(
     await _render_message(
         msg,
         step_card("👤", f"پروفایل کاربر #{user_id}", lines),
-        reply_markup=user_detail_kb(user_id, is_banned=bool(detail["is_banned"])),
+        reply_markup=user_detail_kb(user_id, is_banned=bool(detail["is_banned"]), protected=protected),
         edit=edit,
     )
     return True
@@ -550,7 +637,7 @@ async def cb_admin_user_search(call: CallbackQuery, state: FSMContext | None = N
 
 @router.message(AdminSG.search_user, _not_menu_or_cmd)
 async def msg_admin_user_search(message: Message, state: FSMContext) -> None:
-    if not _is_admin(_uid_from(message)):
+    if not await _guard_input(message, state):
         return
     query = (getattr(message, "text", None) or "").strip()
     if not query:
@@ -590,7 +677,7 @@ async def cb_admin_ban_user(call: CallbackQuery) -> None:
         await call.answer("شناسه کاربر نامعتبر است.", show_alert=True)
         return
     target_uid = int(raw)
-    if _is_admin(target_uid):
+    if await admin_auth.is_admin(target_uid):
         await call.answer("امکان مسدود کردن مدیر سیستم وجود ندارد.", show_alert=True)
         return
     await db.set_banned(target_uid, banned=True)
@@ -621,31 +708,29 @@ async def cb_broadcast_menu(call: CallbackQuery, state: FSMContext | None = None
         return
     await _clear_state_safe(state)
     await call.answer()
-    all_targets, active7_targets = await asyncio.gather(
-        db.admin_list_broadcast_targets(active_days=None),
-        db.admin_list_broadcast_targets(active_days=7),
-    )
+    all_count, active_count = await db.admin_broadcast_counts()
     await _render_message(
         call.message,
         step_card(
             "📢",
             "ارسال همگانی هوشمند",
             [
-                f"◈ <b>همه کاربران غیرمسدود:</b> <code>{len(all_targets)}</code> کاربر",
-                f"⚡ <b>کاربران فعال ۷ روز اخیر:</b> <code>{len(active7_targets)}</code> کاربر",
+                f"◈ <b>همه کاربران غیرمسدود:</b> <code>{all_count}</code> کاربر",
+                f"⚡ <b>کاربران فعال ۷ روز اخیر:</b> <code>{active_count}</code> کاربر",
                 "",
                 "◉ ارسال همگانی از متن، عکس، ویدیو، فایل، صوت، ویس و پیام فورواردشده پشتیبانی می‌کند و پیش از ارسال نهایی، پیش‌نمایش زنده نمایش می‌دهد.",
             ],
             "گروه هدف را انتخاب کنید:",
         ),
-        reply_markup=broadcast_audience_kb(len(all_targets), len(active7_targets)),
+        reply_markup=broadcast_audience_kb(all_count, active_count),
         edit=True,
     )
 
 
 async def _start_broadcast_compose(call: CallbackQuery, state: FSMContext | None, *, active_days: int | None) -> None:
-    targets = await db.admin_list_broadcast_targets(active_days=active_days)
-    if not targets:
+    all_count, active_count = await db.admin_broadcast_counts()
+    target_count = active_count if active_days else all_count
+    if not target_count:
         await call.answer("هیچ گیرنده‌ای در این گروه هدف وجود ندارد.", show_alert=True)
         return
     audience_label = "کاربران فعال ۷ روز اخیر" if active_days else "همه کاربران"
@@ -667,7 +752,7 @@ async def _start_broadcast_compose(call: CallbackQuery, state: FSMContext | None
             "تنظیم پیام همگانی",
             [
                 f"◈ <b>گروه هدف:</b> {audience_label}",
-                f"👥 <b>تعداد گیرندگان:</b> <code>{len(targets)}</code> کاربر",
+                f"👥 <b>تعداد گیرندگان:</b> <code>{target_count}</code> کاربر",
                 "",
                 "◉ پیام خود را ارسال یا فوروارد کنید (متن، عکس، ویدیو، سند، صوت یا پیام صوتی).",
             ],
@@ -694,7 +779,7 @@ async def cb_broadcast_7d(call: CallbackQuery, state: FSMContext | None = None) 
 
 @router.message(AdminSG.broadcast_compose, _not_menu_or_cmd)
 async def msg_broadcast_compose(message: Message, state: FSMContext) -> None:
-    if not _is_admin(_uid_from(message)):
+    if not await _guard_input(message, state):
         return
     kind = _detect_broadcast_kind(message)
     if not kind:
@@ -707,7 +792,8 @@ async def msg_broadcast_compose(message: Message, state: FSMContext) -> None:
     data = await _get_data_safe(state)
     active_days = data.get("bc_active_days")
     audience_label = data.get("bc_audience_label") or ("کاربران فعال ۷ روز اخیر" if active_days else "همه کاربران")
-    targets = await db.admin_list_broadcast_targets(active_days=active_days)
+    all_count, active_count = await db.admin_broadcast_counts()
+    target_count = active_count if active_days else all_count
 
     chat_obj = getattr(message, "chat", None)
     src_chat_id = int(getattr(chat_obj, "id", 0) or _uid_from(message))
@@ -735,7 +821,7 @@ async def msg_broadcast_compose(message: Message, state: FSMContext) -> None:
 
     lines = [
         f"◈ <b>گروه هدف:</b> {audience_label}",
-        f"👥 <b>تعداد گیرندگان:</b> <code>{len(targets)}</code> کاربر",
+        f"👥 <b>تعداد گیرندگان:</b> <code>{target_count}</code> کاربر",
         f"📦 <b>نوع پیام:</b> {kind}",
     ]
     if preview_copied:
@@ -979,11 +1065,11 @@ async def cb_admin_toggle_maintenance(call: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "adm:queues")
 async def cb_admin_queues(call: CallbackQuery, state: FSMContext | None = None) -> None:
-    if not await _guard_callback(call):
+    if not await _guard_callback(call, operational=True):
         return
     await _clear_state_safe(state)
     await call.answer()
-    counts = await db.admin_dashboard_counts()
+    counts = await db.admin_basic_counts()
     await _render_message(
         call.message,
         step_card(
@@ -1024,7 +1110,7 @@ async def _render_movie_requests(msg: Message | None, *, edit: bool = True, bann
 
 @router.callback_query(F.data == "adm:mreqs")
 async def cb_admin_movie_requests(call: CallbackQuery, state: FSMContext | None = None) -> None:
-    if not await _guard_callback(call):
+    if not await _guard_callback(call, operational=True):
         return
     await _clear_state_safe(state)
     await call.answer()
@@ -1033,7 +1119,7 @@ async def cb_admin_movie_requests(call: CallbackQuery, state: FSMContext | None 
 
 @router.callback_query(F.data.startswith("adm:mreq:"))
 async def cb_admin_resolve_movie_request(call: CallbackQuery) -> None:
-    if not await _guard_callback(call):
+    if not await _guard_callback(call, operational=True):
         return
     parts = (call.data or "").split(":")
     if len(parts) != 4 or not parts[2].isdigit() or parts[3] not in ("done", "rej"):
@@ -1043,7 +1129,7 @@ async def cb_admin_resolve_movie_request(call: CallbackQuery) -> None:
     new_status = "done" if parts[3] == "done" else "rejected"
     resolved = await db.admin_resolve_movie_request(req_id, status=new_status)
     if not resolved:
-        await call.answer("این درخواست پیدا نشد.", show_alert=True)
+        await call.answer("این درخواست پیدا نشد یا قبلاً بررسی شده است.", show_alert=True)
         return
 
     await call.answer("درخواست تأیید شد ✅" if new_status == "done" else "درخواست رد شد ❌")
@@ -1103,7 +1189,7 @@ async def _render_tickets_list(msg: Message | None, *, edit: bool = True) -> Non
 
 @router.callback_query(F.data == "adm:tix")
 async def cb_admin_tickets(call: CallbackQuery, state: FSMContext | None = None) -> None:
-    if not await _guard_callback(call):
+    if not await _guard_callback(call, operational=True):
         return
     await _clear_state_safe(state)
     await call.answer()
@@ -1112,7 +1198,7 @@ async def cb_admin_tickets(call: CallbackQuery, state: FSMContext | None = None)
 
 @router.callback_query(F.data.startswith("adm:tix:"))
 async def cb_admin_ticket_detail(call: CallbackQuery, state: FSMContext | None = None) -> None:
-    if not await _guard_callback(call):
+    if not await _guard_callback(call, operational=True):
         return
     await _clear_state_safe(state)
     raw = (call.data or "").split(":", 2)[2]
@@ -1137,14 +1223,14 @@ async def cb_admin_ticket_detail(call: CallbackQuery, state: FSMContext | None =
     await _render_message(
         call.message,
         step_card("🎫", f"جزئیات تیکت پشتیبانی #{ticket['id']}", lines),
-        reply_markup=ticket_detail_kb(ticket),
+        reply_markup=ticket_detail_kb(ticket, owner=admin_auth.is_owner(_uid_from(call))),
         edit=True,
     )
 
 
 @router.callback_query(F.data.startswith("adm:treply:"))
 async def cb_admin_ticket_reply_start(call: CallbackQuery, state: FSMContext | None = None) -> None:
-    if not await _guard_callback(call):
+    if not await _guard_callback(call, operational=True):
         return
     raw = (call.data or "").split(":", 2)[2]
     if not raw.isdigit():
@@ -1184,7 +1270,7 @@ async def cb_admin_ticket_reply_start(call: CallbackQuery, state: FSMContext | N
 
 @router.message(AdminSG.reply_ticket, _not_menu_or_cmd)
 async def msg_admin_ticket_reply(message: Message, state: FSMContext) -> None:
-    if not _is_admin(_uid_from(message)):
+    if not await _guard_input(message, state, operational=True):
         return
     reply_text = (getattr(message, "text", None) or "").strip()
     if not reply_text:
@@ -1206,7 +1292,7 @@ async def msg_admin_ticket_reply(message: Message, state: FSMContext) -> None:
     ticket = await db.ticket_answer(tid, reply_text)
     if not ticket:
         await message.answer(
-            step_card(emoji("error"), "تیکت پیدا نشد", [f"◈ تیکت <code>#{tid}</code> در سیستم وجود ندارد."]),
+            step_card(emoji("error"), "پاسخ ثبت نشد", [f"تیکت <code>#{tid}</code> پیدا نشد یا قبلاً پاسخ گرفته است."]),
             parse_mode="HTML",
         )
         return
@@ -1245,7 +1331,7 @@ async def msg_admin_ticket_reply(message: Message, state: FSMContext) -> None:
 
 
 async def _back_to_admin_dashboard(message: Message, state: FSMContext) -> None:
-    if not _is_admin(_uid_from(message)):
+    if not await admin_auth.is_admin(_uid_from(message)):
         await _clear_state_safe(state)
         return
     await open_admin_dashboard(message, state)
@@ -1383,7 +1469,7 @@ async def cb_admin_channel_set_start(call: CallbackQuery, state: FSMContext | No
 
 @router.message(AdminSG.set_official_channel, _not_menu_or_cmd)
 async def msg_admin_channel_set(message: Message, state: FSMContext) -> None:
-    if not _is_admin(_uid_from(message)):
+    if not await _guard_input(message, state):
         return
     raw = (getattr(message, "text", None) or "").strip()
     if not raw:

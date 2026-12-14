@@ -121,6 +121,9 @@ def _set_admins(monkeypatch, primary: int = 101, all_ids: tuple[int, ...] = (101
         tracker_item_ttl_days=30,
     )
     monkeypatch.setattr(handlers, "settings", ns)
+    from dataclasses import replace
+    from core import config
+    monkeypatch.setattr(config, 'settings', replace(config.settings, admin_id=primary, admin_ids=all_ids))
     monkeypatch.setattr(admin_panel, "settings", ns)
     import core.middlewares as mw
 
@@ -133,11 +136,11 @@ async def test_multi_admin_gating_and_non_admin_denial(tmpdb, monkeypatch):
     await db.upsert_user(500, "regular", "Regular User")
 
     # Multi-admin check + backwards-compat SimpleNamespace without admin_ids
-    assert handlers.is_admin(101)
-    assert handlers.is_admin(202)
-    assert not handlers.is_admin(500)
-    assert not handlers.is_admin(0)
-    assert not handlers.is_admin(None)
+    assert await handlers.is_admin(101)
+    assert await handlers.is_admin(202)
+    assert not await handlers.is_admin(500)
+    assert not await handlers.is_admin(0)
+    assert not await handlers.is_admin(None)
 
     # Non-admin /admin is silently ignored
     non_admin_msg = FakeMsg(500, "/admin")
@@ -194,7 +197,10 @@ async def test_maintenance_mode_toggle_and_middleware_enforcement(tmpdb, monkeyp
     mw = AccessAndThrottleMiddleware(cooldown=0.0)
 
     # Toggle maintenance ON via adm:maint
-    call_on = FakeCall(202, "adm:maint")
+    denied = FakeCall(202, 'adm:maint')
+    await admin_panel.cb_admin_toggle_maintenance(denied)
+    assert denied.alerts == [(admin_panel.OWNER_ONLY, True)] and not await db.is_maintenance_mode()
+    call_on = FakeCall(101, "adm:maint")
     await admin_panel.cb_admin_toggle_maintenance(call_on)
     assert await db.is_maintenance_mode() is True
     assert "روشن" in call_on.alerts[0][0]
@@ -488,6 +494,80 @@ async def test_support_tickets_queue_detail_and_inline_reply(tmpdb, monkeypatch)
     assert "برطرف شد" in updated["answer"]
     assert any(uid == 601 and "برطرف شد" in txt for uid, txt, _ in bot.sent_messages)
     assert "با موفقیت" in m_rep.answers[-1][0]
+
+
+async def test_owner_manages_roles_and_revokes_pending_reply(tmpdb, monkeypatch):
+    _set_admins(monkeypatch)
+    state = FakeState()
+    await admin_panel.cb_admin_roles(FakeCall(101, 'adm:admins:add'), state)
+    for invalid in ('101', '@alice', '-15'):
+        await admin_panel.msg_admin_roles(FakeMsg(101, invalid), state)
+        assert await state.get_state() == admin_panel.AdminSG.change_admin.state
+    await admin_panel.msg_admin_roles(FakeMsg(101, '۳۰۳'), state)
+    assert await handlers.is_admin(303)
+    listing = FakeCall(101, 'adm:admins:0')
+    await admin_panel.cb_admin_roles(listing, state)
+    assert all(str(uid) in listing.message.edits[0][0] for uid in (101, 202, 303))
+    sub = FakeMsg(303, '/admin')
+    await handlers.admin(sub)
+    text, kw = sub.answers[0]
+    assert 'ادمین کمکی' in text and 'SSD' not in text
+    assert {btn.callback_data for row in kw['reply_markup'].inline_keyboard for btn in row} == {'adm:home', 'adm:tix', 'adm:mreqs'}
+    tid = await db.ticket_create(401, 'client', 'question')
+    pending = FakeState()
+    await admin_panel.cb_admin_ticket_reply_start(FakeCall(303, f'adm:treply:{tid}'), pending)
+    await admin_panel.cb_admin_roles(FakeCall(101, 'adm:admins:remove'), state)
+    await admin_panel.msg_admin_roles(FakeMsg(101, '303'), state)
+    await admin_panel.msg_admin_ticket_reply(FakeMsg(303, 'stale'), pending)
+    assert not await handlers.is_admin(303) and (await db.ticket_get(tid))['status'] == 'open'
+    assert await pending.get_state() is None
+
+
+async def test_sub_admin_operations_and_duplicate_resolution(tmpdb, monkeypatch):
+    _set_admins(monkeypatch)
+    tid = await db.ticket_create(404, 'client', 'question')
+    bot = FakeBot()
+    state = FakeState()
+    await admin_panel.cb_admin_ticket_reply_start(FakeCall(202, f'adm:treply:{tid}'), state)
+    await admin_panel.msg_admin_ticket_reply(FakeMsg(202, 'reply', bot=bot), state)
+    assert not await db.ticket_answer(tid, 'duplicate')
+    assert (await db.ticket_get(tid))['answer'] == 'reply'
+    rid = await db.movie_add_request(404, 'Arrival')
+    await admin_panel.cb_admin_resolve_movie_request(FakeCall(202, f'adm:mreq:{rid}:done', bot=bot))
+    await admin_panel.cb_admin_resolve_movie_request(FakeCall(101, f'adm:mreq:{rid}:rej', bot=bot))
+    assert (await db.movie_list_requests(404))[0]['status'] == 'done'
+    assert len(bot.sent_messages) == 2
+
+
+async def test_sub_admin_denied_owner_callbacks_and_fsm(tmpdb, monkeypatch):
+    _set_admins(monkeypatch)
+    for data in ('adm:admins', 'adm:admins:add', 'adm:admins:remove', 'adm:admins:0', 'adm:backup',
+                 'adm:maint', 'adm:sys', 'adm:clean', 'adm:chan:clr', 'adm:chan:set', 'adm:chan:tog',
+                 'adm:users', 'adm:ban:400', 'adm:bc', 'adm:bc:all', 'adm:bc:send'):
+        call = FakeCall(202, data)
+        await admin_panel.router.callback_query.trigger(call, state=FakeState())
+        assert call.alerts == [(admin_panel.OWNER_ONLY, True)], data
+    for fn in (admin_panel.msg_admin_roles, admin_panel.msg_admin_channel_set,
+               admin_panel.msg_admin_user_search, admin_panel.msg_broadcast_compose):
+        state = FakeState()
+        await state.update_data(admin_action='add')
+        msg = FakeMsg(202, '400')
+        await fn(msg, state)
+        assert admin_panel.OWNER_ONLY in msg.answers[0][0]
+    assert not await handlers.is_admin(400)
+
+
+async def test_broadcast_count_matches_audience_without_loading_ids(tmpdb, monkeypatch):
+    _set_admins(monkeypatch)
+    for uid in (401, 402, 403):
+        await db.upsert_user(uid, 'test', 'User')
+    await db.set_banned(401, True)
+    async with db._connect() as conn:
+        await conn.execute("UPDATE users SET last_seen=datetime('now','-8 days') WHERE user_id=402")
+        await conn.commit()
+    assert await db.admin_broadcast_counts() == (2, 1)
+    monkeypatch.setattr(db, 'admin_list_broadcast_targets', None)
+    await admin_panel.cb_broadcast_menu(FakeCall(101, 'adm:bc'), FakeState())
 
 
 def test_admin_keyboards_neutral_style_and_callback_length_invariants():

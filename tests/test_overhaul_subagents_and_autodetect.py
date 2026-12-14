@@ -124,6 +124,9 @@ async def test_section_subagents_and_support_real_sqlite_ticket_pipeline(tmp_pat
     assert "support" in mods and "crypto" in mods and "movies" in mods and "tracker" in mods and "downloader" in mods and "file_fetcher" in mods and "gift" not in mods
 
     monkeypatch.setattr(sp_h, "settings", SimpleNamespace(admin_id=9000, support_username="@ChantehAdmin"))
+    from dataclasses import replace
+    from core import config
+    monkeypatch.setattr(config, 'settings', replace(config.settings, admin_id=9000, admin_ids=(9000,)))
     monkeypatch.setattr(sp_s, "settings", SimpleNamespace(admin_id=9000, support_username="@ChantehAdmin"))
 
     # 1. Open Support -> verify neutral inline buttons + FAQ flow

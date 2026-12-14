@@ -236,16 +236,28 @@ def _detect_cookies_file() -> str:
     return str(default.resolve()) if default.is_file() else ""
 
 
+def valid_user_id(uid: object) -> bool:
+    # Telegram user identifiers have at most 52 significant bits.
+    return type(uid) is int and 0 < uid < 1 << 52
+
+
+def parse_user_id(text: str | None) -> int | None:
+    if not isinstance(text, str):
+        return None
+    digits = text.strip()
+    if len(digits) > 16 or not digits.isdecimal():
+        return None
+    uid = int(digits)
+    return uid if valid_user_id(uid) else None
+
+
 def _parse_admin_ids(single_id: int, raw_list: str | None) -> tuple[int, ...]:
-    ids: list[int] = []
-    if single_id > 0:
-        ids.append(single_id)
-    for part in (raw_list or "").replace(";", ",").replace(" ", ",").split(","):
-        p = part.strip()
-        if p.isdigit():
-            val = int(p)
-            if val > 0 and val not in ids:
-                ids.append(val)
+    if not valid_user_id(single_id):
+        return ()
+    ids = {single_id: None}
+    for part in (raw_list or "").replace(";", " ").replace(",", " ").split():
+        if (uid := parse_user_id(part)) is not None:
+            ids[uid] = None
     return tuple(ids)
 
 
@@ -253,11 +265,11 @@ def load_settings() -> Settings:
     support = (os.getenv("SUPPORT_USERNAME") or "").strip()
     if support and not support.startswith("@"):
         support = "@" + support
-    primary_admin = _int(os.getenv("ADMIN_ID"))
+    primary_admin = parse_user_id(os.getenv("ADMIN_ID")) or 0
     all_admins = _parse_admin_ids(primary_admin, os.getenv("ADMIN_IDS"))
     return Settings(
         bot_token=(os.getenv("BOT_TOKEN") or "").strip(),
-        admin_id=primary_admin or (all_admins[0] if all_admins else 0),
+        admin_id=primary_admin,
         admin_ids=all_admins,
         support_username=support,
         max_concurrent_jobs=max(1, _int(os.getenv("MAX_CONCURRENT_JOBS"), 2)),
