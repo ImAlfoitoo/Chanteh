@@ -33,15 +33,17 @@ def test_main_menu():
     kb = keyboards.main_menu()
     assert [b.text for b in kb.keyboard[0]] == [keyboards.BTN_TOOLS, keyboards.BTN_CRYPTO]
     assert [b.text for b in kb.keyboard[1]] == [keyboards.BTN_SUPPORT, keyboards.BTN_MOVIES]
-    assert [b.text for b in kb.keyboard[2]] == [keyboards.BTN_TRACKER]
+    assert len(kb.keyboard) == 2
 
 
 def test_tools_menu_two_columns_all_tools():
     rows = keyboards.tools_menu().keyboard
     assert all(len(r) == 2 for r in rows[:-1])
     texts = [b.text for r in rows for b in r]
-    assert len(keyboards.TOOL_LABELS) == 12
-    assert {"sticker_maker", "website_host"} <= set(keyboards.TOOL_LABELS)
+    assert len(keyboards.TOOL_LABELS) == 10
+    assert set(keyboards.NESTED_LABELS) == {"sticker_maker", "website_host"}
+    assert set(keyboards.NESTED_LABELS.values()).isdisjoint(texts)
+    assert set(keyboards.NESTED_LABELS.values()) <= keyboards.MENU_TEXTS
     assert keyboards.BTN_CRYPTO not in texts
     for label in keyboards.TOOL_LABELS.values():
         assert label in texts

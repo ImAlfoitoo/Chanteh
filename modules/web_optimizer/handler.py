@@ -113,9 +113,8 @@ def _dashboard_text(preset: str, max_width: int, batch_mode: bool, batch_count: 
             "<b>کدهای وب و رسانه:</b> مینیفای امن <code>HTML / CSS / JS / SVG / JSON / XML</code> + PDF و ویدیو با <code>FastStart</code> و گزارش سرعت 4G و 3G",
         ],
         "سقف هر فایل ورودی ۲۰MB (حالت دسته‌ای تا ۲۰ فایل در یک بسته ZIP همراه با تگ‌های HTML؛ بسته‌های بزرگ‌تر از ۴۹MB تا ۵۰۰MB خودکار بخش‌بندی می‌شوند).",
-        "یک عکس یا فایل سایت بفرستید:",
-        breadcrumb="🏠 منو › 🧰 ابزارها › ⚡ بهینه‌ساز وب",
-        send_now="یک عکس یا فایل سایت را بفرستید؛ تغییر اندازه و نوع خروجی در دکمه‌های پایین اختیاری است",
+        "در صورت نیاز، ابتدا اندازه و نوع خروجی را انتخاب کنید.",
+        send_now="یک عکس یا فایل سایت را بفرستید",
         example="عکس <code>PNG / JPG</code> یا فایل <code>style.css</code> / <code>app.js</code>",
         output="نسخه کم‌حجم‌تر فایل به‌همراه مقایسه حجم قبلی و جدید",
     )
@@ -142,7 +141,7 @@ def _settings_card_text(preset: str, max_width: int, batch_mode: bool, batch_cou
             f"◈ <b>فرمت خروجی تصویر:</b> <code>{html.escape(fmt_name)}</code>",
             f"◉ <b>حداکثر عرض تصویر:</b> <code>{html.escape(w_name)}</code> | <b>حالت:</b> {mode_txt}",
         ],
-        "تنظیمات را انتخاب کرده و عکس یا فایل وب را ارسال کنید:",
+        "با همین تنظیمات عکس یا فایل سایت را بفرستید یا ابتدا تنظیمات را تغییر دهید.",
     )
 
 

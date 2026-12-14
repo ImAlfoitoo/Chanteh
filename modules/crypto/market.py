@@ -11,6 +11,7 @@ import copy
 import json
 import math
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from typing import Any, Awaitable, Callable
 
@@ -27,6 +28,22 @@ IRAN_ITEMS = {"USD": ("price_dollar_rl", "دلار آزاد"), "GOLD18": ("geram
 TTL = 45
 STALE_TTL = 900
 HEADERS = {"User-Agent": "Chanteh/1.0 (public market viewer)", "Accept": "application/json"}
+
+
+class MarketSnapshot(dict):
+    """One immutable-by-convention market payload shared by chat and Mini App.
+
+    It intentionally remains dict-compatible for the existing JSON/API and
+    converter callers while giving new code an explicit snapshot type.
+    """
+
+    @property
+    def fetched_at(self) -> str:
+        return str(self.get("fetched_at") or "")
+
+    @property
+    def status(self) -> str:
+        return str(self.get("status") or "unavailable")
 
 
 def number(value: Any, *, positive: bool = False) -> float | None:
@@ -80,12 +97,50 @@ async def request_json(url: str, params: dict | None = None) -> Any:
     return None
 
 
+async def _fetch_tgju_live() -> dict[str, dict]:
+    """Race TGJU mirrors and prefer the first complete current-market payload."""
+    hosts = ("call1.tgju.org", "call2.tgju.org")
+
+    async def one(host: str) -> dict[str, dict]:
+        data = await request_json(f"https://{host}/ajax.json")
+        rows = data.get("current") if isinstance(data, dict) else None
+        return rows if isinstance(rows, dict) else {}
+
+    tasks = [asyncio.create_task(one(host)) for host in hosts]
+    pending = set(tasks)
+    best: dict[str, dict] = {}
+    try:
+        while pending:
+            done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+            for task in done:
+                try:
+                    rows = task.result()
+                except Exception:
+                    rows = {}
+                if len(rows) > len(best):
+                    best = rows
+                if all(key in rows for key, _ in IRAN_ITEMS.values()):
+                    return rows
+        return best
+    finally:
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
 class MarketFeed:
     """Per-server state: one shared refresh, short negative caching, limited stale data."""
 
     def __init__(self) -> None:
-        self.cache: dict[str, tuple[float, dict]] = {}
+        self.cache: OrderedDict[str, tuple[float, dict]] = OrderedDict()
         self.inflight: dict[str, asyncio.Task] = {}
+        self.cache_max = 256
+
+    def _cache_put(self, key: str, value: dict) -> None:
+        self.cache[key] = (time.monotonic(), value)
+        self.cache.move_to_end(key)
+        while len(self.cache) > self.cache_max:
+            self.cache.popitem(last=False)
 
     async def cached(self, key: str, load: Callable[[], Awaitable[dict]], ttl: int) -> dict:
         cached = self.cache.get(key)
@@ -96,7 +151,7 @@ class MarketFeed:
             async def refresh() -> dict:
                 try:
                     result = await load()
-                    self.cache[key] = (time.monotonic(), result)
+                    self._cache_put(key, result)
                     return result
                 finally:
                     self.inflight.pop(key, None)
@@ -119,50 +174,105 @@ class MarketFeed:
         await asyncio.gather(*tasks, return_exceptions=True)
 
     async def iran(self) -> list[dict]:
+        rows = await _fetch_tgju_live()
         pending = dict(IRAN_ITEMS)
         items = []
-        # These mirrors are reachable independently from Iran and overseas VPSes.
-        for host in ("call1.tgju.org", "call2.tgju.org"):
-            data = await request_json(f"https://{host}/ajax.json")
-            rows = data.get("current") if isinstance(data, dict) else None
-            rows = rows if isinstance(rows, dict) else {}
-            for code, (key, label) in list(pending.items()):
-                row = rows.get(key)
-                if not isinstance(row, dict) or (price := number(row.get("p"), positive=True)) is None:
-                    continue
-                change = number(row.get("dp"))
-                if change is not None and row.get("dt") == "low":
-                    change = -abs(change)
-                items.append(quote(code, label, price / 10, "TGJU", updated=row.get("ts"), change=change, tehran=True, currency="TOMAN"))
-                pending.pop(code)
-            if not pending:
-                break
+        for code, (key, label) in list(pending.items()):
+            row = rows.get(key)
+            if not isinstance(row, dict) or (price := number(row.get("p"), positive=True)) is None:
+                continue
+            change = number(row.get("dp"))
+            if change is not None and row.get("dt") == "low":
+                change = -abs(change)
+            items.append(quote(code, label, price / 10, "TGJU", updated=row.get("ts"), change=change, tehran=True, currency="TOMAN"))
+            pending.pop(code)
         return items
 
     async def tether(self) -> dict | None:
-        data = await request_json("https://apiv2.nobitex.ir/v3/orderbook/USDTIRT")
-        if isinstance(data, dict) and (price := number(data.get("lastTradePrice"), positive=True)):
-            return quote("USDT", "تتر", price / 10, "Nobitex", updated=data.get("lastUpdate"), currency="TOMAN")
-        data = await request_json("https://api.wallex.ir/v1/markets")
-        if isinstance(data, dict):
-            row = (data.get("result") or {}).get("symbols", {}).get("USDTTMN", {})
-            stats = row.get("stats") or {}
-            if price := number(stats.get("lastPrice"), positive=True):
-                # createdAt is the listing date, NOT a quote update timestamp.
-                return quote("USDT", "تتر", price, "Wallex", change=stats.get("24h_ch"), currency="TOMAN")
-        return None
+        async def nobitex():
+            data = await request_json("https://apiv2.nobitex.ir/v3/orderbook/USDTIRT")
+            if isinstance(data, dict) and (price := number(data.get("lastTradePrice"), positive=True)):
+                return quote("USDT", "تتر", price / 10, "Nobitex", updated=data.get("lastUpdate"), currency="TOMAN")
+            return None
+
+        async def wallex():
+            data = await request_json("https://api.wallex.ir/v1/markets")
+            if isinstance(data, dict):
+                row = (data.get("result") or {}).get("symbols", {}).get("USDTTMN", {})
+                stats = row.get("stats") or {}
+                if price := number(stats.get("lastPrice"), positive=True):
+                    # createdAt is the listing date, NOT a quote update timestamp.
+                    return quote("USDT", "تتر", price, "Wallex", change=stats.get("24h_ch"), currency="TOMAN")
+            return None
+
+        tasks = [asyncio.create_task(nobitex()), asyncio.create_task(wallex())]
+        pending = set(tasks)
+        try:
+            while pending:
+                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    try:
+                        result = task.result()
+                    except Exception:
+                        result = None
+                    if result is not None:
+                        return result
+            return None
+        finally:
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
 
     async def crypto(self, *, force: bool = False) -> list[dict]:
+        def valid(rows: list[dict], source: str) -> bool:
+            codes = {row.get("code") for row in rows if isinstance(row, dict)}
+            if source == "CoinGecko":
+                return bool(codes)
+            return len(codes) >= 2 and "USDT" in codes and bool(codes - {"USDT"})
+
+        async def one(source: str):
+            try:
+                async with asyncio.timeout(12):
+                    rows = await trader.quotes(request_json, COINS, source)
+                return source, rows if valid(rows, source) else []
+            except (ValueError, TypeError, KeyError, aiohttp.ClientError, asyncio.TimeoutError):
+                return source, []
+
         async def load():
-            for source in trader.SOURCES:
+            # Let the preferred source win immediately when it is already warm;
+            # otherwise fan out to the full public-provider race after 50ms.
+            primary = trader.SOURCES[0]
+            primary_task = asyncio.create_task(one(primary))
+            done, _ = await asyncio.wait({primary_task}, timeout=0.05)
+            if done:
                 try:
-                    async with asyncio.timeout(12):
-                        rows = await trader.quotes(request_json, COINS, source)
-                except (ValueError, TypeError, KeyError, aiohttp.ClientError, asyncio.TimeoutError):
-                    rows = []
+                    name, rows = primary_task.result()
+                except Exception:
+                    name, rows = primary, []
                 if rows:
-                    return {"coins": rows, "source": source}
-            return {"coins": [], "source": ""}
+                    return {"coins": rows, "source": name}
+            tasks = {primary: primary_task}
+            tasks.update({source: asyncio.create_task(one(source)) for source in trader.SOURCES[1:]})
+            pending = set(tasks.values())
+            try:
+                while pending:
+                    done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                    # Stable source order resolves same-tick provider races.
+                    for source in trader.SOURCES:
+                        task = tasks[source]
+                        if task in done:
+                            try:
+                                name, rows = task.result()
+                            except Exception:
+                                continue
+                            if rows:
+                                return {"coins": rows, "source": name}
+                return {"coins": [], "source": ""}
+            finally:
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+
         if force:
             self.cache.pop("crypto", None)
             self.cache.pop("snapshot", None)
@@ -218,14 +328,15 @@ class MarketFeed:
                                     "usdt_usd_updated_at": peg["updated_at"]} if rate and peg else None
             changes = [q["change_24h"] for q in coins if q["code"] != "USDT" and q["change_24h"] is not None and not q["stale"]]
             up, down = sum(c > 0 for c in changes), sum(c < 0 for c in changes)
-            return {"version": 2, "section": "market", "fetched_at": iso_now(), "refresh_after_seconds": TTL,
-                    "primary_source": "OKX", "trader_source": coins[0]["source"] if coins else None,
+            trader_source = coins[0]["source"] if coins else None
+            return MarketSnapshot({"version": 2, "section": "market", "fetched_at": iso_now(), "refresh_after_seconds": TTL,
+                    "primary_source": trader_source, "trader_source": trader_source,
                     "status": "ok" if len(everyday) == 4 and all(any(q["code"] == s for q in coins) for s in TOP_COINS) and not any(q["stale"] for q in everyday + coins) else "partial" if everyday or coins else "unavailable",
                     "everyday": sorted(everyday, key=lambda q: ("USD", "USDT", "GOLD18", "EMAMI").index(q["code"])), "coins": coins,
                     "market": {"direction": "up" if up > down else "down" if down > up else "mixed" if changes else "unavailable",
                                "advancing": up, "declining": down, "sample_size": len(changes)},
                     "sentiment": sentiment if isinstance(sentiment, dict) else {"value": None},
-                    "notice": "نرخ‌ها آخرین قیمت اعلامی منابع هستند؛ زمان هر نرخ را بررسی کنید."}
+                    "notice": "نرخ‌ها آخرین قیمت اعلامی منابع هستند؛ زمان هر نرخ را بررسی کنید."})
         return await self.cached("snapshot", load, TTL)
 
     async def history(self, symbol: str, days: int, *, source: str = "", force: bool = False) -> dict:

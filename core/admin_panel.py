@@ -1,10 +1,10 @@
 """Full hidden `/admin` management dashboard for Chanteh.
 
 Features:
-  1. Main live dashboard (`/admin` & `adm:home`): users, active today/7d, banned, queues, tracker, movies, maintenance, CPU/RAM/SSD.
+  1. Main live dashboard (`/admin` & `adm:home`): users, active today/7d, banned, queues, movies, maintenance, CPU/RAM/SSD.
   2. User management (`adm:users`, `adm:usearch`, `adm:u:<uid>`, `adm:ban:<uid>`, `adm:unban:<uid>`): recent users, search by ID/@username/name, detail card, 1-tap Ban/Unban with admin-ban protection.
   3. Smart Broadcast (`adm:bc`, `adm:bc:all`, `adm:bc:7d`, `adm:bc:send`, `adm:bc:cancel`): audience picker (all / active 7d), text/media/forwarded compose, live preview + confirm, throttled delivery with `TelegramRetryAfter` & exact sent/blocked/failed report.
-  4. Live System & SSD Dashboard (`adm:sys`, `adm:clean`, `adm:poll`, `adm:maint`): 1-tap `temp/` + watermark + DB cache cleanup, 1-tap Tracker immediate poll, 1-tap Maintenance Mode toggle (with middleware cache invalidation).
+  4. Live System & SSD Dashboard (`adm:sys`, `adm:clean`, `adm:maint`): 1-tap `temp/` + watermark + DB cache cleanup and Maintenance Mode toggle (with middleware cache invalidation).
   5. Queues (`adm:queues`, `adm:mreqs`, `adm:mreq:<id>:done|rej`, `adm:tix`, `adm:tix:<id>`, `adm:treply:<id>`): 1-tap Movie Request resolve + user notification, and Support Ticket detail + inline reply + guarded `safe_copy_btn` `/reply`.
 
 Strict invariants:
@@ -269,13 +269,16 @@ def users_list_kb(users: list[dict], *, show_retry_search: bool = False, protect
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def user_detail_kb(user_id: int, *, is_banned: bool, protected: bool = False) -> InlineKeyboardMarkup:
+def user_detail_kb(user_id: int, *, is_banned: bool, protected: bool = False, viewer_owner: bool = False, is_subadmin: bool = False) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = []
     if not protected and not admin_auth.is_owner(user_id):
         if is_banned:
             rows.append([InlineKeyboardButton(text="✅ رفع مسدودیت (Unban)", callback_data=f"adm:unban:{user_id}")])
         else:
             rows.append([InlineKeyboardButton(text="🚫 مسدود کردن (Ban)", callback_data=f"adm:ban:{user_id}")])
+    if viewer_owner and not admin_auth.is_owner(user_id):
+        role_lbl = "⬇️ حذف از ادمین‌ها" if is_subadmin else "⬆️ ارتقا به ادمین کمکی"
+        rows.append([InlineKeyboardButton(text=role_lbl, callback_data=f"adm:role:{user_id}")])
     if not is_banned:
         rows.append([InlineKeyboardButton(text='✉️ پیام مستقیم به کاربر', callback_data=f'adm:dm:{user_id}')])
     rows.append([InlineKeyboardButton(text='👥 مدیریت ادمین‌ها', callback_data='adm:admins')])
@@ -318,7 +321,6 @@ def system_kb(maintenance: bool) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(text="🧹 پاک‌سازی temp همین الان", callback_data="adm:clean"),
-                InlineKeyboardButton(text="📡 اجرای فوری رصدگر", callback_data="adm:poll"),
             ],
             [
                 InlineKeyboardButton(text="💾 بکاپ فوری دیتابیس", callback_data="adm:backup"),
@@ -414,10 +416,13 @@ async def _build_dashboard_view(*, banner: str = "", owner: bool = True) -> tupl
         kb = queues_kb(stats['open_tickets'], stats['open_movie_requests'])
         kb.inline_keyboard[-1] = [InlineKeyboardButton(text='🔄 به‌روزرسانی آمار', callback_data='adm:home')]
         return bidi_safe(text), kb
-    counts, health_html = await asyncio.gather(
+    counts, health_html, active_chats, all_admins = await asyncio.gather(
         db.admin_dashboard_counts(),
         asyncio.to_thread(format_health_html),
+        db.mandatory_chats(active_only=True),
+        admin_auth.admin_ids(),
     )
+    sub_admins = max(0, len(all_admins) - 1)
     maint_badge = "🔴 روشن (فقط مدیران)" if counts["maintenance"] else "🟢 خاموش (عادی)"
     chan_val = counts.get("official_channel") or ""
     if chan_val:
@@ -431,9 +436,9 @@ async def _build_dashboard_view(*, banner: str = "", owner: bool = True) -> tupl
         [
             f"👥 <b>کاربران:</b> <code>{counts['users']}</code>  |  فعال امروز: <code>{counts['active_today']}</code>  |  ۷ روزه: <code>{counts['active_7d']}</code>",
             f"🎁 <b>دعوت‌های موفق:</b> <code>{counts.get('referrals', 0)}</code>  |  🚫 <b>مسدود:</b> <code>{counts['banned']}</code>  |  🔗 لینک‌ها: <code>{counts['links']}</code>",
+            f"👥 <b>مدیران:</b> مالک + <code>{sub_admins}</code> ادمین کمکی  |  📢 عضویت اجباری فعال: <code>{len(active_chats)}</code> کانال/گروه  |  🗂 کش فایل: <code>{counts['file_cache']}</code>",
             f"📢 <b>کانال رسمی:</b> {chan_badge}",
             f"📥 <b>صف‌ها:</b> تیکت باز <code>{counts['open_tickets']}</code>  |  درخواست فیلم <code>{counts['open_movie_requests']}</code>",
-            f"📡 <b>رصدگر:</b> <code>{counts['tracker_sources']}</code> منبع فعال  |  <code>{counts['tracker_items']}</code> پست",
             f"🎬 <b>فیلم و سریال:</b> <code>{counts['movies_cached']}</code> کش  |  <code>{counts['movies_watched']}</code> دیده‌شده  |  <code>{counts['movies_votes']}</code> رأی",
             f"🔧 <b>حالت تعمیر:</b> {maint_badge}",
         ]
@@ -556,7 +561,7 @@ async def _join_panel(msg, *, edit=True, check=False):
     elif check and all(health):
         lines.append('✅ ربات در همهٔ موارد دسترسی مدیریت دارد.')
     rows.extend([[InlineKeyboardButton(text='➕ افزودن کانال یا گروه', callback_data='adm:join:add'),
-                  InlineKeyboardButton(text='بررسی دسترسی', callback_data='adm:join:check')],
+                  InlineKeyboardButton(text='🧪 تست دسترسی ربات', callback_data='adm:join:check')],
                  [InlineKeyboardButton(text='داشبورد', callback_data='adm:home')]])
     await _render_message(msg, step_card('📢', 'عضویت اجباری', lines),
                           reply_markup=InlineKeyboardMarkup(inline_keyboard=rows), edit=edit)
@@ -597,22 +602,36 @@ async def cb_join(call: CallbackQuery, state: FSMContext):
 async def msg_join(message: Message, state: FSMContext):
     if not await _guard_input(message, state):
         return
-    parts = (message.text or '').split()
-    if not 1 <= len(parts) <= 2 or not re.fullmatch(r'@[A-Za-z0-9_]{4,32}|-[1-9][0-9]{0,15}', parts[0]):
-        await message.answer('نام کاربری با @ یا شناسهٔ منفی گروه و لینک دعوت را بفرستید.')
-        return
-    ref = parts[0]
+    text_all = (message.text or getattr(message, 'caption', None) or '')
+    parts = text_all.split()
+    fwd_chat = getattr(message, 'forward_from_chat', None)
+    chat = None
+    if fwd_chat is not None and getattr(fwd_chat, 'type', '') in ('group', 'supergroup', 'channel'):
+        # Forwarded channel/group post: resolve from the origin chat itself.
+        chat = fwd_chat
+        invite_hint = next((p for p in parts if p.startswith('https://t.me/')), '')
+    else:
+        if not 1 <= len(parts) <= 2 or not re.fullmatch(r'@[A-Za-z0-9_]{4,32}|-[1-9][0-9]{0,15}', parts[0]):
+            await message.answer('نام کاربری با @ یا شناسهٔ منفی گروه و لینک دعوت، یا یک پست از کانال/گروه را فوروارد کنید.')
+            return
+        ref = parts[0]
+        try:
+            chat = await message.bot.get_chat(ref if ref.startswith('@') else int(ref))
+        except Exception:
+            await message.answer('⚠️ دسترسی بررسی عضویت تأیید نشد. شناسه و مدیر بودن ربات را بررسی کنید.')
+            return
+        invite_hint = parts[1] if len(parts) == 2 else ''
     try:
-        chat = await message.bot.get_chat(ref if ref.startswith('@') else int(ref))
         if chat.type not in ('group', 'supergroup', 'channel') or not await _can_verify(message.bot, chat.id):
             raise ValueError
     except Exception:
         await message.answer('⚠️ دسترسی بررسی عضویت تأیید نشد. شناسه و مدیر بودن ربات را بررسی کنید.')
         return
-    url = f'https://t.me/{chat.username}' if chat.username else (parts[1] if len(parts) == 2 else getattr(chat, 'invite_link', None))
+    url = f'https://t.me/{chat.username}' if getattr(chat, 'username', None) else (invite_hint or getattr(chat, 'invite_link', None))
     if not re.fullmatch(r'https://t\.me/(?:\+|joinchat/)?[a-zA-Z0-9_-]+', url or ''):
         await message.answer('شناسهٔ عددی را همراه لینک دعوت معتبر تلگرام بفرستید.')
         return
+    ref = f'@{chat.username}' if getattr(chat, 'username', None) else str(chat.id)
     chats = await db.mandatory_chats()
     if len(chats) >= 20 and all(t['chat_id'] != chat.id for t in chats):
         await message.answer('حداکثر ۲۰ مورد قابل ثبت است. ابتدا یک مورد را حذف کنید.')
@@ -681,6 +700,7 @@ async def _render_user_detail(
     *,
     edit: bool = True,
     detail: dict | None = None,
+    viewer_owner: bool = False,
 ) -> bool:
     detail = detail if detail is not None else await db.admin_get_user_detail(user_id)
     if not detail:
@@ -705,13 +725,12 @@ async def _render_user_detail(
         "",
         f"🔗 <b>لینک‌های اشتراکی:</b> <code>{detail['links_count']}</code>  |  🎫 <b>تیکت‌ها:</b> <code>{detail['tickets_count']}</code>",
         f"🎁 <b>دعوت‌های موفق:</b> <code>{detail.get('referral_count', 0)}</code>  |  <b>معرف:</b> <code>{detail.get('referred_by') or '—'}</code>",
-        f"📡 <b>منابع رصدگر:</b> <code>{detail['tracker_sources']}</code>",
         f"🎬 <b>فیلم دیده‌شده:</b> <code>{detail['movies_watched']}</code>  |  ⭐ <b>دنبال‌شده:</b> <code>{detail['movies_follows']}</code>",
     ]
     await _render_message(
         msg,
         step_card("👤", f"پروفایل کاربر #{user_id}", lines),
-        reply_markup=user_detail_kb(user_id, is_banned=bool(detail["is_banned"]), protected=protected),
+        reply_markup=user_detail_kb(user_id, is_banned=bool(detail["is_banned"]), protected=protected, viewer_owner=viewer_owner, is_subadmin=protected),
         edit=edit,
     )
     return True
@@ -787,7 +806,7 @@ async def cb_admin_user_detail(call: CallbackQuery, state: FSMContext | None = N
         await call.answer("کاربر پیدا نشد.", show_alert=True)
         return
     await call.answer()
-    await _render_user_detail(call.message, uid_int, edit=True, detail=detail)
+    await _render_user_detail(call.message, uid_int, edit=True, detail=detail, viewer_owner=admin_auth.is_owner(_uid_from(call)))
 
 
 @router.callback_query(F.data.startswith("adm:ban:"))
@@ -804,7 +823,7 @@ async def cb_admin_ban_user(call: CallbackQuery) -> None:
         return
     await db.set_banned(target_uid, banned=True)
     await call.answer("کاربر مسدود شد 🚫")
-    await _render_user_detail(call.message, target_uid, edit=True)
+    await _render_user_detail(call.message, target_uid, edit=True, viewer_owner=admin_auth.is_owner(_uid_from(call)))
 
 
 @router.callback_query(F.data.startswith("adm:unban:"))
@@ -818,7 +837,26 @@ async def cb_admin_unban_user(call: CallbackQuery) -> None:
     target_uid = int(raw)
     await db.set_banned(target_uid, banned=False)
     await call.answer("رفع مسدودیت کاربر انجام شد ✅")
-    await _render_user_detail(call.message, target_uid, edit=True)
+    await _render_user_detail(call.message, target_uid, edit=True, viewer_owner=admin_auth.is_owner(_uid_from(call)))
+
+
+@router.callback_query(F.data.startswith("adm:role:"))
+async def cb_admin_toggle_role(call: CallbackQuery) -> None:
+    """Owner-only one-tap promote/demote sub-admin from the user profile card."""
+    if not await _guard_callback(call):
+        return
+    raw = (call.data or "").split(":", 2)[2]
+    if not raw.isdigit():
+        await call.answer("شناسه کاربر نامعتبر است.", show_alert=True)
+        return
+    target_uid = int(raw)
+    if admin_auth.is_owner(target_uid):
+        await call.answer("مالک اصلی قابل تغییر نیست.", show_alert=True)
+        return
+    promote = not await admin_auth.is_admin(target_uid)
+    changed = await admin_auth.set_sub_admin(target_uid, promote)
+    await call.answer(("کاربر ادمین کمکی شد ⬆️" if promote else "کاربر از ادمین‌ها حذف شد ⬇️") if changed else "وضعیتی تغییر نکرد.")
+    await _render_user_detail(call.message, target_uid, edit=True, viewer_owner=admin_auth.is_owner(_uid_from(call)))
 
 
 # ---------- 3. Smart Broadcast ----------
@@ -1171,7 +1209,6 @@ async def _build_system_view(*, banner: str = "") -> tuple[str, InlineKeyboardMa
         lines.extend([banner, ""])
     lines.extend(
         [
-            f"📡 <b>رصدگر هوشمند:</b> <code>{counts['tracker_sources']}</code> منبع فعال  |  <code>{counts['tracker_items']}</code> پست",
             f"🎬 <b>فیلم و سریال:</b> <code>{counts['movies_cached']}</code> کش  |  <code>{counts['movies_watched']}</code> دیده‌شده",
             f"🗂 <b>کش فایل تلگرام:</b> <code>{counts['file_cache']}</code> رکورد  |  🔗 لینک‌ها: <code>{counts['links']}</code>",
             f"🔧 <b>حالت تعمیر:</b> {maint_badge}",
@@ -1202,40 +1239,13 @@ async def cb_admin_clean_temp(call: CallbackQuery) -> None:
         max_age_days=getattr(settings, "file_cache_ttl_days", 30),
         max_rows=getattr(settings, "file_cache_max_rows", 20000),
     )
-    pruned_tracker = await db.tracker_prune_items(
-        max_age_days=getattr(settings, "tracker_item_ttl_days", 30),
-    )
     total_temp = int(removed_temp) + int(wm_removed)
     reclaimed_mb = round(wm_bytes / (1024 * 1024), 2)
     banner = (
         f"🧹 <b>پاک‌سازی انجام شد:</b> "
         f"temp=<code>{total_temp}</code> ({reclaimed_mb} MB)  |  "
-        f"کش فایل=<code>{pruned_cache}</code>  |  "
-        f"آیتم رصدگر=<code>{pruned_tracker}</code>"
+        f"کش فایل=<code>{pruned_cache}</code>"
     )
-    text, kb = await _build_system_view(banner=banner)
-    await _render_message(call.message, text, reply_markup=kb, edit=True)
-
-
-@router.callback_query(F.data == "adm:poll")
-async def cb_admin_poll_tracker(call: CallbackQuery) -> None:
-    if not await _guard_callback(call):
-        return
-    from modules.tracker import handler as tracker_handler, service as tracker_service
-
-    bot = getattr(call, "bot", None) or getattr(getattr(call, "message", None), "bot", None)
-
-    async def _notify(uid: int, source: dict, item: dict) -> None:
-        if bot is not None:
-            await tracker_handler.send_live_alert(bot, uid, source, item)
-
-    await call.answer("در حال اجرای فوری رصدگر… 📡")
-    try:
-        delivered = await tracker_service.poll_due_sources_once(_notify)
-        banner = f"📡 <b>اجرای فوری رصدگر انجام شد:</b> <code>{delivered}</code> اعلان جدید ارسال گردید."
-    except Exception as exc:
-        log.warning("admin manual tracker poll failed: %s", exc)
-        banner = f"⚠️ <b>خطا در اجرای رصدگر:</b> <code>{html.escape(str(exc)[:120])}</code>"
     text, kb = await _build_system_view(banner=banner)
     await _render_message(call.message, text, reply_markup=kb, edit=True)
 
@@ -1709,6 +1719,14 @@ async def cb_admin_channel_toggle_force(call: CallbackQuery) -> None:
         await call.answer("برای عضویت اجباری باید آیدی عمومی (@channel) یا شناسه کانال ثبت شده باشد.", show_alert=True)
         return
     new_force = not bool(cfg.get("force_join"))
+    if new_force:
+        # Never arm a gate the bot cannot actually verify: it must be admin in the channel.
+        bot = getattr(call, "bot", None) or getattr(getattr(call, "message", None), "bot", None)
+        target = str(cfg.get("channel") or "").strip()
+        chat_ref = int(target) if target.lstrip("-").isdigit() else target
+        if bot is None or not await _can_verify(bot, chat_ref):
+            await call.answer("🧪 تست دسترسی ربات ناموفق بود: ربات را در کانال مدیر کنید، سپس دوباره تلاش کنید.", show_alert=True)
+            return
     await db.setting_set("official_channel_force", "1" if new_force else "0")
     clear_channel_cache()
     await call.answer("عضویت اجباری روشن شد 🔒" if new_force else "عضویت اجباری خاموش شد ✅")

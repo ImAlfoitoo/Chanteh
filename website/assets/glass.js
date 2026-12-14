@@ -24,6 +24,25 @@
     try { localStorage.setItem(key, root.dataset.theme); } catch {}
   };
   const motion = matchMedia('(prefers-reduced-motion:no-preference) and (hover:hover) and (pointer:fine)');
+  const model = document.querySelector('.model');
+  if (model && window.VanillaTilt) {
+    const scene = model.parentElement;
+    function syncTilt() {
+      if (motion.matches) {
+        VanillaTilt.init(model, {max: 11, perspective: 1100, speed: 550,
+          gyroscope: false, 'mouse-event-element': scene});
+      } else {
+        model.vanillaTilt?.destroy();
+        model.removeAttribute('style');
+      }
+    }
+    model.addEventListener('tiltChange', ({detail}) => {
+      model.style.setProperty('--light-x', `${detail.percentageX}%`);
+      model.style.setProperty('--light-y', `${detail.percentageY}%`);
+    });
+    motion.addEventListener('change', syncTilt);
+    syncTilt();
+  }
   let active, frame, bounds, last;
   let x, y, targetX, targetY;
   function reset() {
@@ -40,7 +59,7 @@
     last = now;
     x += (targetX - x) * blend;
     y += (targetY - y) * blend;
-    const depth = active.classList.contains('scene') ? 20 : 6;
+    const depth = 6;
     active.style.setProperty('--pitch', `${(.5-y)*depth}deg`);
     active.style.setProperty('--yaw', `${(x-.5)*depth}deg`);
     active.style.setProperty('--lx', `${x*100}%`);
@@ -51,7 +70,7 @@
     if (Math.abs(x-targetX)+Math.abs(y-targetY) > .001) frame = requestAnimationFrame(paint);
   }
   const clamp = value => Math.max(0, Math.min(1, value));
-  document.querySelectorAll('.scene,.pillars a,#catalog-items article,.articles-grid > *').forEach(card => {
+  document.querySelectorAll('.pillars a,#catalog-items article,.articles-grid > *').forEach(card => {
     card.addEventListener('pointermove', event => {
       if (!motion.matches || event.pointerType === 'touch') return;
       if (card !== active) {

@@ -226,7 +226,7 @@ async def test_3_link_maker_inline_bundle_signed_post_without_stubs(tmp_path: Pa
     menu_kb = m_open.answer.await_args_list[-1].kwargs["reply_markup"]
     _assert_neutral_inline(menu_kb)
 
-    assert all(b.callback_data != "lm:menu:host" for row in menu_kb.inline_keyboard for b in row)
+    assert any(b.callback_data == "gc:open:website_host" for row in menu_kb.inline_keyboard for b in row)
 
     # Create bundle & finish via Inline lm:bundle:done
     m_b = _sim_msg(uid=uid)

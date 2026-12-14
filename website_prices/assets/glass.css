@@ -8,10 +8,34 @@
 .heading a,footer a,.guide a { color:var(--green); text-underline-offset:4px; font-weight:650 }
 .heading a { font-size:13px }
 .heading img { filter:drop-shadow(0 6px 7px #04573b21) }
-[data-theme=dark] body { background:radial-gradient(ellipse at 80% 0,#103f35,transparent 55%),#081f1b }
-.tile,.panel,.icon { background-image:linear-gradient(135deg,#ffffff30,transparent 60%) }
-.tile,.story,.illustration { transition:transform .2s ease-out,border-color .2s }
-.tile::before,.story::before,.illustration::before { content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none; background:radial-gradient(circle at var(--x,12%) var(--y,8%),#72ffcf35,transparent 65%) }
+:root { --rim:#ffffffed; --glint:#ffffff9c; --shine:#48e4b336; --shade:#135e4d20 }
+[data-theme=dark] { --rim:#c6ffeb38; --glint:#ddfff813; --shine:#64ffc51c; --shade:#00120fc2 }
+[data-theme=dark] body { background:radial-gradient(ellipse 55% 660px at 88% 0,#155545,transparent),radial-gradient(ellipse 48% 720px at 0 25%,#103b47,transparent),#081f1b }
+:root :is(.tile,.panel),:root[data-theme=dark] :is(.tile,.panel) {
+  background-image:linear-gradient(145deg,var(--glint),transparent 38%,#46dca309);
+  box-shadow:inset 0 1px var(--rim),inset 0 -2px #05876210,0 2px 3px #003d3010,0 15px 36px -14px var(--shade);
+  backdrop-filter:none;
+}
+.tile,.story,.illustration { transition:transform .36s cubic-bezier(.2,.72,.24,1),border-color .2s,box-shadow .25s }
+:is(.tile,.story,.illustration)::before {
+  content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
+  background:radial-gradient(ellipse 170px 125px at var(--x,12%) var(--y,8%),var(--glint),var(--shine) 40%,transparent);
+  opacity:.45; transition:opacity .25s;
+}
+:root :is(.tile,.story):is(:hover,:focus-visible),:root .tile[aria-pressed=true] {
+  border-color:var(--green); box-shadow:inset 0 1px var(--rim),0 4px 0 #1085631f,0 18px 32px -10px var(--shade);
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) and (forced-colors:none) {
+  :is(.tile,.story,.illustration):hover {
+    transform:perspective(980px) translateY(-4px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg));
+    transition-duration:.15s,.2s,.25s;
+  }
+  :is(.tile,.story,.illustration):hover::before { opacity:1 }
+  .tile { overflow:clip; transform-style:preserve-3d }
+  .tile .identity { transform:translateZ(15px) }
+  .tile strong,.story b { transform:translateZ(8px) }
+  :is(.tile,.story):active { transform:perspective(980px) translateY(-1px) scale(.99) }
+}
 .tile>* { position:relative }
 #articles { margin-block:32px 22px }
 .stories { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:18px; margin-top:14px }
@@ -47,14 +71,17 @@ details { border-bottom:1px solid var(--line) }
 summary { padding-block:13px; cursor:pointer; font-weight:650 }
 summary:hover,details[open] summary { color:var(--green) }
 details p { margin:0 0 14px }
-.skip { position:absolute; top:-100px; right:12px; z-index:2; background:var(--ink); color:Canvas; padding:10px }
+.skip { position:absolute; top:-100px; right:12px; z-index:2; background:CanvasText; color:Canvas; padding:10px }
 .skip:focus { top:10px }
 :focus-visible { outline-color:var(--green); outline-offset:3px }
 @media(max-width:900px) {
   .heading { width:100% }
   .heading img { width:78px; height:auto }
   .guide { grid-template-columns:1fr; gap:22px }
-  .panel,.tile { backdrop-filter:none }
+  body { background-attachment:scroll }
+  .story { grid-template-columns:auto minmax(0,1fr); grid-template-rows:auto auto auto; column-gap:14px }
+  .story svg { grid-row:1/4; align-self:center; width:clamp(72px,17vw,120px); height:auto }
+  .story b { margin-top:0 }
 }
 @media(max-width:550px) {
   .tools { gap:5px; font-size:13px }
@@ -66,6 +93,15 @@ details p { margin:0 0 14px }
   .list table { table-layout:fixed }
   .list th:first-child { width:37% }
   .list th:last-child { width:30px }
+  .list .identity { max-width:100% }
+  .list .identity span { min-width:0 }
+  .search input { font-size:16px }
+  .groups button,#period button,th button { min-height:40px }
+  .story strong { font-size:16px }
+  .story span,.story b { font-size:14px }
+  .tile svg { width:min(38%,calc(100% - 92px)) }
+  #value,dd { overflow-wrap:anywhere }
+  dl div { min-width:0 }
 }
 @media(max-width:380px) { .tools .action svg { display:none } }
 @media(prefers-reduced-motion:reduce) {

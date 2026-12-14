@@ -17,15 +17,12 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     Message,
     ReplyKeyboardMarkup,
-    WebAppInfo,
 )
 
-from core.config import settings
 from core.emoji_helper import emoji
 from core.handlers import back as core_back, clear_state, register_back
-from core.keyboards import BTN_CRYPTO, MENU_TEXTS, nav_row
+from core.keyboards import BTN_CRYPTO, MENU_TEXTS, PRICES_URL, nav_row, site_button
 from modules.crypto import chart_renderer, service
-from miniapp.launch import miniapp_url
 from utils.bot_ui import safe_delete, safe_edit_text, step_card, tool_card
 from utils.queue_manager import get_manager
 from utils.tg_files import cleanup, new_workdir, send_path, with_signature
@@ -36,9 +33,10 @@ LABEL = BTN_CRYPTO
 _RENDER_TIMEOUT_SEC = 20.0
 
 # Only implemented actions are offered.
+BTN_STATUS = "📈 وضعیت بازار"
 BTN_PRICES = "📊 قیمت لحظه‌ای"
 BTN_CALCULATOR = "🧮 حسابگر فوری"
-_MAIN_CRYPTO_BTNS = {BTN_PRICES, BTN_CALCULATOR}
+_MAIN_CRYPTO_BTNS = {BTN_STATUS, BTN_PRICES, BTN_CALCULATOR}
 
 # 34-coin 3-page layout: Page 1 = 10 coins (+ Overview/Metals/Gainers), Page 2 = 14 coins (clean), Page 3 = 10 coins (clean)
 PAGE_NEXT = "▶️ صفحه بعد"
@@ -190,7 +188,7 @@ def quote_inline_kb(symbol: str) -> InlineKeyboardMarkup:
     rows: list[list[InlineKeyboardButton]] = [
         [
             InlineKeyboardButton(text="🔄 بروزرسانی لحظه‌ای", callback_data=f"cr:ref:{symbol}"),
-            InlineKeyboardButton(text="📈 نمودار ۷ روزه", callback_data=f"cr:chart:{symbol}"),
+            InlineKeyboardButton(text="📊 نمودار تصویری", callback_data=f"cr:chart:{symbol}"),
         ],
         [
             InlineKeyboardButton(text="💱 تبدیل به تومان/دلار", callback_data=f"cr:conv:{symbol}"),
@@ -238,13 +236,7 @@ def metals_inline_kb() -> InlineKeyboardMarkup:
 
 
 def market_miniapp_button(*, private: bool = True) -> InlineKeyboardButton:
-    url = miniapp_url(settings.mini_app_url)
-    if url and private:
-        return InlineKeyboardButton(text="📱 بازار و حسابگر", web_app=WebAppInfo(url=url))
-    if url:
-        # Telegram only accepts inline web_app buttons in private bot chats.
-        return InlineKeyboardButton(text="📱 بازار و حسابگر", url=url)
-    return InlineKeyboardButton(text="📱 راهنمای بازار تصویری", callback_data="cr:miniapp")
+    return site_button("📱 بازار و حسابگر", PRICES_URL, private=private)
 
 
 @router.callback_query(F.data == "cr:miniapp")
@@ -252,13 +244,13 @@ async def cb_miniapp_help(call: CallbackQuery) -> None:
     await call.answer()
     if call.message:
         await call.message.answer(
-            step_card("📱", "بازار تصویری هنوز فعال نیست", [
-                "پس از فعال‌شدن، دلار، تتر، طلا و سکه را در یک صفحه می‌بینید و مبلغتان را فوری تبدیل می‌کنید.",
-                "فعلاً قیمت‌ها و حسابگر همین چت در دسترس است.",
+            step_card("📱", "بازار و حسابگر", [
+                "برای دیدن بازار در سایت، «بازار و حسابگر» را بزنید.",
                 "برای تبدیل، مثلاً <code>100 دلار به تومان</code> بفرستید؛ مبلغ تبدیل‌شده را دریافت می‌کنید.",
             ], "برای دیدن قیمت‌ها، «قیمت لحظه‌ای» را بزنید."),
             reply_markup=InlineKeyboardMarkup(inline_keyboard=[[
                 InlineKeyboardButton(text=BTN_PRICES, callback_data="cr:prices"),
+                market_miniapp_button(private=getattr(getattr(call.message, "chat", None), "type", None) == "private"),
             ]]), parse_mode="HTML",
         )
 
@@ -266,39 +258,40 @@ async def cb_miniapp_help(call: CallbackQuery) -> None:
 async def _show_menu(message: Message, state: FSMContext) -> None:
     await clear_state(state)
     await state.set_state(CryptoSG.menu)
-    await message.answer("💎 قیمت‌ها و تبدیل مبلغ را از کارت زیر انتخاب کنید.", reply_markup=crypto_main_kb())
+    private = getattr(getattr(message, "chat", None), "type", None) == "private"
+    rows = [
+        [market_miniapp_button(private=private)],
+        [InlineKeyboardButton(text=BTN_STATUS, callback_data="cr:status")],
+        [InlineKeyboardButton(text=BTN_PRICES, callback_data="cr:prices")],
+        [InlineKeyboardButton(text=BTN_CALCULATOR, callback_data="cr:calc")],
+    ]
     await message.answer(
         tool_card(
             emoji("crypto"),
-            "ارز دیجیتال و بازار زنده",
+            "ارز دیجیتال",
             "قیمت دلار، تتر، طلا، سکه و ارزهای دیجیتال را ببینید و مبلغتان را تبدیل کنید.",
             [
-                "<b>بازار و حسابگر:</b> قیمت‌های روزمره، تبدیل فوری و نمودار رمزارزها در یک صفحه",
-                "<b>قیمت لحظه‌ای:</b> ۳۴ رمزارز برتر در ۳ صفحه منظم + جست‌وجوی آزاد هر نماد",
-                "<b>نمای کلی بازار:</b> کارت تصویری شیشه‌ای به‌همراه شاخص ترس و طمع، دامیننس و فلزات",
-                "<b>طلا، مس و نقره:</b> نرخ زنده بازارهای جهانی و بازار ایران",
+                "<b>وضعیت بازار:</b> روند کلی، ترس و طمع و نرخ‌های روزمره",
+                "<b>قیمت لحظه‌ای:</b> رمزارزها، طلا و فلزات با نمایش دلار یا تومان",
+                "<b>حسابگر فوری:</b> تبدیل مبلغ با آخرین snapshot معتبر بازار",
             ],
-            "همه نرخ‌ها صرفاً زنده و رایگان هستند و مشاوره مالی محسوب نمی‌شوند؛ در صورت قطعی منبع، عدد ساختگی نمایش داده نمی‌شود.",
-            "گزینه مورد نظر را انتخاب کنید:",
-            breadcrumb="🏠 منو › 💎 ارز دیجیتال",
-            send_now="یکی از گزینه‌های زیر را بزنید یا عبارت تبدیل زنده بفرستید (در «قیمت لحظه‌ای» هر نماد رمزارز یا سهام را هم می‌توانید تایپ کنید)",
+            "هنگام تأخیر منبع، زمان آخرین نرخ را بررسی کنید. قیمت‌ها توصیهٔ مالی نیستند.",
+            "برای دیدن نمودارها در سایت، «بازار و حسابگر» را بزنید.",
+            send_now="در همین چت یکی از سه بخش را انتخاب کنید یا عبارت تبدیل بفرستید",
             example="<code>BTC</code> یا <code>100 دلار به تومان</code>",
-            output="قیمت با زمان دریافت، نمودار یا مبلغ تبدیل‌شده در همین چت",
+            output="کارت قیمت، وضعیت بازار یا مبلغ تبدیل‌شده در همین چت",
         ),
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [market_miniapp_button(private=getattr(getattr(message, "chat", None), "type", "private") == "private")],
-            [InlineKeyboardButton(text=BTN_PRICES, callback_data="cr:prices")],
-            [InlineKeyboardButton(text=BTN_CALCULATOR, callback_data="cr:calc")],
-            [InlineKeyboardButton(text="🥇 قیمت طلا و فلزات", callback_data="cr:metals"),
-             InlineKeyboardButton(text="📈 وضعیت بازار", callback_data="cr:all")],
-        ]),
+        reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         parse_mode="HTML",
     )
 
 
-async def _show_prices(message: Message, state: FSMContext, page: int = 0) -> None:
+async def _show_prices(message: Message, state: FSMContext, page: int = 0, unit: str | None = None) -> None:
     page = max(0, min(page, TOTAL_COIN_PAGES - 1))
-    await state.update_data(crypto_page=page)
+    data = await state.get_data()
+    unit = unit or data.get("crypto_unit") or "USD"
+    unit = unit if unit in ("USD", "IRR") else "USD"
+    await state.update_data(crypto_page=page, crypto_unit=unit)
     await state.set_state(CryptoSG.prices)
     start, end = _page_bounds(page)
     end_n = min(len(service.COINS), end)
@@ -313,21 +306,31 @@ async def _show_prices(message: Message, state: FSMContext, page: int = 0) -> No
             f"قیمت لحظه‌ای (صفحه {page + 1} از {TOTAL_COIN_PAGES})",
             [
                 f"◉ نمایش ارزهای {start + 1} تا {end_n} از {len(service.COINS)} رمزارز برتر.",
+                f"◉ واحد فهرست: {'دلار' if unit == 'USD' else 'تومان'}؛ برای جزئیات هر ارز روی آن بزنید.",
                 "",
                 extra,
             ],
             "ارز مورد نظر را انتخاب کنید یا نماد دلخواه را تایپ کنید:",
         ),
-        reply_markup=_prices_inline_kb(page),
+        reply_markup=_prices_inline_kb(page, unit),
         parse_mode="HTML",
     )
 
 
-def _prices_inline_kb(page: int) -> InlineKeyboardMarkup:
+def _prices_inline_kb(page: int, unit: str = "USD") -> InlineKeyboardMarkup:
     start, end = _page_bounds(page)
-    buttons = [InlineKeyboardButton(text=label, callback_data=f"cr:ref:{symbol}")
+    buttons = [InlineKeyboardButton(text=label, callback_data=f"cr:quote:{symbol}")
                for label, symbol in list(service.COIN_BUTTONS.items())[start:end]]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.insert(0, [
+        InlineKeyboardButton(text="● دلار" if unit == "USD" else "دلار", callback_data=f"cr:unit:USD:{page}"),
+        InlineKeyboardButton(text="● تومان" if unit == "IRR" else "تومان", callback_data=f"cr:unit:IRR:{page}"),
+    ])
+    if page == 0:
+        rows.insert(1, [
+            InlineKeyboardButton(text="🥇 طلا و فلزات", callback_data="cr:metals"),
+            InlineKeyboardButton(text=BTN_STATUS, callback_data="cr:status"),
+        ])
     nav = []
     if page:
         nav.append(InlineKeyboardButton(text=PAGE_PREV, callback_data=f"cr:page:{page - 1}"))
@@ -346,6 +349,16 @@ async def cb_prices_page(call: CallbackQuery, state: FSMContext) -> None:
         await _show_prices(call.message, state, int(raw) if raw.isdigit() else 0)
 
 
+@router.callback_query(F.data.startswith("cr:unit:"))
+async def cb_price_unit(call: CallbackQuery, state: FSMContext) -> None:
+    parts = (call.data or "").split(":")
+    unit = parts[2] if len(parts) > 2 else "USD"
+    page = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+    await call.answer("واحد قیمت تغییر کرد")
+    if call.message:
+        await _show_prices(call.message, state, page, unit)
+
+
 register_back(CryptoSG.menu, core_back)
 register_back(CryptoSG.prices, _show_menu)
 
@@ -360,6 +373,66 @@ async def _calculator_card(message: Message) -> None:
          InlineKeyboardButton(text="۱ گرم طلا به تتر", callback_data="cr:calc:gold")],
         [InlineKeyboardButton(text="۱ بیت‌کوین به اتریوم", callback_data="cr:calc:coins")],
     ]), parse_mode="HTML")
+
+
+async def _send_market_overview_text(target_msg: Message, *, force: bool = False) -> None:
+    """Fast text-first market status; image rendering remains optional."""
+    quotes, snap, mood = await asyncio.gather(
+        service.get_market_overview(force=force),
+        service.get_metals_and_gold(force=force),
+        service.get_market_mood(force=force),
+    )
+    if not quotes:
+        await target_msg.answer(
+            step_card(emoji("error"), "وضعیت بازار در دسترس نیست", [
+                "◈ منابع عمومی بازار فعلاً پاسخ کامل ندادند؛ عدد ساختگی نمایش داده نمی‌شود.",
+                "◉ کمی بعد دوباره تلاش کنید.",
+            ]),
+            reply_markup=_retry_overview_kb(), parse_mode="HTML",
+        )
+        return
+    await target_msg.answer(
+        with_signature(_card_from_plain(
+            service.format_overview(quotes, dollar_toman=snap.dollar_toman, mood=mood, snap=snap),
+            default_icon="🌐", default_title="وضعیت بازار زنده",
+        )),
+        reply_markup=overview_inline_kb(), parse_mode="HTML",
+    )
+
+
+async def _send_coin_quote_text(target_msg: Message, symbol: str) -> None:
+    q = await service.get_quote(symbol)
+    if not q:
+        await target_msg.answer(
+            step_card(emoji("error"), f"قیمت {html.escape(symbol)} در دسترس نیست", [
+                "◈ هیچ snapshot معتبر و کاملی از منابع عمومی دریافت نشد.",
+                "◉ کمی بعد دوباره تلاش کنید.",
+            ]),
+            reply_markup=_retry_coin_kb(symbol), parse_mode="HTML",
+        )
+        return
+    await target_msg.answer(
+        with_signature(_card_from_plain(service.format_quote(q), default_icon="🪙", default_title=f"{q.name_fa} ({q.symbol})")),
+        reply_markup=quote_inline_kb(q.symbol), parse_mode="HTML",
+    )
+
+
+@router.callback_query(F.data == "cr:status")
+async def cb_market_status(call: CallbackQuery) -> None:
+    await call.answer("در حال دریافت وضعیت بازار…")
+    if call.message:
+        await _send_market_overview_text(call.message)
+
+
+@router.callback_query(F.data.startswith("cr:quote:"))
+async def cb_text_quote(call: CallbackQuery) -> None:
+    symbol = (call.data or "").split(":", 2)[-1].strip().upper()
+    if not symbol or len(symbol) > 10 or not symbol.isascii() or not symbol.isalnum():
+        await call.answer("نماد نامعتبر است.", show_alert=True)
+        return
+    await call.answer("در حال دریافت قیمت…")
+    if call.message:
+        await _send_coin_quote_text(call.message, symbol)
 
 
 @router.callback_query(F.data == "cr:calc")
@@ -388,6 +461,11 @@ async def open_tool(message: Message, state: FSMContext) -> None:
 
 
 # ---------- 1. Main Crypto Menu ----------
+
+
+@router.message(CryptoSG.menu, F.text == BTN_STATUS)
+async def pick_market_status(message: Message) -> None:
+    await _send_market_overview_text(message)
 
 
 @router.message(CryptoSG.menu, F.text == BTN_PRICES)

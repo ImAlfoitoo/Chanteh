@@ -1,4 +1,4 @@
-import { getJSON } from '../api.js';
+import { getJSON, marketSnapshot } from '../api.js';
 import { el, formatNumber, usd, stamp, changeBadge, rateTime } from '../ui.js';
 import { mountConverter } from './converter.js';
 import { mountChart, sparkline } from './chart.js';
@@ -12,7 +12,6 @@ const assets = [
 
 export async function mountMarket(root) {
   root.innerHTML = `
-    <section class="market-intro"><p class="eyebrow">ارز، طلا و رمزارز در یک قاب</p><h1>بازار، روشن و ساده.</h1><p>قیمت‌ها را ببینید، مبلغتان را تبدیل کنید و از مسیر بازار باخبر بمانید.</p></section>
     <div class="market-toolbar"><div class="feed-status" role="status" data-state="loading"><span class="status-dot" aria-hidden="true"></span><span id="feed-label">در حال دریافت قیمت‌ها…</span><span id="feed-time"></span></div><button id="refresh-market" class="subtle-button" type="button">↻ تازه‌سازی</button><button id="open-calculator" class="quick-calc" type="button">حسابگر فوری ⇄</button></div>
     <div class="market-tabs" role="tablist" aria-label="نوع بازار"><button type="button" id="everyday-tab" role="tab" aria-selected="true" aria-controls="everyday-panel">بازار ایران</button><button type="button" id="crypto-tab" role="tab" aria-selected="false" aria-controls="crypto-panel" tabindex="-1">رمزارزها</button></div>
     <p id="market-notice" class="notice" role="status" hidden></p>
@@ -48,6 +47,7 @@ export async function mountMarket(root) {
     try {
       for (let start = 0; start < Math.min(snapshot.coins.length, 10); start += 2) {
         await Promise.allSettled(snapshot.coins.slice(start, start + 2).map(async coin => {
+          if (coin.source === 'TGJU') return;
           const key = `${coin.source}:${coin.code}`, cached = sparks.get(key);
           if (cached && Date.now() - cached.at < 90000) return;
           const history = await getJSON(`/api/market/history?symbol=${coin.code}&days=7&source=${encodeURIComponent(coin.source)}`);
@@ -72,6 +72,10 @@ export async function mountMarket(root) {
   }
 
   function summary() {
+    if (!data.market || !data.sentiment) {
+      root.querySelector('.market-summary').replaceChildren();
+      return;
+    }
     const market = data.market;
     const trend = el('article', 'panel summary-card');
     trend.append(el('h3', '', 'روند ارزهای همین فهرست'),
@@ -97,7 +101,6 @@ export async function mountMarket(root) {
     list.replaceChildren(...data.coins.map(q => {
       const row = el('button', 'coin-row');
       row.type = 'button'; row.setAttribute('aria-pressed', String(q.code === selectedCoin));
-      row.setAttribute('aria-label', `${q.name}، نمایش نمودار`);
       const identity = el('span', 'coin-identity');
       const name = el('span', 'coin-name');
       name.append(el('strong', '', q.name), el('small', '', q.code));
@@ -105,6 +108,7 @@ export async function mountMarket(root) {
       const price = el('span', 'coin-price');
       const primary = el('bdi', '', unit === 'USD' ? usd(q.price_usd) : `${formatNumber(q.price_irr)} ریال`);
       if (unit === 'USD') primary.dir = 'ltr';
+      row.setAttribute('aria-label', `${q.name}، ${primary.textContent}، نمایش نمودار`);
       price.append(primary, el('small', '', unit === 'USD' ? `${formatNumber(q.price_toman)} تومان` : usd(q.price_usd)));
       row.append(identity, price, changeBadge(q.change_24h), sparkline(sparks.get(`${q.source}:${q.code}`)?.points || q.sparkline));
       row.addEventListener('click', () => {
@@ -166,13 +170,30 @@ export async function mountMarket(root) {
     status.textContent = 'در حال دریافت قیمت‌ها…';
     clearTimeout(timer);
     try {
-      data = await getJSON('/api/market');
+      const key = 'chanteh.public-market.v1';
+      let offline = false;
+      try {
+        const next = marketSnapshot(await getJSON('/api/market'));
+        if (next.status === 'unavailable') throw new Error('No quotes');
+        data = next;
+        try { localStorage.setItem(key, JSON.stringify(data)); } catch { /* Storage may be disabled. */ }
+      } catch {
+        const saved = data || JSON.parse(localStorage.getItem(key));
+        const age = Date.now() - Date.parse(saved?.fetched_at);
+        if (!(age >= 0 && age < 86400000)) throw new Error('No recent quotes');
+        const stale = q => ({ ...q, stale: true });
+        data = { ...saved, status: 'partial', everyday: saved.everyday.map(stale), coins: saved.coins.map(stale) };
+        offline = true;
+      }
       feedStatus.dataset.state = data.status;
-      root.querySelector('.trader-source').textContent = data.trader_source ? `قیمت و نمودار: ${data.trader_source}${data.trader_source !== data.primary_source ? ' · منبع جایگزین؛ منبع اصلی پاسخ نداد' : ''}` : 'منبع قیمت در دسترس نیست';
+      const sources = [...new Set(data.coins.map(q => q.source))];
+      root.querySelector('.trader-source').textContent = data.trader_source
+        ? `قیمت و نمودار: ${data.trader_source}${data.trader_source !== data.primary_source ? ' · منبع جایگزین؛ منبع اصلی پاسخ نداد' : ''}`
+        : sources.length ? `منابع قیمت: ${sources.join('، ')}` : 'منبع قیمت در دسترس نیست';
       everydayCards(data.everyday); summary(); coins(); converter.update(data); chart.update(data.coins);
       if (!root.querySelector('#crypto-panel').hidden) chart.refresh();
       hydrateSparklines();
-      status.textContent = 'آخرین دریافت صفحه:';
+      status.textContent = offline ? 'آفلاین · آخرین دریافت:' : 'آخرین دریافت صفحه:';
       root.querySelector('#feed-time').replaceChildren(stamp(data.fetched_at));
       notice.hidden = data.status === 'ok';
       notice.textContent = data.status === 'unavailable' ? 'منابع قیمت پاسخ ندادند. کمی بعد روی «تازه‌سازی» بزنید.'
@@ -191,6 +212,7 @@ export async function mountMarket(root) {
     }
   }
   refresh.addEventListener('click', load);
+  window.addEventListener('online', load);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
   everydayCards([]);
   await load();

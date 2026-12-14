@@ -6,6 +6,7 @@ import tempfile
 import pytest_asyncio
 
 os.environ["UI_PREVIEW_MODE"] = "0"
+os.environ["GROQ_API_KEY"] = ""  # Never upload test media using deployment credentials.
 os.environ.pop("TURSO_DATABASE_URL", None)
 os.environ.pop("TURSO_AUTH_TOKEN", None)
 _TEST_TEMP_DIR = tempfile.mkdtemp(prefix="chanteh_pytest_")

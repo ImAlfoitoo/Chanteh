@@ -4,29 +4,55 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#091b17">
-  <title>بازار چنته · ارز، طلا و رمزارز</title>
-  <link rel="icon" href="data:,">
+  <title>تبدیل تتر و دلار به تومان و محاسبه قیمت طلا | مینی‌اپ چنته</title>
+  <meta name="google-site-verification" content="UTGBqmJlydfAkB6RQsADZEDVHt4OrmBPnIkXbsAbg2g">
+  <meta name="description" content="در مینی‌اپ تلگرام چنته، تتر و دلار را به تومان تبدیل کنید، ارزش طلای ۱۸ عیار را به گرم بسنجید و نمودار قیمت بیت‌کوین و اتریوم را ببینید.">
+  <link rel="canonical" href="https://chanteh-miniapp.pages.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="fa_IR">
+  <meta property="og:url" content="https://chanteh-miniapp.pages.dev/">
+  <meta property="og:title" content="مینی‌اپ بازار چنته | قیمت ارز، طلا و سکه">
+  <meta property="og:description" content="نرخ‌های بازار ایران، تبدیل تومان و رمزارز و نمودار قیمت‌های دلاری را در چنته ببینید.">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="/miniapp/assets/icon.svg" type="image/svg+xml">
   <link rel="preload" href="/miniapp/assets/fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/miniapp/assets/styles.css">
   <link rel="stylesheet" href="/miniapp/assets/market/market.css">
-  <script src="https://telegram.org/js/telegram-web-app.js" defer></script>
+  <meta property="og:image" content="https://chanteh-prices.pages.dev/assets/chanteh-logo.jpg">
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"مینی‌اپ بازار چنته","url":"https://chanteh-miniapp.pages.dev/","inLanguage":"fa-IR","applicationCategory":"FinanceApplication","operatingSystem":"Web","description":"قیمت دلار، تتر، طلا و سکه، تبدیل ارز و نمودار رمزارزها در مرورگر و تلگرام."}
+  </script>
   <script src="/miniapp/assets/vendor/chart.umd.js" defer></script>
   <script src="/miniapp/assets/app.js" type="module"></script>
 </head>
-<body>
+<body id="top">
   <div class="app-shell">
     <header class="app-header">
-      <a class="brand" href="/miniapp" aria-label="بازار چنته">
+      <a class="brand" href="#top" aria-label="بازار چنته">
         <span class="brand-mark" aria-hidden="true">چ</span>
         <span>چنته <span class="brand-divider">/</span> <span class="muted">بازار</span></span>
       </a>
-      <span class="header-caption">یک نگاه، باخبر</span>
+      <nav aria-label="سایت‌های چنته">
+        <a href="https://chanteh.pages.dev/">خانهٔ چنته</a>
+        <a href="https://chanteh-prices.pages.dev/">همهٔ قیمت‌ها</a>
+      </nav>
     </header>
-    <main id="app" aria-label="قیمت‌ها و حسابگر بازار">
-      <p class="initial-message" role="status">در حال آماده‌سازی بازار…</p>
+    <main aria-label="قیمت‌ها و حسابگر بازار">
+      <section class="market-intro">
+        <h1>قیمت ارز و طلا و حسابگر تومان</h1>
+        <p>نرخ دلار آزاد، تتر، طلای ۱۸ عیار و سکه امامی را به تومان ببینید، مبلغ را تبدیل کنید یا نمودار رمزارزها را بررسی کنید.</p>
+      </section>
+      <div id="app"><p class="initial-message" role="status">در حال آماده‌سازی بازار…</p></div>
     </main>
     <noscript><p class="notice">برای دیدن قیمت‌ها، اجرای جاوااسکریپت را در مرورگر فعال کنید.</p></noscript>
-    <footer class="app-footer">قیمت‌ها برای آگاهی شماست. پیش از خرید، نرخ نهایی و کارمزد را بررسی کنید.</footer>
+    <footer class="app-footer">
+      <details><summary>چطور تتر را به تومان تبدیل کنم؟</summary>
+        <h2>محاسبهٔ ارزش تتر با حسابگر چنته</h2>
+        <p>در حسابگر، مبدأ را تتر و مقصد را تومان بگذارید و مقدار تتر را وارد کنید. برای مقایسه با دلار آزاد، همان مقدار را این بار با مبدأ دلار محاسبه کنید. نرخ خرید و فروش صرافی و کارمزد می‌تواند مبلغ نهایی را تغییر دهد.</p>
+        <a href="https://chanteh-prices.pages.dev/articles/dollar-tether">تفاوت قیمت دلار و تتر</a>
+      </details>
+      قیمت‌ها برای آگاهی شماست. پیش از خرید، نرخ نهایی و کارمزد را بررسی کنید.
+    </footer>
   </div>
 </body>
 </html>

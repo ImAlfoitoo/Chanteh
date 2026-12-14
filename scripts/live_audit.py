@@ -106,9 +106,7 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
             ("deezer", "https://api.deezer.com/search/track?q=Imagine&limit=1"),
             ("telegram-api", "https://api.telegram.org/"),
             ("youtube-oembed", "https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=jNQXAC9IVRw&format=json"),
-            ("tracker-rss", "https://blog.python.org/feeds/posts/default?alt=rss"),
             ("kitsu", "https://kitsu.io/api/edge/trending/anime?limit=10"),
-            ("tracker-telegram", "https://t.me/s/telegram"),
             ("nobitex", "https://apiv2.nobitex.ir/market/stats?srcCurrency=usdt&dstCurrency=rls"),
             ("binance", "https://api.binance.com/api/v3/ticker/24hr?symbol=BTCUSDT"),
             ("okx", "https://www.okx.com/api/v5/market/ticker?instId=BTC-USDT"),
@@ -191,11 +189,11 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
                                 assert button.text in ("🔙 بازگشت", "🏠 منوی اصلی"), (name, button.text)
                     rows.append({"module": name, "messages": len(message.texts), "callbacks": callbacks,
                                  "state": await context.get_state()})
-                assert len(rows) == 19, len(rows)
+                assert len(rows) == 20, len(rows)
                 return rows
             finally:
                 await storage.close()
-        await check("all_19_entry_handlers_captured_transport", entries)
+        await check("all_20_entry_handlers_captured_transport", entries)
 
         from PIL import Image, ImageDraw
         image = root / "input.png"
@@ -338,12 +336,6 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
             result = await service.search_by_text("Imagine John Lennon")
             assert result and result.get("title"), "Live song search returned no result"
             return {"title": result["title"], "artist": result.get("artist"), "links": result.get("links")}
-
-        async def tracker():
-            from modules.tracker import service
-            title, posts = await service.fetch_rss_feed("https://blog.python.org/feeds/posts/default?alt=rss")
-            assert posts, "RSS fetched but zero entries were parsed"
-            return {"title": title, "posts": len(posts)}
 
         async def movie():
             movies.clear_http_cache()
@@ -516,7 +508,7 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
                 ("video_quality", video_quality, 60), ("audio_quality", audio_quality, 60),
                 ("noise_cancelling", noise, 90), ("voice_to_text", voice, 180),
                 ("translator", translate, 50), ("link_maker", links, 20), ("support", support, 20),
-                ("crypto", crypto, 40), ("music_finder", music, 50), ("tracker", tracker, 30),
+                ("crypto", crypto, 40), ("music_finder", music, 50),
                 ("movies", movie, 30),
                 ("movies_censored_verified_media", lambda: movie_release("censored"), 45),
                 ("movies_uncensored_verified_media", lambda: movie_release("uncensored"), 45),

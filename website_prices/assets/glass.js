@@ -21,30 +21,38 @@
     try { localStorage.setItem(key, root.dataset.theme); } catch {}
   };
   const tiles = document.querySelector('main');
-  const motion = matchMedia('(prefers-reduced-motion:no-preference) and (hover:hover)');
-  let active, frame;
+  const motion = matchMedia('(prefers-reduced-motion:no-preference) and (hover:hover) and (pointer:fine) and (forced-colors:none)');
+  let active, frame, clientX, clientY;
   function reset() {
     cancelAnimationFrame(frame);
-    for (const key of ['transform','--x','--y']) active?.style.removeProperty(key);
+    frame = null;
+    for (const key of ['--rx','--ry','--x','--y']) active?.style.removeProperty(key);
     active = null;
   }
+  function light() {
+    frame = null;
+    const box = active.getBoundingClientRect();
+    if (!box.width || !box.height) return reset();
+    const x = Math.min(1, Math.max(0, (clientX - box.left) / box.width));
+    const y = Math.min(1, Math.max(0, (clientY - box.top) / box.height));
+    active.style.setProperty('--x', `${(100*x).toFixed(1)}%`);
+    active.style.setProperty('--y', `${(100*y).toFixed(1)}%`);
+    active.style.setProperty('--rx', `${(3-6*y).toFixed(2)}deg`);
+    active.style.setProperty('--ry', `${((x-.5)*Math.min(8,2400/box.width)).toFixed(2)}deg`);
+  }
   tiles.addEventListener('pointermove', e => {
-    if (!motion.matches || e.pointerType === 'touch') return;
+    if (!motion.matches || e.pointerType === 'touch' || e.buttons) return;
     const card = e.target.closest('.tile,.story,.illustration');
-    if (card !== active) reset();
+    if (active && card !== active) reset();
     if (!card) return;
     active = card;
-    cancelAnimationFrame(frame);
-    frame = requestAnimationFrame(() => {
-      const box = card.getBoundingClientRect();
-      const x = (e.clientX-box.left)/box.width-.5, y = (e.clientY-box.top)/box.height-.5;
-      card.style.setProperty('--x', `${50+x*100}%`);
-      card.style.setProperty('--y', `${50+y*100}%`);
-      card.style.transform = `perspective(900px) rotateX(${-7*y}deg) rotateY(${8*x}deg) translateY(-2px)`;
-    });
-  });
+    clientX = e.clientX;
+    clientY = e.clientY;
+    if (frame == null) frame = requestAnimationFrame(light);
+  }, { passive:true });
   tiles.addEventListener('pointerleave', reset);
   tiles.addEventListener('pointercancel', reset);
   window.addEventListener('blur', reset);
-  motion.addEventListener('change', reset);
+  window.addEventListener('scroll', reset, { passive:true });
+  motion.addEventListener?.('change', reset);
 })();

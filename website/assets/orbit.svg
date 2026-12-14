@@ -1,23 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 620 500" fill="none">
-  <defs>
-    <linearGradient id="rim" x2=".9" y2="1">
-      <stop stop-color="#fffadb"/><stop offset=".45" stop-color="#89ffdb"/><stop offset="1" stop-color="#44b3ec"/>
-    </linearGradient>
-    <linearGradient id="glass" x2=".25" y2="1">
-      <stop stop-color="#558a95"/><stop offset="1" stop-color="#0e3741"/>
-    </linearGradient>
-    <path id="spark" d="M0-12Q1-1 10 0 1 1 0 12-1 1-10 0-1-1 0-12Z" fill="url(#rim)"/>
-  </defs>
-  <g transform="translate(135 290) rotate(-10)">
-    <rect x="-58" y="-23" width="116" height="54" rx="22" fill="#042c35"/>
-    <rect x="-58" y="-27" width="116" height="54" rx="22" fill="url(#glass)" stroke="url(#rim)" stroke-width="2"/>
-    <path stroke="url(#rim)" stroke-width="5" stroke-linecap="round" d="M-40-2v4m8-9V7m8-18v22m8-16V5m8-21v32M0-9V9m8-13v8m8-16v24m8-19V7m8-12V5m8-7v4"/>
-  </g>
-  <g transform="translate(451 199) rotate(12)" stroke-linejoin="round">
-    <path d="M-24-32H7L24-15V27Q24 34 17 34H-17Q-24 34-24 27Z" fill="url(#glass)" stroke="url(#rim)" stroke-width="2"/>
-    <path d="M7-32V-15H24" fill="url(#rim)"/>
-    <path d="M-12-4H12M-12 6H12M-12 16H3" stroke="#b1ffec" stroke-width="4" stroke-linecap="round"/>
-  </g>
-  <use href="#spark" x="249" y="166"/><use href="#spark" x="376" y="325"/>
-  <use href="#spark" x="535" y="255"/><use href="#spark" x="156" y="417"/>
+ <defs>
+  <linearGradient id="a" x2=".7" y2="1"><stop stop-color="#43dcbb"/><stop offset=".55" stop-color="#6eafee"/><stop offset="1" stop-color="#0eb598"/></linearGradient>
+  <radialGradient id="b" cx=".3" cy=".22" r=".78"><stop stop-color="white"/><stop offset=".45" stop-color="#79fadd"/><stop offset=".82" stop-color="#008f8f"/><stop offset="1" stop-color="#7cead6"/></radialGradient>
+  <path id="star" d="M0-15Q2-1 13 0 2 1 0 15-2 1-13 0-2-1 0-15" fill="#f4b841"/>
+ </defs>
+ <g stroke="url(#a)"><circle cx="310" cy="250" r="222" stroke-dasharray="2 7"/><circle cx="310" cy="250" r="196" opacity=".5"/><ellipse cx="310" cy="250" rx="297" ry="137" transform="rotate(-24 310 250)"/><ellipse cx="310" cy="250" rx="288" ry="114" transform="rotate(28 310 250)" opacity=".6"/></g>
+ <g fill="url(#b)"><circle cx="97" cy="258" r="16"/><circle cx="398" cy="65" r="10"/><circle cx="547" cy="300" r="14"/><circle cx="201" cy="442" r="7"/></g>
+ <use href="#star" x="213" y="66"/><use href="#star" x="58" y="315"/><use href="#star" x="516" y="208"/><use href="#star" x="392" y="437"/>
 </svg>

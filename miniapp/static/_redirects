@@ -1,0 +1,3 @@
+/miniapp/assets/* /:splat 200
+/miniapp / 301
+/miniapp/ / 301

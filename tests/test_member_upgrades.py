@@ -674,11 +674,11 @@ async def test_converter_stickers_rich_formats_and_subfmt_navigation(tmp_path):
 
 def test_naming_bilingual_slash_and_varied_emojis():
     labels = list(TOOL_LABELS.values())
-    assert len(labels) == 12
+    assert len(labels) == 10
     # First token of every tool button is a distinct emoji (no repetition)
     first_emojis = [lbl.split()[0] for lbl in labels]
     assert len(set(first_emojis)) == len(labels)
-    assert "تبدیل متن" in TOOL_LABELS["voice_to_text"]
+    assert TOOL_LABELS["voice_to_text"] == "🎙 تبدیل متن"
     assert "دانلود عکس و ویدیو" in TOOL_LABELS["downloader"] and "پیدا کردن آهنگ" in TOOL_LABELS["music_finder"]
     assert "MP3 /" in dl_s.Q_MP3
     # Shazam link rendered cleanly in music_finder format_info

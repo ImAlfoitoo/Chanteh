@@ -10,7 +10,7 @@ import time
 from typing import Awaitable, Callable
 
 Request = Callable[..., Awaitable[object]]
-SOURCES = ("OKX", "Kraken", "CoinGecko")
+SOURCES = ("OKX", "KuCoin", "Bybit", "Kraken", "CoinGecko", "Bitstamp")
 
 
 def number(value, *, positive=False):
@@ -18,13 +18,37 @@ def number(value, *, positive=False):
     try:
         value = float(value)
         return value if math.isfinite(value) and (not positive or value > 0) else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 async def quotes(request: Request, coins: dict, source: str) -> list[dict]:
-    """A partial exchange listing is left partial; missing coins are never mixed in."""
+    """Return one internally consistent USD snapshot from one public provider."""
     from modules.crypto.market import quote
+    if source == "Bitstamp":
+        data = await request("https://www.bitstamp.net/api/v2/ticker/")
+        if not isinstance(data, list):
+            return []
+        # The bulk feed also contains derivatives and non-USD markets.
+        rows = {r["pair"]: r for r in data if isinstance(r, dict) and r.get("market_type") == "SPOT"
+                and isinstance(r.get("pair"), str) and r.get("market", r["pair"]) == r["pair"]}
+        now = time.time()
+        result = []
+        for symbol, (name, *_) in coins.items():
+            row = rows.get(f"{symbol}/USD", {})
+            stamp = str(row.get("timestamp"))
+            if len(stamp) != 10 or not stamp.isascii() or not stamp.isdigit():
+                continue
+            if not -60 <= now - int(stamp) <= 300:
+                continue
+            price = number(row.get("last"), positive=True)
+            if not price or isinstance(row.get("last"), bool):
+                continue
+            result.append(quote(symbol, name, price, source, updated=stamp,
+                change=row.get("percent_change_24"), currency="USD", native_price=price,
+                native_currency="USD", sparkline=[], sparkline_currency="USD"))
+        # Require a real USDT/USD observation for the Toman bridge.
+        return result if len(result) > 1 and any(r["code"] == "USDT" for r in result) else []
     if source == "OKX":
         data = await request("https://www.okx.com/api/v5/market/tickers", {"instType": "SPOT"})
         rows = {row.get("instId"): row for row in (data.get("data") or []) if isinstance(row, dict)} if isinstance(data, dict) else {}
@@ -44,6 +68,61 @@ async def quotes(request: Request, coins: dict, source: str) -> list[dict]:
                 change=(price / previous - 1) * 100 if previous else None,
                 currency="USD", native_price=last, native_currency="USD" if symbol == "USDT" else "USDT",
                 usdt_usd=factor, peg_updated_at=peg.get("ts"), sparkline=[], sparkline_currency="USD"))
+        return result if any(row["code"] != "USDT" for row in result) else []
+    if source == "KuCoin":
+        data = await request("https://api.kucoin.com/api/v1/market/allTickers")
+        payload = (data.get("data") or {}) if isinstance(data, dict) else {}
+        rows = {row.get("symbol"): row for row in payload.get("ticker", []) if isinstance(row, dict)}
+        bridge = rows.get("USDT-USDC")
+        factor = number(bridge.get("last"), positive=True) if bridge else None
+        if not factor:
+            return []
+        result = []
+        for symbol, (name, *_) in coins.items():
+            row = rows.get(f"{symbol}-USDC")
+            native_currency = "USDC"
+            if row is None:
+                row = rows.get(f"{symbol}-USDT")
+                native_currency = "USDT"
+            if symbol == "USDT":
+                row = bridge
+                native_currency = "USDC"
+            last = number(row.get("last"), positive=True) if row else None
+            if not last:
+                continue
+            price = last if native_currency == "USDC" else last * factor
+            rate = number(row.get("changeRate")) if row else None
+            result.append(quote(symbol, name, price, source, updated=payload.get("time"),
+                change=rate * 100 if rate is not None else None, currency="USD",
+                native_price=last, native_currency=native_currency, usdt_usd=factor,
+                sparkline=[], sparkline_currency="USD"))
+        return result if any(row["code"] != "USDT" for row in result) else []
+    if source == "Bybit":
+        data = await request("https://api.bybit.com/v5/market/tickers", {"category": "spot"})
+        rows = {row.get("symbol"): row for row in ((data.get("result") or {}).get("list") or []) if isinstance(row, dict)} if isinstance(data, dict) else {}
+        bridge = rows.get("USDTUSDC")
+        factor = number(bridge.get("lastPrice"), positive=True) if bridge else None
+        if not factor:
+            return []
+        result = []
+        for symbol, (name, *_) in coins.items():
+            row = rows.get(f"{symbol}USDC")
+            native_currency = "USDC"
+            if row is None:
+                row = rows.get(f"{symbol}USDT")
+                native_currency = "USDT"
+            if symbol == "USDT":
+                row = bridge
+                native_currency = "USDC"
+            last = number(row.get("lastPrice"), positive=True) if row else None
+            if not last:
+                continue
+            price = last if native_currency == "USDC" else last * factor
+            change = number(row.get("price24hPcnt")) if row else None
+            result.append(quote(symbol, name, price, source, updated=data.get("time"),
+                change=change * 100 if change is not None else None, currency="USD",
+                native_price=last, native_currency=native_currency, usdt_usd=factor,
+                sparkline=[], sparkline_currency="USD"))
         return result if any(row["code"] != "USDT" for row in result) else []
     if source == "Kraken":
         pairs = {symbol: {"BTC": "XBTUSD", "USDT": "USDTZUSD"}.get(symbol, f"{symbol}USD") for symbol in coins if symbol != "BNB"}
@@ -74,6 +153,18 @@ async def quotes(request: Request, coins: dict, source: str) -> list[dict]:
 async def history(request: Request, symbol: str, coin_id: str, days: int, source: str) -> list:
     """Return USD observations from exactly the requested exchange, or no chart."""
     now = int(time.time())
+    if source == "Bitstamp":
+        step = {1: 900, 7: 3600, 30: 14400, 365: 86400}.get(days)
+        if not step or not symbol.isascii() or not symbol.isalnum():
+            return []
+        payload = await request(f"https://www.bitstamp.net/api/v2/ohlc/{symbol.lower()}usd/", {
+            "step": str(step), "limit": str(days * 86400 // step)})
+        data = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(data, dict) or data.get("pair") != f"{symbol}/USD" or not isinstance(data.get("ohlc"), list):
+            return []
+        return [[stamp * 1000, close] for row in data["ohlc"] if isinstance(row, dict)
+                and (stamp := number(row.get("timestamp"), positive=True)) and now - days * 86400 <= stamp <= now
+                and (close := number(row.get("close"), positive=True)) and not isinstance(row["close"], bool)]
     if source == "OKX":
         bar = {1: "15m", 7: "1H", 30: "1D", 365: "1W"}[days]
         async def candles(pair):

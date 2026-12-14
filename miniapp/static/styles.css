@@ -25,7 +25,12 @@ h3{font-size:15px;font-weight:600}
 .brand{display:flex;align-items:center;gap:12px;font-size:18px;font-weight:700}
 .brand-mark{display:grid;place-items:center;width:42px;height:42px;border:1px solid var(--line);background:linear-gradient(145deg,#25634a,#132f27);border-radius:14px;color:var(--light-green);font-size:28px;box-shadow:inset 0 1px rgba(241,247,155,.2)}
 .brand-divider{color:var(--gold);margin-inline:7px;font-weight:400}
-.header-caption{font-size:12px;color:var(--muted)}
+.app-header{flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:24px}
+.app-header nav{display:flex;gap:8px;align-items:center;font-size:13px}
+.app-header nav a{display:flex;align-items:center;min-height:44px;padding-inline:12px;border-radius:14px;color:var(--light-green)}
+.app-header nav a:last-child{background:#b8eea310;border:1px solid var(--line)}
+.app-header nav a:hover{text-decoration:underline}
+@media(max-width:420px){.brand{gap:6px;font-size:15px}.brand-divider{margin-inline:2px}.app-header nav{font-size:12px;gap:2px}.app-header nav a{padding-inline:6px}}
 .muted{color:var(--muted)}
 .eyebrow{color:var(--gold);font-size:12px;letter-spacing:.1px;margin-block-end:10px}
 .panel{background:linear-gradient(145deg,rgba(32,72,53,.6),rgba(14,37,34,.72));border:1px solid var(--line);border-radius:22px;box-shadow:inset 0 1px rgba(241,247,155,.12),0 16px 40px rgba(0,0,0,.16);padding:22px}

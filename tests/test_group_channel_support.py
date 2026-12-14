@@ -6,7 +6,7 @@ from unittest.mock import AsyncMock
 from aiogram import Bot
 from aiogram.client.session.base import BaseSession
 from aiogram.methods import GetMe, SendMessage, AnswerCallbackQuery
-from aiogram.types import CallbackQuery, Chat, Message, Update, User
+from aiogram.types import CallbackQuery, Chat, InlineKeyboardMarkup, Message, ReplyKeyboardMarkup, Update, User
 import pytest
 
 import main
@@ -14,7 +14,6 @@ from core import group_support, handlers
 from core.middlewares import clear_channel_cache, clear_maintenance_cache
 from database import db
 from modules.converter.handler import ConvertSG
-from modules.tracker import channels, handler as tracker
 
 NOW = datetime.now(timezone.utc)
 BOT_USER = User(id=123456, is_bot=True, first_name="Chanteh", username="ChantehTools_bot")
@@ -40,7 +39,8 @@ class CapturedSession(BaseSession):
         if isinstance(method, SendMessage):
             self.seq += 1
             return Message(message_id=self.seq, date=NOW, chat=Chat(id=method.chat_id, type="supergroup" if method.chat_id < 0 else "private"),
-                           from_user=BOT_USER, text=method.text, reply_markup=method.reply_markup).as_(bot)
+                           from_user=BOT_USER, text=method.text,
+                           reply_markup=None if isinstance(method.reply_markup, ReplyKeyboardMarkup) else method.reply_markup).as_(bot)
         return True
 
 
@@ -73,7 +73,10 @@ async def test_group_command_keeps_private_fsm_and_other_user_isolated(isolated)
     other = dispatcher.fsm.get_context(bot=bot, chat_id=-100555, user_id=22)
     assert await other.get_state() is None
     sends = [call for call in session.calls if isinstance(call, SendMessage)]
-    assert sends and all(call.reply_parameters.message_id == 1 and call.reply_markup is None for call in sends)
+    assert sends and all(call.reply_parameters.message_id == 1 for call in sends)
+    assert any(isinstance(call.reply_markup, InlineKeyboardMarkup) for call in sends)
+    nav = [b for call in sends for row in (call.reply_markup.inline_keyboard if call.reply_markup else []) for b in row]
+    assert {b.callback_data for b in nav if b.callback_data} >= {"gc:back", "gc:home"}
     await dispatcher.storage.close(); await bot.session.close()
 
 
@@ -84,6 +87,90 @@ async def test_group_ignores_chatter_and_commands_for_other_bot(isolated):
     for idx, text in enumerate(("گپ دوستانه", "/menu@AnotherBot")):
         await dispatcher.feed_update(bot, Update(update_id=idx, message=message(bot, text=text)))
     assert not any(isinstance(call, SendMessage) for call in session.calls)
+
+
+@pytest.mark.asyncio
+async def test_ch_and_slash_ch_open_four_section_quick_menu(isolated):
+    session = CapturedSession(); bot = Bot("123456:" + "a" * 35, session=session)
+    dispatcher = main.build_dispatcher()
+    await dispatcher.feed_update(bot, Update(update_id=1, message=message(bot, text="Ch")))
+    await dispatcher.feed_update(bot, Update(update_id=2, message=message(bot, uid=12, text="/ch", mid=2)))
+    sends = [call for call in session.calls if isinstance(call, SendMessage)]
+    assert len(sends) == 2
+    for sent in sends:
+        assert sent.reply_markup and len(sent.reply_markup.inline_keyboard) == 2
+        assert sum(len(row) for row in sent.reply_markup.inline_keyboard) == 4
+        assert "منوی سریع" in sent.text
+    assert sends[0].reply_markup.__class__.__name__ == "InlineKeyboardMarkup"
+    assert sends[1].reply_markup.__class__.__name__ == "InlineKeyboardMarkup"
+    assert sends[0].reply_parameters.message_id == 1
+    assert sends[1].reply_parameters.message_id == 2
+
+
+@pytest.mark.asyncio
+async def test_ch_query_routes_to_existing_feature_command(isolated, monkeypatch):
+    session = CapturedSession(); bot = Bot("123456:" + "a" * 35, session=session)
+    consume = AsyncMock()
+    monkeypatch.setattr(handlers, "cmd_feature", consume)
+    dispatcher = main.build_dispatcher()
+    await dispatcher.feed_update(bot, Update(update_id=1, message=message(bot, text="ch movie Interstellar")))
+    consume.assert_awaited_once()
+    command = consume.await_args.args[2]
+    assert command.command == "movies" and command.args == "Interstellar"
+    assert not any(isinstance(call, SendMessage) for call in session.calls)
+
+
+@pytest.mark.asyncio
+async def test_ch_multiword_tool_alias_keeps_query_args(isolated, monkeypatch):
+    session = CapturedSession(); bot = Bot("123456:" + "a" * 35, session=session)
+    consume = AsyncMock()
+    monkeypatch.setattr(handlers, "cmd_feature", consume)
+    dispatcher = main.build_dispatcher()
+    await dispatcher.feed_update(
+        bot,
+        Update(update_id=1, message=message(bot, text="ch دریافت فایل از لینک https://example.test/a")),
+    )
+    consume.assert_awaited_once()
+    command = consume.await_args.args[2]
+    assert command.command == "file" and command.args == "https://example.test/a"
+
+
+@pytest.mark.asyncio
+async def test_private_ch_and_ch_crypto_query_use_main_menu_and_feature(isolated, monkeypatch):
+    session = CapturedSession(); bot = Bot("123456:" + "a" * 35, session=session)
+    consume = AsyncMock()
+    monkeypatch.setattr(handlers, "cmd_feature", consume)
+    dispatcher = main.build_dispatcher()
+    await dispatcher.feed_update(bot, Update(update_id=1, message=message(bot, chat=11, text="ch")))
+    menu_send = next(call for call in session.calls if isinstance(call, SendMessage))
+    assert menu_send.reply_markup and menu_send.reply_markup.__class__.__name__ == "InlineKeyboardMarkup"
+    assert sum(len(row) for row in menu_send.reply_markup.inline_keyboard) == 4
+
+    await dispatcher.feed_update(bot, Update(update_id=2, message=message(bot, uid=12, chat=12, text="ch crypto BTC", mid=2)))
+    consume.assert_awaited_once()
+    command = consume.await_args.args[2]
+    assert command.command == "crypto" and command.args == "BTC"
+
+
+@pytest.mark.asyncio
+async def test_non_ch_group_text_is_not_hijacked(isolated):
+    session = CapturedSession(); bot = Bot("123456:" + "a" * 35, session=session)
+    dispatcher = main.build_dispatcher()
+    for idx, text in enumerate(("chatter", "echo ch", "این یک پیام عادی است"), start=1):
+        await dispatcher.feed_update(bot, Update(update_id=idx, message=message(bot, text=text, mid=idx)))
+    assert not any(isinstance(call, SendMessage) for call in session.calls)
+
+
+@pytest.mark.asyncio
+async def test_unknown_ch_query_offers_inline_action_picker(isolated):
+    session = CapturedSession(); bot = Bot("123456:" + "a" * 35, session=session)
+    dispatcher = main.build_dispatcher()
+    await dispatcher.feed_update(bot, Update(update_id=1, message=message(bot, text="ch something unclear")))
+    sent = next(call for call in session.calls if isinstance(call, SendMessage))
+    assert "میانبر سریع" in sent.text
+    callbacks = [button.callback_data for row in sent.reply_markup.inline_keyboard for button in row]
+    assert all(callback and callback.startswith("ch:act:") for callback in callbacks if callback.startswith("ch:"))
+    assert {"gc:back", "gc:home"}.issubset(set(callbacks))
 
 
 @pytest.mark.asyncio
@@ -135,34 +222,6 @@ def test_group_add_link_and_styles():
 
 
 @pytest.mark.asyncio
-async def test_link_private_channel_checks_both_admins_then_ingests_and_removes_access(isolated):
-    bot = SimpleNamespace(id=123456, get_chat=AsyncMock(return_value=SimpleNamespace(id=-100999, type="channel", title="کانال من", username=None)),
-                          get_chat_member=AsyncMock(return_value=SimpleNamespace(status="administrator")))
-    source, created = await channels.link_channel(bot, 11, -100999)
-    assert created and source["source_type"] == "telegram_bot"
-    assert not any(s["id"] == source["id"] for s in await db.tracker_list_due_sources())
-    post = Message(message_id=5, date=NOW, chat=Chat(id=-100999, type="channel", title="کانال"), text="خبر تازه")
-    assert await channels.ingest_post(post, bot) == 1
-    assert await channels.ingest_post(post, bot) == 0
-    items = await db.tracker_recent_items(11)
-    assert items[0]["body"] == "خبر تازه" and "t.me/c/999/5" in items[0]["post_url"]
-    assert await db.tracker_recent_items(22) == []
-    bot.get_chat_member.return_value = SimpleNamespace(status="member")
-    assert await channels.ingest_post(post.model_copy(update={"message_id":6}), bot) == 0
-    assert await db.tracker_get_source(11, source["id"]) is None
-
-
-@pytest.mark.asyncio
-async def test_channel_link_rejects_non_admin_and_removed_bot(isolated):
-    from modules.tracker.service import SourceError
-    bot = SimpleNamespace(id=123456, get_chat=AsyncMock(return_value=SimpleNamespace(id=-100999,type="channel",title="C",username="chan")),
-                          get_chat_member=AsyncMock(side_effect=[SimpleNamespace(status="member"),SimpleNamespace(status="administrator")]))
-    with pytest.raises(SourceError):
-        await channels.link_channel(bot, 11, "@chan")
-    assert await db.tracker_list_sources(11) == []
-
-
-@pytest.mark.asyncio
 async def test_forum_topics_keep_separate_contexts(isolated):
     session = CapturedSession(); bot = Bot("123456:" + "a" * 35, session=session)
     dispatcher = main.build_dispatcher()
@@ -171,23 +230,6 @@ async def test_forum_topics_keep_separate_contexts(isolated):
     untouched = dispatcher.fsm.get_context(bot=bot,chat_id=-100555,user_id=11,thread_id=90)
     assert await active.get_state() == ConvertSG.file.state and await untouched.get_state() is None
     assert all(call.message_thread_id == 80 for call in session.calls if isinstance(call,SendMessage))
-
-
-@pytest.mark.asyncio
-async def test_channel_edit_updates_search_and_preserves_media_reference(isolated):
-    bot = SimpleNamespace(id=123456,get_chat=AsyncMock(return_value=SimpleNamespace(id=-100999,type="channel",title="Mine",username="mine")),
-                          get_chat_member=AsyncMock(return_value=SimpleNamespace(status="administrator")))
-    source,_ = await channels.link_channel(bot,11,"@mine")
-    post = Message(message_id=5,date=NOW,chat=Chat(id=-100999,type="channel",username="mine"),caption="خبر اول",
-                   photo=[{"file_id":"f","file_unique_id":"u","width":20,"height":20}])
-    await channels.ingest_post(post,bot)
-    row, = await db.tracker_recent_items(11)
-    assert row["media"] == [{"type":"telegram_post","telegram_chat_id":-100999,"telegram_message_id":5}]
-    assert row["norm_body"] == "خبر اول"
-    await channels.ingest_post(post.model_copy(update={"caption":"خبر ویرایش شده","edit_date":NOW}),bot)
-    updated, = await db.tracker_recent_items(11)
-    assert updated["id"] == row["id"] and updated["body"] == "خبر ویرایش شده"
-    assert (await db.tracker_search_fts(11,'"ویرایش"'))[0]["id"] == row["id"]
 
 
 @pytest.mark.asyncio

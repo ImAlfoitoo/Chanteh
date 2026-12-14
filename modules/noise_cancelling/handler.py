@@ -4,7 +4,6 @@ Strict color rule: ONLY Back (blue) and Home (red) carry color via core.keyboard
 """
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 import time
@@ -21,17 +20,15 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.noise_cancelling import service
 from utils.bot_ui import (
-    bidi_safe,
     format_error_reply,
     ltr,
     register_ctx_payload,
     output_actions_kb,
-    safe_delete,
     step_card,
     tool_card,
 )
-from utils.queue_manager import run_limited
-from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_workdir, save_incoming, send_path
+from utils.job_queue import Job, run_blocking, run_job, send_path
+from utils.tg_files import FileTooBig, MEDIA_FILTER, human_size, save_incoming
 
 log = logging.getLogger("chanteh.noise_cancelling")
 router = Router(name="noise_cancelling")
@@ -58,8 +55,7 @@ async def _ask_media(message: Message, state: FSMContext) -> None:
                 "<b>پشتیبانی از ویدیو:</b> جایگزینی صدای پاک‌سازی‌شده روی ویدیو بدون افت کیفیت تصویر",
             ],
             "فایل تا ۲۰ مگابایت و حداکثر ۲۰ دقیقه؛ حذف کامل همه صداهای مزاحم همیشه ممکن نیست.",
-            "ویس، فایل صوتی یا ویدیوی خود را ارسال کنید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › 🧹 حذف نویز",
+            "پس از ارسال، شدت حذف صدای مزاحم را انتخاب کنید.",
             send_now="ویس تلگرام، فایل صوتی (MP3 / OGG / WAV / M4A / FLAC) یا ویدیوی خود را بفرستید",
             example="ویسی که در آن صدای باد یا فن شنیده می‌شود",
             output="نسخه صوت یا ویدیو با صدای مزاحم کمتر در همین چت",
@@ -99,36 +95,34 @@ async def receive_media(message: Message, state: FSMContext) -> None:
             parse_mode="HTML",
         )
         return
+    uid = message.from_user.id if message.from_user else 0
+    await run_job(message, uid, "دریافت و بررسی صدا", _receive_media, state)
+
+
+async def _receive_media(job: Job, state: FSMContext) -> None:
+    message, workdir = job.message, job.workdir
     await cleanup_state_workdir(state)
     await state.update_data(workdir=None, src_path=None)
-
-    uid = message.from_user.id if message.from_user else 0
-    workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
-        info = await asyncio.to_thread(service.inspect_media, src)
+        job.stage(2)
+        info = await run_blocking(service.inspect_media, src)
     except FileTooBig:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم فایل ورودی 20 MB است."]),
             parse_mode="HTML",
         )
         return
     except ValueError:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "فایل صوتی معتبر نیست", ["◈ فایل ارسال‌شده دارای جریان صوتی معتبر نیست."]),
             parse_mode="HTML",
         )
         return
     except Exception as exc:
-        cleanup(workdir)
         log.warning("noise_cancelling inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی فایل ناموفق بود", exc), parse_mode="HTML")
         return
-    except BaseException:
-        cleanup(workdir)
-        raise
 
     dur_note = f" | {int(info.duration)}s" if info.duration > 0 else ""
     orig_size = src.stat().st_size
@@ -141,6 +135,7 @@ async def receive_media(message: Message, state: FSMContext) -> None:
         is_video=is_vid,
     )
     await state.set_state(NoiseCancelSG.choose_level)
+    job.stage(3)
     kind_fa = "ویدیو (حذف نویز صدا با حفظ کیفیت تصویر)" if is_vid else "فایل صوتی / ویس"
     await message.answer(
         step_card(
@@ -159,6 +154,7 @@ async def receive_media(message: Message, state: FSMContext) -> None:
         reply_markup=_levels_inline_kb(),
         parse_mode="HTML",
     )
+    job.retain_workdir()
 
 
 def _levels_inline_kb() -> InlineKeyboardMarkup:
@@ -175,21 +171,17 @@ async def _run_noise_cancel(message: Message, state: FSMContext, level: str, lab
         await _ask_media(message, state)
         return
 
-    src = Path(src_str)
-    workdir = Path(workdir_str)
+    await run_job(message, uid, "حذف صدای مزاحم", _process_noise, Path(src_str), data, level, label_text, stage=2)
+
+
+async def _process_noise(job: Job, src: Path, data: dict, level: str, label_text: str) -> None:
+    message, uid = job.message, job.user_id
     orig_sz = int(data.get("orig_size") or src.stat().st_size)
     keep_video = bool(data.get("is_video", False))
 
-    status = await message.answer(
-        bidi_safe(f"{emoji('wait')} در حال حذف نویز عصبی ({html.escape(label_text)})…"),
-        parse_mode="HTML",
-    )
-    out_dir = workdir / f"out_{level}"
     t0 = time.perf_counter()
     try:
-        res = await run_limited(
-            service.cancel_noise, src, out_dir, level, keep_video=keep_video, user_id=uid, status_msg=status
-        )
+        res = await service.cancel_noise(src, job.workdir, level, keep_video=keep_video)
         elapsed = time.perf_counter() - t0
         cap_lines = ["صدای مزاحم کاهش یافت؛ فایل جدید را در پایین دریافت کنید."]
         if res.noise_reduction_db >= 1.0:
@@ -199,6 +191,7 @@ async def _run_noise_cancel(message: Message, state: FSMContext, level: str, lab
         )
         cap = step_card("🔇", html.escape(label_text), cap_lines)
         kind = "video" if res.is_video else "audio"
+        job.stage(3)
         fid, ftype = await send_path(message, res.output_path, display_name=res.output_path.name, caption=cap, kind=kind)
         ctx_tok = None
         if fid:
@@ -232,9 +225,6 @@ async def _run_noise_cancel(message: Message, state: FSMContext, level: str, lab
     except Exception as exc:
         log.warning("noise_cancelling process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "حذف نویز ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(out_dir)
-        await safe_delete(status)
 
 
 @router.callback_query(F.data.startswith("nc:l:"))

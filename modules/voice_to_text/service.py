@@ -1,4 +1,4 @@
-"""Voice-to-text transcription (faster-whisper CPU int8 + GTCRN pre-clean), rich exports (.txt / .srt / .docx / .pdf), and Voice-to-Audio (MP3/M4A/WAV/FLAC)."""
+"""Optional fast Persian STT, local int8 Whisper, timed exports and voice-to-audio."""
 from __future__ import annotations
 
 import asyncio
@@ -6,21 +6,28 @@ import gc
 import html
 import inspect
 import logging
+import math
 import re
 import shutil
 import threading
 import wave
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
+
+import aiohttp
 
 from core.config import WHISPER_DIR, settings, tool
-from utils.http import is_public_http_url
+from utils.http import http_session, is_public_http_url
 from utils.media_probe import normalize_persian, probe_media
 from utils.model_lifecycle import model_lifecycle
-from utils.proc import CommandError, run_cmd
+from utils.job_queue import checkpoint, run_blocking, run_cmd
+from utils.proc import CommandError
 
 NAME = "voice_to_text"
 MAX_AUDIO_SECONDS = 1200  # 20-minute smooth local CPU safety guard
+_GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+_GROQ_MAX_BYTES = 25_000_000
+_FAST_PATH_SECONDS = 2.8
 
 LANG_AUTO = "🌐 خودکار"
 LANG_FA = "🇮🇷 فارسی"
@@ -55,7 +62,7 @@ GENTLE_VAD_PARAMS: dict[str, Any] = {
 log = logging.getLogger("chanteh.voice_to_text")
 
 _model: Any = None
-_model_lock = threading.Lock()
+_model_lock = threading.RLock()
 
 
 def is_model_loaded() -> bool:
@@ -63,16 +70,19 @@ def is_model_loaded() -> bool:
 
 
 def unload_model() -> bool:
-    """Release the cached Whisper model from RAM cleanly (useful for 8 GB VPS idle memory reclamation)."""
+    """A long transcription is still active even if its initial touch has expired."""
     global _model
-    evicted = False
-    with _model_lock:
-        if _model is not None:
-            _model = None
-            evicted = True
-            gc.collect()
-    model_lifecycle.mark_unloaded("whisper")
-    return evicted
+    if not _model_lock.acquire(blocking=False):
+        return False
+    try:
+        if _model is None:
+            return False
+        _model = None
+        model_lifecycle.mark_unloaded("whisper")
+        gc.collect()
+        return True
+    finally:
+        _model_lock.release()
 
 
 model_lifecycle.register("whisper", unload_model)
@@ -101,12 +111,16 @@ def format_srt_time(seconds: float) -> str:
 def _find_local_whisper_snapshot(model_name: str) -> Path | None:
     """Locate an already-downloaded faster-whisper snapshot on disk so we never hit HuggingFace unnecessarily."""
     direct = WHISPER_DIR / model_name
-    if direct.is_dir() and (direct / "model.bin").is_file():
+    def ready(path: Path) -> bool:
+        # Without tokenizer.json faster-whisper tries to resolve a tokenizer online.
+        return all((path / f).is_file() for f in ("model.bin", "config.json", "tokenizer.json"))
+
+    if ready(direct):
         return direct
     repo_dir = WHISPER_DIR / f"models--Systran--faster-whisper-{model_name}" / "snapshots"
     if repo_dir.is_dir():
         for snap in sorted(repo_dir.iterdir(), reverse=True):
-            if snap.is_dir() and (snap / "model.bin").is_file():
+            if ready(snap):
                 return snap
     return None
 
@@ -123,8 +137,8 @@ def get_model():
                 threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 2)))
                 model_name = settings.whisper_model or "small"
                 snap = _find_local_whisper_snapshot(model_name)
-                if snap is None and model_name != "base":
-                    snap = _find_local_whisper_snapshot("base")
+                if snap is None:
+                    snap = _find_local_whisper_snapshot("small" if model_name == "base" else "base")
                 if snap is not None:
                     _model = WhisperModel(
                         str(snap),
@@ -166,10 +180,7 @@ async def download_audio_from_link(url: str, workdir: Path) -> Path:
             return files[0]
 
     try:
-        yt_files = await asyncio.wait_for(
-            asyncio.to_thread(dl_service._download_blocking, clean_url, dl_dir / "yt", "mp3"),
-            timeout=150,
-        )
+        yt_files = await dl_service.download_with_ytdlp(clean_url, dl_dir / "yt", "mp3", timeout=150)
         if yt_files and yt_files[0].exists():
             return yt_files[0]
     except Exception:
@@ -185,18 +196,23 @@ async def prepare_audio(src: Path, outdir: Path) -> Path:
     """Convert any voice/audio/video/video_note into 16kHz mono WAV with gentle denoise & loudness normalization."""
     outdir.mkdir(parents=True, exist_ok=True)
     wav = outdir / "audio.wav"
-    base = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(settings.ffmpeg_threads), "-i", str(src)]
+    base = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(settings.ffmpeg_threads),
+            "-i", str(src), "-map", "0:a:0", "-map_metadata", "-1", "-t", str(MAX_AUDIO_SECONDS + 1)]
+    # Downmix before filtering. Mild attenuation retains soft consonants for the VAD.
     filters = (
-        "highpass=f=70,afftdn=nf=-25,dynaudnorm=f=150:g=11:p=0.9",
+        "aformat=sample_rates=16000:channel_layouts=mono,highpass=f=70,afftdn=nr=6:nf=-45:tn=1,dynaudnorm=f=150:g=11:p=0.9",
         "highpass=f=70,dynaudnorm=f=150:g=11:p=0.9",
         None,
     )
     last_exc: Exception | None = None
     for af in filters:
-        args = [*base, "-af", af, "-ar", "16000", "-ac", "1", "-vn", str(wav)] if af else [*base, "-ar", "16000", "-ac", "1", "-vn", str(wav)]
+        args = [*base, *(["-af", af] if af else []), "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav)]
         try:
             await run_cmd(args, timeout=300)
-            if wav.exists() and wav.stat().st_size > 44:
+            duration = _wav_duration(wav)
+            if duration > MAX_AUDIO_SECONDS:
+                raise ValueError(f"audio_too_long:{int(duration)}")
+            if duration > 0:
                 return wav
         except CommandError as exc:
             last_exc = exc
@@ -211,7 +227,7 @@ async def convert_voice_to_audio(src: Path, outdir: Path, fmt: str = "mp3") -> t
     code = (fmt or "mp3").lower()
     if code not in AUDIO_FORMAT_LABELS:
         raise ValueError(f"unsupported_audio_fmt:{code}")
-    info = await asyncio.to_thread(probe_media, src)
+    info = await run_blocking(probe_media, src)
     if info is not None and not info.has_audio:
         raise ValueError("no_audio_stream")
     if info is not None and info.duration > MAX_AUDIO_SECONDS:
@@ -232,7 +248,7 @@ async def convert_voice_to_audio(src: Path, outdir: Path, fmt: str = "mp3") -> t
         await run_cmd([*base, "-vn", "-ar", "44100", *codec_args, str(out)], timeout=300)
     if not out.exists() or out.stat().st_size == 0:
         raise RuntimeError("empty audio output")
-    out_info = await asyncio.to_thread(probe_media, out)
+    out_info = await run_blocking(probe_media, out)
     dur = out_info.duration if out_info else (info.duration if info else 0.0)
     return out, dur
 
@@ -519,7 +535,9 @@ def _load_wav_float32(wav_path: Path):
         frames = w.readframes(w.getnframes())
     if not frames:
         return np.zeros(0, dtype=np.float32)
-    return np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
+    audio = np.frombuffer(frames, dtype="<i2").astype(np.float32)
+    audio *= 1.0 / 32768.0
+    return audio
 
 
 def _call_transcribe(
@@ -554,14 +572,18 @@ def _call_transcribe(
             from modules.noise_cancelling import service as nc_service
 
             cleaned = wav_path.with_name(f"{wav_path.stem}_gtcrn.wav")
-            if cleaned.is_file() or nc_service.denoise_wav_gtcrn_fast(wav_path, cleaned):
+            if nc_service.denoise_wav_gtcrn_fast(wav_path, cleaned):
                 target_wav = cleaned
         except Exception as exc:
             log.warning("Speech pre-clean failed; using original audio: %s", exc)
             target_wav = wav_path
     audio_input: Any = _load_wav_float32(target_wav) if is_real_whisper else str(wav_path)
     segments, info = model.transcribe(audio_input, **kwargs)
-    return list(segments), info
+    collected = []
+    for segment in segments:
+        checkpoint()
+        collected.append(segment)
+    return collected, info
 
 
 _HALLUCINATION_TAILS = frozenset({
@@ -579,11 +601,95 @@ def _strip_hallucination_tails(text: str) -> str:
     return "\n".join(lines).strip()
 
 
+class _Segment(NamedTuple):
+    start: float | None
+    end: float | None
+    text: str
+
+
+def _transcript(segments: list[Any], language: str, duration: float, *, punctuate: bool = False) -> dict[str, Any]:
+    """Keep the chat text, timed text and subtitles on the same normalized segments."""
+    cleaned: list[_Segment] = []
+    for seg in segments:
+        text = seg.text.strip()
+        if language == "fa" or _has_persian(text):
+            text = normalize_persian(text)
+        if language == "fa":
+            # Only change punctuation after Persian letters, leaving numbers and URLs intact.
+            text = re.sub(r"([آ-غف-يپچژگکی])[ \t]*([,;?])(?=\s|$)",
+                          lambda m: m[1] + {",": "،", ";": "؛", "?": "؟"}[m[2]], text)
+        if text:
+            cleaned.append(_Segment(getattr(seg, "start", None), getattr(seg, "end", None), text))
+    while len(cleaned) > 1 and cleaned[-1].text.lower() in _HALLUCINATION_TAILS:
+        cleaned.pop()
+    if punctuate:
+        for i, seg in enumerate(cleaned):
+            if (i == len(cleaned) - 1 or cleaned[i + 1].start - seg.end >= 1.2) and re.search(r"[آ-غف-يپچژگکی]$", seg.text):
+                cleaned[i] = seg._replace(text=seg.text + ".")
+    text, _, _ = _join_segments(cleaned)
+    return {
+        "text": _strip_hallucination_tails(text), "language": language, "duration": duration,
+        "ts_text": format_timestamped_segments(cleaned), "srt_text": format_srt_segments(cleaned),
+    }
+
+
+def _groq_transcript(payload: dict, duration: float) -> dict[str, Any] | None:
+    """Reject incomplete/implausible responses so timing is never fabricated for exports."""
+    if not isinstance(payload, dict) or not isinstance(payload.get("segments"), list):
+        return None
+    segments = []
+    for row in payload["segments"]:
+        if not isinstance(row, dict) or not isinstance(row.get("text"), str):
+            return None
+        start, end = row.get("start"), row.get("end")
+        if not all(isinstance(t, (int, float)) and math.isfinite(t) for t in (start, end)):
+            return None
+        if not 0 <= start < min(end, duration) or end > duration + 1 or (segments and start < segments[-1].start):
+            return None
+        if row.get("no_speech_prob", 0) > 0.6 and row.get("avg_logprob", -2) < -1:
+            return None
+        segments.append(_Segment(start, min(end, duration), row["text"]))
+    result = _transcript(segments, "fa", duration, punctuate=True)
+    if not re.search(r"[آ-غف-يپچژگکی]", result["text"]) or _looks_repetitive(result["text"]):
+        return None
+    return result
+
+
+async def _groq_persian(wav: Path, key: str) -> dict[str, Any] | None:
+    form = aiohttp.FormData()
+    form.add_field("model", "whisper-large-v3-turbo")
+    form.add_field("language", "fa")
+    form.add_field("temperature", "0")
+    form.add_field("response_format", "verbose_json")
+    form.add_field("timestamp_granularities[]", "segment")
+    headers = {"Authorization": f"Bearer {key}"}
+    async with http_session(_GROQ_URL, settings.proxy_url, headers=headers) as (session, proxy):
+        with wav.open("rb") as audio:
+            form.add_field("file", audio, filename="speech.wav", content_type="audio/wav")
+            async with session.post(_GROQ_URL, data=form, proxy=proxy, allow_redirects=False) as response:
+                if response.status != 200:
+                    log.info("Groq STT HTTP %s, using local Whisper", response.status)
+                    return None
+                return _groq_transcript(await response.json(), _wav_duration(wav))
+
+
 def _transcribe_rich_blocking(wav_path: Path, language: str | None) -> dict[str, Any]:
-    model = get_model()
+    # One CPU worker. Avoid a second copy of the model during a long decode or idle sweep.
+    with _model_lock:
+        checkpoint()
+        model = get_model()
+        try:
+            return _decode_whisper(model, wav_path, language)
+        finally:
+            if _model is not None:
+                model_lifecycle.touch("whisper")
+
+
+def _decode_whisper(model: Any, wav_path: Path, language: str | None) -> dict[str, Any]:
     duration = _wav_duration(wav_path)
 
-    segs_vad, info = _call_transcribe(model, wav_path, language, vad_filter=True, use_gtcrn=True)
+    # Avoid stacking neural suppression on quiet Persian speech before detecting it.
+    segs_vad, info = _call_transcribe(model, wav_path, language, vad_filter=True, use_gtcrn=language != "fa")
     text_vad, covered_vad, last_end = _join_segments(segs_vad)
     info_dur = getattr(info, "duration", None)
     audio_dur = float(info_dur) if isinstance(info_dur, (int, float)) and info_dur > 0 else duration
@@ -596,7 +702,8 @@ def _transcribe_rich_blocking(wav_path: Path, language: str | None) -> dict[str,
     if confirmed_no_speech:
         return {"text": "", "language": getattr(info, "language", None) or language or "unknown",
                 "ts_text": "", "srt_text": "", "duration": audio_dur}
-    need_full_pass = not text_vad
+    repeating = _looks_repetitive(text_vad)
+    need_full_pass = not text_vad or repeating
     if not need_full_pass and audio_dur >= 4.0 and last_end > 0:
         tail_missing = (audio_dur - last_end) >= 4.0
         low_coverage = audio_dur <= 120.0 and (covered_vad / audio_dur) < 0.35
@@ -604,37 +711,16 @@ def _transcribe_rich_blocking(wav_path: Path, language: str | None) -> dict[str,
             need_full_pass = True
 
     chosen_segs = segs_vad
-    text = text_vad
     if need_full_pass:
-        # Fall back to raw FFmpeg-prepared WAV (use_gtcrn=False) so quiet speech is never over-suppressed!
-        segs_full, info_full = _call_transcribe(model, wav_path, language, vad_filter=False, use_gtcrn=False)
+        # For a noisy Persian clip with confirmed speech, try GTCRN with VAD still enabled.
+        retry_clean = language == "fa" and speech_duration is not None
+        segs_full, info_full = _call_transcribe(model, wav_path, language, vad_filter=retry_clean, use_gtcrn=retry_clean)
         text_full, _, _ = _join_segments(segs_full)
-        if text_full and (
-            not text_vad
-            or (len(text_full) > len(text_vad) * 1.15 and not _looks_repetitive(text_full))
-        ):
-            text, info, chosen_segs = text_full, info_full, segs_full
+        if text_full and not _looks_repetitive(text_full) and (repeating or len(text_full) > len(text_vad) * 1.15):
+            info, chosen_segs = info_full, segs_full
 
     detected = getattr(info, "language", None) or (language or "unknown")
-    is_fa = detected == "fa" or _has_persian(text)
-    if is_fa:
-        text = normalize_persian(text)
-    text = _strip_hallucination_tails(text)
-    ts_text = format_timestamped_segments(chosen_segs, persian=is_fa)
-    srt_text = format_srt_segments(chosen_segs, persian=is_fa, fallback_text=text)
-    gc.collect()
-    return {
-        "text": text,
-        "language": detected,
-        "ts_text": ts_text,
-        "srt_text": srt_text,
-        "duration": audio_dur,
-    }
-
-
-def _transcribe_detailed_blocking(wav_path: Path, language: str | None) -> tuple[str, str, str, float]:
-    res = _transcribe_rich_blocking(wav_path, language)
-    return res["text"], res["language"], res["ts_text"], res["duration"]
+    return _transcript(chosen_segs, detected, audio_dur)
 
 
 def _transcribe_blocking(wav_path: Path, language: str | None) -> tuple[str, str]:
@@ -643,7 +729,7 @@ def _transcribe_blocking(wav_path: Path, language: str | None) -> tuple[str, str
 
 
 async def _prepare_and_validate(src: Path, workdir: Path) -> Path:
-    info = await asyncio.to_thread(probe_media, src)
+    info = await run_blocking(probe_media, src)
     if info is not None and not info.has_audio:
         raise ValueError("no_audio_stream")
     if info is not None and info.duration > MAX_AUDIO_SECONDS:
@@ -652,18 +738,30 @@ async def _prepare_and_validate(src: Path, workdir: Path) -> Path:
 
 
 async def transcribe(src: Path, workdir: Path, language: str | None = None) -> tuple[str, str]:
-    """Convert media to WAV via FFmpeg and transcribe with faster-whisper."""
-    wav = await _prepare_and_validate(src, workdir)
-    return await asyncio.to_thread(_transcribe_blocking, wav, language)
+    """Return plain text and the detected language."""
+    result = await transcribe_rich(src, workdir, language)
+    return result["text"], result["language"]
 
 
 async def transcribe_detailed(src: Path, workdir: Path, language: str | None = None) -> tuple[str, str, str, float]:
     """Full transcription returning `(plain_text, detected_lang, timestamped_text, duration_sec)`."""
-    wav = await _prepare_and_validate(src, workdir)
-    return await asyncio.to_thread(_transcribe_detailed_blocking, wav, language)
+    result = await transcribe_rich(src, workdir, language)
+    return result["text"], result["language"], result["ts_text"], result["duration"]
 
 
 async def transcribe_rich(src: Path, workdir: Path, language: str | None = None) -> dict[str, Any]:
     """Rich transcription returning `text`, `language`, `ts_text`, `srt_text`, and `duration`."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _FAST_PATH_SECONDS
     wav = await _prepare_and_validate(src, workdir)
-    return await asyncio.to_thread(_transcribe_rich_blocking, wav, language)
+    key = settings.groq_api_key
+    if language == "fa" and key and loop.time() < deadline and wav.stat().st_size < _GROQ_MAX_BYTES:
+        try:
+            async with asyncio.timeout_at(deadline):
+                result = await _groq_persian(wav, key)
+                if result:
+                    return result
+        except (aiohttp.ClientError, OSError, ValueError, TypeError, OverflowError) as exc:
+            # Never log request headers, provider response text or user audio.
+            log.info("Groq STT unavailable (%s), using local Whisper", type(exc).__name__)
+    return await run_blocking(_transcribe_rich_blocking, wav, language)

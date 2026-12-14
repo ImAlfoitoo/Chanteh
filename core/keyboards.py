@@ -1,37 +1,49 @@
 """Persian reply keyboards — strict color rule: color ONLY on Home (danger) and Back (primary)."""
 from __future__ import annotations
 
-from aiogram.types import KeyboardButton, ReplyKeyboardMarkup
+from aiogram.types import InlineKeyboardButton, KeyboardButton, ReplyKeyboardMarkup, WebAppInfo
+
+SITE_URL = "https://chanteh.pages.dev/"
+PRICES_URL = "https://chanteh-prices.pages.dev/"
+
+
+def site_button(text: str, url: str, *, private: bool) -> InlineKeyboardButton:
+    if private:
+        return InlineKeyboardButton(text=text, web_app=WebAppInfo(url=url))
+    return InlineKeyboardButton(text=text, url=url)
+
 
 BTN_TOOLS = "🧰 ابزارها"
 BTN_CRYPTO = "💎 ارز دیجیتال / Crypto"
 BTN_SUPPORT = "💬 پشتیبانی"
 BTN_MOVIES = "🎬 فیلم و سریال"
-BTN_TRACKER = "🔔 رصدگر هوشمند"
-BTN_CHANNEL = BTN_TRACKER  # backwards-compatible alias for legacy imports
 BTN_BACK = "🏠 منوی اصلی"  # back to main menu (red)
 BTN_PREV = "🔙 بازگشت"  # back one step (blue)
 
 COMING_SOON_MAIN_BTNS: frozenset[str] = frozenset()
 
-# module key -> button label (order = menu order, 2 columns x 5 exact balanced rows, 10 unique leading emojis)
+# module key -> button label (order = menu order, 2 columns, unique leading emojis)
 TOOL_LABELS: dict[str, str] = {
     "downloader": "⬇️ دانلود عکس و ویدیو",
     "file_fetcher": "📦 دریافت فایل از لینک",
     "converter": "🔄 تبدیل نوع فایل",
     "archiver": "🗜 کاهش حجم و فایل فشرده",
-    "quality": "✨ بهبود عکس و صدا و ویدیو",
+    "quality": "✨ بهبود عکس، صدا و ویدیو",
     "music_finder": "🎧 پیدا کردن آهنگ",
     "qrcode_tool": "🔳 ساخت و خواندن کد QR",
     "voice_to_text": "🎙 تبدیل متن",
     "translator": "🌐 ترجمه متن و فایل",
-    "link_maker": "🔗 ساخت لینک اشتراک‌گذاری",
+    "link_maker": "🔗 ساخت لینک و اشتراک‌گذاری",
+}
+
+NESTED_LABELS = {
     "sticker_maker": "🎭 ساخت استیکر",
     "website_host": "🌍 میزبانی وب‌سایت",
 }
 
 # Sub-tools & main-menu feature modules mounted alongside TOOL_LABELS
 EXTRA_MODULE_ROUTERS: tuple[str, ...] = (
+    *NESTED_LABELS,
     "web_optimizer",
     "image_quality",
     "video_quality",
@@ -40,12 +52,12 @@ EXTRA_MODULE_ROUTERS: tuple[str, ...] = (
     "crypto",
     "support",
     "movies",
-    "tracker",
 )
 
 # texts that must always reach the core/menu handlers, never be eaten as user input
 MENU_TEXTS: frozenset[str] = frozenset(
-    {BTN_TOOLS, BTN_SUPPORT, BTN_CRYPTO, BTN_MOVIES, BTN_TRACKER, BTN_BACK, BTN_PREV, *COMING_SOON_MAIN_BTNS, *TOOL_LABELS.values()}
+    {BTN_TOOLS, BTN_SUPPORT, BTN_CRYPTO, BTN_MOVIES, BTN_BACK, BTN_PREV, *COMING_SOON_MAIN_BTNS,
+     *TOOL_LABELS.values(), *NESTED_LABELS.values()}
 )
 
 
@@ -60,6 +72,14 @@ def nav_row(*, include_prev: bool = True) -> list[KeyboardButton]:
     if include_prev:
         return [_btn(BTN_PREV, style="primary"), _btn(BTN_BACK, style="danger")]
     return [_btn(BTN_BACK, style="danger")]
+
+
+def inline_nav_row() -> list[InlineKeyboardButton]:
+    """The only colored inline navigation controls used by group pages."""
+    return [
+        InlineKeyboardButton(text=BTN_PREV, callback_data="gc:back", style="primary"),
+        InlineKeyboardButton(text=BTN_BACK, callback_data="gc:home", style="danger"),
+    ]
 
 
 def grid(
@@ -83,12 +103,11 @@ def grid(
 
 
 def main_menu() -> ReplyKeyboardMarkup:
-    """5-button main menu (2+2+1 balanced grid, all neutral — strict color rule: color ONLY on Back/Home)."""
+    """4-button main menu in a balanced 2x2 grid; all buttons are neutral."""
     return ReplyKeyboardMarkup(
         keyboard=[
             [_btn(BTN_TOOLS), _btn(BTN_CRYPTO)],
             [_btn(BTN_SUPPORT), _btn(BTN_MOVIES)],
-            [_btn(BTN_TRACKER)],
         ],
         resize_keyboard=True,
         is_persistent=True,

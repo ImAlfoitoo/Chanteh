@@ -24,7 +24,7 @@ export function mountChart(container) {
     <p class="chart-help">روی نمودار بکشید یا کلیدهای جهت‌نما را بزنید تا قیمت و زمان هر نقطه را ببینید.</p>`;
   const canvas = container.querySelector('canvas'), select = container.querySelector('select');
   const message = container.querySelector('.chart-message'), price = container.querySelector('output'), moment = container.querySelector('time');
-  let points = [], active = -1, days = 7, symbol = 'BTC', source = '', visible = false, controller, chart, requestId = 0;
+  let points = [], active = -1, days = 7, symbol = 'BTC', visible = false, controller, chart, requestId = 0;
 
   function readout(index) {
     const point = points[index]; if (!point) return;
@@ -49,6 +49,7 @@ export function mountChart(container) {
     });
   }
   async function load() {
+    const source = select.selectedOptions[0]?.dataset.source;
     if (!visible || !source) return;
     controller?.abort(); controller = new AbortController(); const current = ++requestId;
     points = []; active = -1; chart?.destroy(); chart = null;
@@ -85,8 +86,9 @@ export function mountChart(container) {
       controller?.abort(); requestId++; points = []; chart?.destroy(); chart = null;
       price.textContent = '—'; moment.textContent = ''; container.querySelector('.chart-source').textContent = '';
       message.hidden = false; message.textContent = coins.length ? 'در حال آماده‌سازی نمودار…' : 'قیمت ارز دریافت نشد؛ «تازه‌سازی» را بزنید.';
-      source = coins[0]?.source || ''; select.replaceChildren(...coins.map(coin => {
-        const option = el('option', '', `${coin.name} (${coin.code})`); option.value = coin.code; return option;
+      select.replaceChildren(...coins.map(coin => {
+        const option = el('option', '', `${coin.name} (${coin.code})`);
+        option.value = coin.code; option.dataset.source = coin.source; return option;
       }));
       if (!coins.some(coin => coin.code === symbol)) symbol = coins[0]?.code || 'BTC'; select.value = symbol;
     },

@@ -7,6 +7,9 @@ import stat
 from types import SimpleNamespace
 import zipfile
 from unittest.mock import AsyncMock
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.storage.base import StorageKey
+from aiogram.fsm.storage.memory import MemoryStorage
 
 from aiohttp import web
 import pytest
@@ -161,6 +164,48 @@ def archive(tmp_path, files):
             entry.filename = name  # Preserve malicious backslashes even on Windows.
             zipped.writestr(entry,data)
     return path
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('action', ['offline', 'cancel', 'publish', 'expired'])
+async def test_hosting_preview_consent(tmp_path, monkeypatch, action):
+    message = SimpleNamespace(from_user=SimpleNamespace(id=11), document=SimpleNamespace(file_name='site.zip'),
+                              answer=AsyncMock(), edit_text=AsyncMock(), bot=None)
+    state = FSMContext(MemoryStorage(), StorageKey(bot_id=1, chat_id=11, user_id=11))
+    folder = tmp_path / 'preview'
+    folder.mkdir()
+    src = archive(folder, {'index.html': '<h1>Hello</h1>', 'a&b.css': 'body{}'})
+    monkeypatch.setattr(handler, 'new_workdir', lambda uid: folder)
+    monkeypatch.setattr(handler, 'save_incoming', AsyncMock(return_value=src))
+    publish = AsyncMock(return_value={'site_id':'abc', 'title':'example', 'status':'building'})
+    monkeypatch.setattr(handler, 'publishing_enabled', lambda: action != 'offline')
+    monkeypatch.setattr(service, 'GitHubPages', lambda: SimpleNamespace(publish=publish))
+    await handler.open_tool(message, state)
+    privacy = message.answer.await_args.args[0]
+    assert 'شناسهٔ تلگرام' in privacy and 'کد ورود' in privacy
+    await handler.receive_bundle(message, state)
+    card = message.answer.await_args
+    assert 'a&amp;b.css' in card.args[0]
+    choices = [row[0].callback_data for row in card.kwargs['reply_markup'].inline_keyboard]
+    if action == 'offline':
+        assert 'هنوز فعال نشده' in card.args[0] and choices == ['wh:list']
+        assert not folder.exists() and not (await state.get_data()).get('hosting_file')
+        publish.assert_not_awaited()
+        return
+    assert 'GitHub' in card.args[0] and 'سابقه' in card.args[0]
+    call = SimpleNamespace(answer=AsyncMock(), message=message, from_user=message.from_user)
+    for old in ('wh:publish', 'wh:cancel', 'wh:publish:old', 'wh:cancel:old'):
+        call.data = old
+        await handler.cb_publish(call, state)
+        assert call.answer.await_args.kwargs['show_alert'] and folder.exists()
+    publish.assert_not_awaited()
+    if action == 'expired':
+        src.unlink()
+    call.data = choices[1 if action == 'cancel' else 0]
+    await handler.cb_publish(call, state)
+    await handler.cb_publish(call, state)
+    assert publish.await_count == (1 if action == 'publish' else 0)
+    assert not folder.exists() and await state.get_state() == handler.HostingSG.upload.state
 
 
 def test_zip_supports_static_assets_and_single_wrapper_folder(tmp_path):

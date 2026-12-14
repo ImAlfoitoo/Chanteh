@@ -17,7 +17,7 @@ from PIL import UnidentifiedImageError
 from core.config import ToolMissing
 from core.emoji_helper import emoji
 from core.handlers import cleanup_state_workdir, clear_state, register_back
-from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
+from core.keyboards import MENU_TEXTS, NESTED_LABELS, TOOL_LABELS, grid
 from modules.converter import service
 from utils.bot_ui import (
     bidi_safe,
@@ -29,16 +29,14 @@ from utils.bot_ui import (
     register_pending_job,
     output_actions_kb,
     safe_clear_markup,
-    safe_delete,
     step_card,
     tool_card,
 )
-from utils.queue_manager import run_limited
-from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_workdir, save_incoming, send_path
+from utils.job_queue import Job, cancel_job, deliver_files, run_blocking, run_job, send_path
+from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_workdir, save_incoming
 
 log = logging.getLogger("chanteh.converter")
 router = Router(name="converter")
-from utils.job_queue import cancel_job
 # One state-independent callback for progress cards across all heavy modules.
 router.callback_query.register(cancel_job, F.data.startswith("job:cancel:"))
 LABEL = TOOL_LABELS["converter"]
@@ -68,6 +66,7 @@ def _pdf_lock(uid: int) -> asyncio.Lock:
 
 class ConvertSG(StatesGroup):
     target = State()
+    stickers = State()
     file = State()
 
 
@@ -86,44 +85,59 @@ def _page_slice(page: int) -> tuple[int, int]:
 
 def targets_page_kb(page: int = 0) -> ReplyKeyboardMarkup:
     """Compatibility navigation for old clients; format choices live in targets_inline_kb."""
-    return grid([], placeholder="نوع خروجی را از دکمه‌های کارت انتخاب کنید…")
+    return grid([], placeholder="فرمت خروجی را انتخاب کنید یا نامش را بنویسید…")
 
 
 async def _show_targets(message: Message, state: FSMContext, page: int = 0) -> None:
     await cleanup_state_workdir(state)
     pages = total_pages()
     page = max(0, min(page, pages - 1))
-    await state.update_data(pdf_images=[], merge_pdfs=[], workdir=None, page=page, target=None)
+    await state.update_data(pdf_images=[], merge_pdfs=[], workdir=None, page=page, target=None, from_stickers=False)
     await state.set_state(ConvertSG.target)
-    await message.answer("🔄 ابتدا نوع فایل خروجی را از کارت زیر انتخاب کنید.", reply_markup=grid([]))
+    await message.answer("🔄 تبدیل نوع فایل", reply_markup=targets_page_kb(page))
     await message.answer(
         tool_card(
             emoji("convert"),
-            f"تبدیل نوع فایل (صفحه {page + 1} از {pages})",
-            "مثلاً عکس را به PDF، ویدیو را به آهنگ یا سند را به متن تبدیل کنید؛ چند PDF را هم می‌توانید یکی کنید.",
+            "انتخاب خروجی",
+            "نوع فایل را تغییر دهید، چند PDF را یکی کنید یا استیکر بسازید.",
             [
                 "اسناد و PDF: <code>PDF</code>، <code>ادغام PDF</code>، <code>DOCX</code>، <code>TXT</code>، <code>MD</code>، <code>HTML</code>، <code>RTF</code>، <code>XLSX</code>، <code>CSV</code>، <code>PPTX</code> + OCR فارسی/انگلیسی",
                 "تصویر و استیکر: <code>PNG</code>، <code>JPG</code>، <code>WEBP</code>، استیکر ثابت و ویدیویی، <code>BMP</code>، <code>TIFF</code>، <code>ICO</code>، <code>AVIF</code>، <code>SVG</code>",
                 "صوت و ویدیو: <code>MP3</code>، <code>OGG</code>، <code>WAV</code>، <code>M4A</code>، <code>FLAC</code>، <code>AAC</code>، <code>OPUS</code>، <code>GIF</code>، <code>MP4</code>، <code>WEBM</code>، <code>MKV</code>، <code>MOV</code>، <code>AVI</code>",
             ],
-            "هر فایل ورودی تا ۲۰ مگابایت؛ همه نوع فایل‌ها به یکدیگر قابل تبدیل نیستند.",
-            "فرمت خروجی مورد نظر را انتخاب کنید (یا نام فرمت مثل <code>gif</code> یا <code>flac</code> را تایپ کنید):",
-            breadcrumb="🏠 منو › 🧰 ابزارها › 🔄 تبدیل فرمت",
-            send_now="نوع خروجی را از دکمه‌های زیر انتخاب کنید؛ سپس فایل را بفرستید",
-            example="<code>pdf</code> ، <code>gif</code> ، <code>mp3</code> یا <code>docx</code>",
-            output="فایل تبدیل‌شده به فرمت انتخابی (با عبور خودکار از محدودیت ارسال تا ۵۰۰MB)",
+            "هر فایل تا ۲۰ مگابایت.",
+            "برای دیدن فرمت‌های دیگر از دکمه‌های پایین فهرست استفاده کنید.",
+            send_now="خروجی را انتخاب کنید یا نام آن را بنویسید، سپس فایل را بفرستید",
+            example="برای جدا کردن صدای ویدیو، اول <code>mp3</code> بنویسید و بعد ویدیو را بفرستید.",
+            output="فایل تبدیل‌شده در همین گفتگو",
         ),
         reply_markup=targets_inline_kb(page),
         parse_mode="HTML",
     )
 
 
+def target_label(code: str) -> str:
+    label = service.TARGETS[code]
+    if code in ("pdf_merge", "ocr_pdf"):
+        return label
+    if code in ("sticker", "video_sticker"):
+        return "🧩 استیکر ثابت" if code == "sticker" else label
+    kinds = {"pdf": "سند", "docx": "ورد", "gif": "گیف", "xlsx": "اکسل", "pptx": "اسلاید",
+             "csv": "جدول", "html": "صفحه وب", "ico": "آیکون", "ogg": "ویس"}
+    kind = kinds.get(code)
+    if not kind:
+        kind = ("عکس" if code in service.IMAGE_TARGETS else "صدا" if code in service.AUDIO_TARGETS
+                else "ویدیو" if code in service.VIDEO_TARGETS else "متن")
+    return f"{label.split()[0]} {kind} {code.upper()}"
+
+
 def targets_inline_kb(page: int = 0) -> InlineKeyboardMarkup:
     page = max(0, min(page, total_pages() - 1))
     start, end = _page_slice(page)
-    buttons = [InlineKeyboardButton(text=label, callback_data=f"cv:target:{code}")
-               for label, code in list(service.LABEL_TO_TARGET.items())[start:end]]
+    buttons = [InlineKeyboardButton(text=target_label(code), callback_data=f"cv:target:{code}")
+               for code in list(service.TARGETS)[start:end]]
     rows = [buttons[i:i + 2] for i in range(0, len(buttons), 2)]
+    rows.insert(0, [InlineKeyboardButton(text=NESTED_LABELS["sticker_maker"], callback_data="gc:open:sticker_maker")])
     pages = []
     if page:
         pages.append(InlineKeyboardButton(text=PAGE_PREV, callback_data=f"cv:page:{page - 1}"))
@@ -153,11 +167,17 @@ async def cb_target_page(call: CallbackQuery, state: FSMContext) -> None:
 
 
 async def _back_from_file(message: Message, state: FSMContext) -> None:
-    page = int((await state.get_data()).get("page", 0))
+    data = await state.get_data()
+    if data.get("from_stickers") and data.get("target"):
+        from modules.sticker_maker.handler import open_tool
+        await open_tool(message, state)
+        return
+    page = int(data.get("page", 0))
     await _show_targets(message, state, page=page)
 
 
 register_back(ConvertSG.file, _back_from_file)
+register_back(ConvertSG.stickers, _back_from_file)
 
 
 @router.message(F.text == LABEL)
@@ -187,8 +207,8 @@ async def paginate_targets(message: Message, state: FSMContext) -> None:
         step_card(
             emoji("convert"),
             f"فرمت‌های تبدیل — صفحه {nxt + 1} از {pages}",
-            ["◈ فرمت مقصد را از کیبورد انتخاب کنید یا نام آن را تایپ نمایید."],
-            "فرمت مقصد را انتخاب کنید:",
+            ["◈ فرمت خروجی را انتخاب کنید یا نام آن را بنویسید."],
+            "پس از انتخاب، فایل را بفرستید.",
         ),
         reply_markup=targets_inline_kb(nxt),
         parse_mode="HTML",
@@ -211,7 +231,7 @@ async def _select_target(message: Message, state: FSMContext, target: str) -> No
     await message.answer(
         step_card(
             "✅",
-            f"گزینه انتخابی: {html.escape(service.TARGETS[target])}",
+            f"تبدیل به {html.escape(target_label(target))}",
             lines,
             "حالا فایل خود را ارسال کنید:",
         ),
@@ -221,11 +241,13 @@ async def _select_target(message: Message, state: FSMContext, target: str) -> No
 
 
 @router.message(ConvertSG.target, F.text.in_(set(service.LABEL_TO_TARGET)))
+@router.message(ConvertSG.stickers, F.text.in_(set(service.LABEL_TO_TARGET)))
 async def choose_target(message: Message, state: FSMContext) -> None:
     await _select_target(message, state, service.LABEL_TO_TARGET[message.text])
 
 
 @router.message(ConvertSG.target, ~F.text.in_(MENU_TEXTS | PAGE_BUTTONS))
+@router.message(ConvertSG.stickers, ~F.text.in_(MENU_TEXTS | PAGE_BUTTONS))
 async def invalid_target(message: Message, state: FSMContext) -> None:
     typed = (message.text or "").strip().lower().lstrip(".")
     alias = {"jpeg": "jpg", "word": "docx", "tif": "tiff", "markdown": "md", "htm": "html", "merge": "pdf_merge", "ادغام": "pdf_merge"}.get(typed, typed)
@@ -234,7 +256,7 @@ async def invalid_target(message: Message, state: FSMContext) -> None:
         return
     page = int((await state.get_data()).get("page", 0))
     await message.answer(
-        f"{emoji('error')}  لطفاً یکی از فرمت‌های کیبورد را انتخاب کنید، نام فرمت را تایپ کنید (مثلاً <code>gif</code> یا <code>docx</code>) یا صفحه را عوض کنید.",
+        f"{emoji('error')} ابتدا فرمت خروجی را با دکمه‌های زیر انتخاب کنید یا نام آن را بنویسید (مثلاً <code>gif</code>). سپس فایل را بفرستید.",
         reply_markup=targets_inline_kb(page),
         parse_mode="HTML",
     )
@@ -252,11 +274,15 @@ async def _do_finish_images_pdf(message: Message, state: FSMContext, uid: int) -
             )
             return
         await state.update_data(pdf_images=[], workdir=None)
-    workdir = Path(wd_str)
-    status = await message.answer(bidi_safe(f"{emoji('wait')} در حال ساخت PDF از {len(imgs)} تصویر…"), parse_mode="HTML")
+    await run_job(message, uid, "ساخت PDF از تصاویر", _images_pdf, imgs, stage=2, workdir=Path(wd_str))
+
+
+async def _images_pdf(job: Job, imgs: list[Path]) -> None:
+    message, uid = job.message, job.user_id
     succeeded = False
     try:
-        out = await run_limited(service.images_to_pdf, imgs, workdir / "out" / "chanteh_images.pdf", user_id=uid, status_msg=status)
+        out = await service.images_to_pdf(imgs, job.workdir / "out" / "chanteh_images.pdf")
+        job.stage(3)
         fid, ftype = await send_path(
             message,
             out,
@@ -285,9 +311,6 @@ async def _do_finish_images_pdf(message: Message, state: FSMContext, uid: int) -
     except Exception as exc:
         log.warning("images_to_pdf failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "ساخت PDF ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(workdir)
-        await safe_delete(status)
     if succeeded:
         await message.answer(
             step_card(
@@ -335,12 +358,16 @@ async def _do_finish_merge_pdfs(message: Message, state: FSMContext, uid: int) -
             )
             return
         await state.update_data(merge_pdfs=[], workdir=None)
-    workdir = Path(wd_str)
-    status = await message.answer(bidi_safe(f"{emoji('wait')} در حال ادغام {len(pdfs)} فایل PDF…"), parse_mode="HTML")
+    await run_job(message, uid, "ادغام فایل‌های PDF", _merge_pdfs, pdfs, stage=2, workdir=Path(wd_str))
+
+
+async def _merge_pdfs(job: Job, pdfs: list[Path]) -> None:
+    message, uid = job.message, job.user_id
     t0 = time.perf_counter()
     try:
-        out = await run_limited(service.merge_pdfs, pdfs, workdir / "out" / "merged.pdf", user_id=uid, status_msg=status)
+        out = await service.merge_pdfs(pdfs, job.workdir / "out" / "merged.pdf")
         elapsed = time.perf_counter() - t0
+        job.stage(3)
         fid, ftype = await send_path(
             message,
             out,
@@ -363,9 +390,6 @@ async def _do_finish_merge_pdfs(message: Message, state: FSMContext, uid: int) -
     except Exception as exc:
         log.warning("merge_pdfs failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "ادغام فایل‌های PDF ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(workdir)
-        await safe_delete(status)
 
 
 @router.callback_query(F.data == "cv:done:merge")
@@ -388,29 +412,30 @@ async def finish_merge_pdfs(message: Message, state: FSMContext) -> None:
     await _do_finish_merge_pdfs(message, state, uid)
 
 
-async def _run_single_conversion(message: Message, target: str, src: Path, workdir: Path, uid: int) -> None:
-    status = await message.answer(f"{emoji('wait')} در حال پردازش (<b>{html.escape(service.TARGETS[target])}</b>)…", parse_mode="HTML")
+async def _run_single_conversion(job: Job, target: str, src: Path) -> None:
+    message, uid = job.message, job.user_id
+    job.stage(2)
     t0 = time.perf_counter()
     try:
         total_p = 0
-        outs = await run_limited(service.convert, target, src, workdir / "out", user_id=uid, status_msg=status)
+        outs = await service.convert(target, src, job.workdir / "out")
         if target in service.IMAGE_TARGETS and service.kind_of(src) == "pdf":
             try:
-                total_p = await asyncio.to_thread(service.pdf_page_count, src)
+                total_p = await run_blocking(service.pdf_page_count, src)
             except Exception:
                 total_p = 0
         elapsed = time.perf_counter() - t0
         last_fid, last_ftype, last_name = "", "document", ""
         from utils import limit_bypass
 
+        job.stage(3)
         if len(outs) > limit_bypass.get_item_threshold():
-            await limit_bypass.deliver_files_sequenced(
+            await deliver_files(
                 message,
                 outs,
                 title=f"تبدیل به {target.upper()} ({len(outs)} فایل)",
                 kind_fn=service.output_kind,
                 caption_fn=lambda o, idx, tot: bidi_safe(f"🔄 <b>{target.upper()}</b> ({idx}/{tot}) | 📦 {human_size(o.stat().st_size)}"),
-                delete_after_send=True,
             )
         else:
             for idx, o in enumerate(outs):
@@ -477,9 +502,6 @@ async def _run_single_conversion(message: Message, target: str, src: Path, workd
     except Exception as exc:
         log.warning("convert failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "تبدیل ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(workdir)
-        await safe_delete(status)
 
 
 @router.message(ConvertSG.file, MEDIA_FILTER)
@@ -611,23 +633,22 @@ async def handle_file(message: Message, state: FSMContext) -> None:
         )
         return
 
-    workdir = new_workdir(uid)
+    await run_job(message, uid, f"تبدیل به {html.escape(service.TARGETS[target])}", _receive_single, state, target)
+
+
+async def _receive_single(job: Job, state: FSMContext, target: str) -> None:
+    message, uid, workdir = job.message, job.user_id, job.workdir
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
     except FileTooBig:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم فایل ورودی 20 MB است."]),
             parse_mode="HTML",
         )
         return
     except Exception as exc:
-        cleanup(workdir)
         await message.answer(format_error_reply(emoji("error"), "دریافت فایل ناموفق بود", exc), parse_mode="HTML")
         return
-    except BaseException:
-        cleanup(workdir)
-        raise
 
     # Pre-action summary & instant cancel on heavy files (>= 4MB)
     size_bytes = src.stat().st_size if src.exists() else 0
@@ -647,9 +668,10 @@ async def handle_file(message: Message, state: FSMContext) -> None:
             reply_markup=pre_action_kb(tok, prefix="cvpj"),
             parse_mode="HTML",
         )
+        job.retain_workdir()
         return
 
-    await _run_single_conversion(message, target, src, workdir, uid)
+    await _run_single_conversion(job, target, src)
 
 
 @router.callback_query(F.data.startswith("cvpj:"))
@@ -677,7 +699,8 @@ async def handle_converter_pending(call: CallbackQuery, state: FSMContext) -> No
     await safe_clear_markup(call)
     await state.update_data(workdir=None)
     if call.message:
-        await _run_single_conversion(call.message, job["target"], Path(job["src"]), workdir, uid)
+        await run_job(call.message, uid, "تبدیل فایل", _run_single_conversion,
+                      job["target"], Path(job["src"]), stage=2, workdir=workdir)
     else:
         cleanup(workdir)
 

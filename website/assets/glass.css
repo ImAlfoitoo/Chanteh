@@ -1,10 +1,36 @@
 .theme { display:grid; place-items:center; width:44px; height:44px; border:1px solid var(--line); border-radius:50%; background:#77dabb16; flex:none }
 .theme svg { width:21px; height:21px }
-.hero { background:radial-gradient(ellipse closest-side at 25% 55%,#20c69318,transparent) }
-.scene { min-width:0; perspective:1000px; position:relative }
+:root { --paper:#071c21; --surface:#113039b8; --halo:#00beb52e; --edge:#c4fff629; --ink:#f4fffd }
+:root[data-theme=light] { --paper:#f5fafb; --surface:#ffffffbf; --halo:#34dec734; --edge:#ffffffed; --ink:#102e38; --mint:#006f60; --soft:#3d5964 }
+html body,html[data-theme=light] body { background:radial-gradient(ellipse 52% 640px at 20% 330px,var(--halo),transparent),radial-gradient(ellipse 46% 660px at 92% 150px,#6194ff16,transparent),var(--paper); color:var(--ink) }
+body::before { content:''; position:absolute; inset:0 0 auto; height:800px; pointer-events:none; background-image:radial-gradient(var(--line) 1px,transparent 1px); background-size:22px 22px; mask-image:radial-gradient(ellipse 50% 55% at 26% 45%,black,transparent) }
+html .site-header,html[data-theme=light] .site-header { background:color-mix(in srgb,var(--paper) 84%,transparent); backdrop-filter:blur(24px) saturate(160%) }
+.home-nav { gap:clamp(13px,1.8vw,28px); font-size:.9rem }
+.home-nav [aria-current],.home-nav a:hover { color:var(--mint); text-decoration:underline; text-underline-offset:9px }
+.brand-link img { filter:drop-shadow(0 5px 9px #079e8733) }
+.intro { width:fit-content; border:1px solid var(--line); padding:4px 14px; border-radius:30px; background:var(--surface); font-size:.84rem }
+.hero h1 { line-height:1.29; font-size:clamp(3.4rem,5.9vw,5.35rem) }
+.hero em { color:var(--mint) }
+.hero em svg { color:var(--gold) }
+.hero p { text-wrap:pretty }
+.btn,.theme,input,.filters button { background:var(--surface); box-shadow:inset 0 1px var(--edge) }
+html .btn-primary,html[data-theme=light] .btn-primary { color:white; background:linear-gradient(115deg,#006960,#00796a); border:1px solid #3db89b; box-shadow:0 10px 25px #049d8030,inset 0 1px #fff5 }
+html:not([data-theme=light]) .btn-primary { background:linear-gradient(115deg,#51e1cf,#72ffc0); color:#052923 }
+.btn:hover { filter:brightness(1.08) }
+.scene { min-width:0; position:relative; isolation:isolate }
 .model { transform-style:preserve-3d; position:relative; pointer-events:none; margin:auto }
 .art,.orbit { width:100%; height:auto; display:block }
-.orbit { position:absolute; inset:0 }
+.orbit { position:absolute; inset:0; transform:translateZ(-55px) }
+.art { transform:translateZ(15px); filter:drop-shadow(0 22px 18px #024d5440) }
+.lens { position:absolute; inset:27% 26% 40% 22%; transform:translateZ(21px) rotate(-6deg); border-radius:24%; background:radial-gradient(ellipse at var(--light-x,20%) var(--light-y,16%),#ffffff80,transparent 55%); mix-blend-mode:screen }
+.gem { position:absolute; display:grid; place-items:center; width:14%; aspect-ratio:1; border-radius:30%; transform:translateZ(var(--z)) rotate(var(--angle)); color:white; background:linear-gradient(145deg,#ffffff80,transparent 43%,#03274744),var(--tint); border:1px solid #fffd; box-shadow:0 14px 22px #01233c33,inset 2px 3px 5px #fffa,inset -3px -5px 6px #00233f44,0 4px 0 var(--tint); backdrop-filter:blur(5px) saturate(170%) }
+.gem::before { content:''; position:absolute; inset:3%; border-radius:inherit; border:1px solid #ffffff54; background:radial-gradient(circle at var(--light-x,18%) var(--light-y,12%),#fff8,transparent 50%) }
+.lens::before { content:''; position:absolute; inset:0; border-radius:inherit; backdrop-filter:url(#refraction) saturate(125%); mask-image:linear-gradient(115deg,transparent 5%,black 15%,transparent 30%,transparent 74%,black 85%,transparent 95%) }
+.gem svg { width:57%; height:57%; filter:drop-shadow(0 2px 2px #00213a4f); stroke-width:2.6 }
+.sound { left:9%; top:18%; --tint:#8063eae6; --angle:-15deg; --z:68px }
+.movie { right:10%; top:12%; --tint:#fa567ee6; --angle:14deg; --z:95px }
+.chart { left:11%; bottom:17%; --tint:#ee9313ed; --angle:9deg; --z:110px }
+.telegram { right:12%; bottom:15%; --tint:#139be7e6; --angle:-9deg; --z:75px; border-radius:50%; width:16% }
 .pillars a,#catalog-items article,.articles-grid > * {
   position:relative;
   box-shadow:inset 0 1px #ffffff33,inset 0 -1px #00190f24,var(--shade,0px) 14px 35px #032a211a;
@@ -38,33 +64,55 @@
 #privacy { background:linear-gradient(115deg,#72d2f60c,#4deba512); margin-bottom:48px }
 #privacy p { max-width:88ch; margin-top:14px }
 #result-count:not(:empty) { margin-bottom:14px; font-size:.93rem }
+.pillars a,html .glass-panel,html .glass-card,html #catalog-items article { box-shadow:inset 0 1px var(--edge),0 12px 34px #052e3b0c; border-radius:24px }
+.pillars a { background:radial-gradient(circle at 90% 0%,color-mix(in srgb,var(--accent) 18%,transparent),transparent 72%),var(--surface) }
+.pillars svg { border:1px solid var(--line); box-shadow:inset 0 1px var(--edge); width:54px; height:54px; padding:12px }
+.filters button,.tool-tag,.article-cat { border-radius:30px }
+.article-cat { display:inline-block; padding:3px 14px; font-weight:650; font-size:.85rem; background:#15ca9d16; border:1px solid var(--line) }
+main.section { padding-top:36px }
+.article-header,.article-card,.toc-card { position:relative }
+.article-header { padding-bottom:14px; border-bottom:1px solid var(--line) }
+.article-header h1 { font-size:clamp(1.65rem,3vw,2.35rem); font-weight:900 }
+.lead { font-size:1.08rem; max-width:78ch; line-height:2.15 }
+.article-shell { padding:clamp(18px,4vw,54px); min-width:0 }
+.article-prose h2,.toc-card h2 { border-inline-start:4px solid var(--mint); padding-inline-start:14px }
+.article-prose li::marker,.toc-list li::marker { color:var(--mint); font-weight:800 }
+.article-prose li { margin-block:8px }
+.article-card h2 { margin-top:14px }
+.article-card h2 a { color:var(--ink) }
+.article-card h2 a::after { content:''; position:absolute; inset:0; border-radius:24px }
+.article-card h2 a:hover { color:var(--mint) }
+main > .articles-grid { margin-top:38px }
+.article-card { padding:clamp(20px,3vw,36px) }
+.article-card p { margin-bottom:0 }
+details[open] { background:linear-gradient(90deg,transparent,#2ebab711); padding-inline:18px; border-radius:14px }
+@media(min-width:951px) and (max-width:1100px) { .nav-inner { width:96%; gap:8px } .home-nav { gap:12px; font-size:.84rem } .nav-actions { gap:8px } }
+@media(max-width:420px) { .hero .btn { font-size:.82rem; padding-inline:9px } .actions { gap:5px } }
 [data-theme=light] .pillars a:nth-child(3) { --accent:#ab2848 }
 [data-theme=light] .pillars a:nth-child(4) { --accent:#006498 }
 @media(max-width:760px) {
-  .model { width:min(95%,390px) }
+  .model { width:min(100%,430px) }
+  .intro { margin-inline:auto }
+  .hero h1 { font-size:clamp(2.7rem,11.5vw,4rem) }
   .scene { overflow:clip }
   .hero { background:none }
 }
 @media(prefers-reduced-motion:no-preference) {
   .hero em path { stroke-dasharray:180; animation:trace .85s ease-out both }
   .theme svg { animation:turn .35s ease-out }
-  .orbit { animation:arrive .85s ease-out both }
+  .gem { animation:float 4.5s ease-in-out both }
+  .movie,.chart { animation-delay:.38s }
   .model,.pillars a,#catalog-items article,.articles-grid > * { transition:transform .42s cubic-bezier(.22,1,.36,1),border-color .22s }
-  .lit .model,.lit:is(.pillars a,#catalog-items article,.articles-grid > *) {
-    transform:rotateX(var(--pitch)) rotateY(var(--yaw)) translateZ(6px);
-    transition-property:border-color;
-  }
-  .lit::after {
+  .lit:is(.pillars a,#catalog-items article)::after {
     content:''; position:absolute; inset:0; border-radius:inherit; pointer-events:none;
     background:radial-gradient(220px circle at var(--lx) var(--ly),#b2ffed21,transparent),linear-gradient(var(--glint),transparent 20%,#ffffff0e 43%,transparent 50%);
     box-shadow:inset 0 1px 1px #fff4;
   }
-  .scene.lit::after { box-shadow:none; border-radius:50%; background:radial-gradient(165px circle at var(--lx) var(--ly),#fffacf38,transparent) }
   .lit:is(.pillars a,#catalog-items article,.articles-grid > *) { transform:perspective(1000px) rotateX(var(--pitch)) rotateY(var(--yaw)) translateZ(6px); border-color:var(--accent,var(--mint)); transform-style:preserve-3d }
   .lit :is(h3,svg) { transform:translateZ(12px) }
   @keyframes trace { from { stroke-dashoffset:180 } }
   @keyframes turn { from { transform:rotate(-45deg) scale(.8) } }
-  @keyframes arrive { from { transform:translate3d(0,10px,0); opacity:0 } to { transform:translateZ(65px) } }
+  @keyframes float { 25% { translate:0 -8px } 75% { translate:0 5px } }
 }
 @media(prefers-reduced-motion:reduce) {
   .pillars a:hover { transform:none }

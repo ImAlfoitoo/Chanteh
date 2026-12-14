@@ -201,8 +201,7 @@ class Settings:
     storage_min_free_gb: float = 10.0
     file_cache_ttl_days: int = 30
     file_cache_max_rows: int = 20000
-    tracker_poll_interval_seconds: int = 180
-    tracker_item_ttl_days: int = 30
+    groq_api_key: str = field(default="", repr=False)
 
 
 def _int(value: str | None, default: int = 0) -> int:
@@ -279,6 +278,7 @@ def load_settings() -> Settings:
         ai_cpu_threads=max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), _default_ai_cpu_threads()))),
         proxy_url=(os.getenv("PROXY_URL") or "").strip(),
         whisper_model=(os.getenv("WHISPER_MODEL") or "small").strip(),
+        groq_api_key=(os.getenv("GROQ_API_KEY") or "").strip(),
         cookies_file=_detect_cookies_file(),
         ui_preview_mode=_bool(os.getenv("UI_PREVIEW_MODE"), False),
         limit_bypass_ttl_seconds=max(5, min(300, _int(os.getenv("LIMIT_BYPASS_TTL_SECONDS"), 45))),
@@ -297,8 +297,6 @@ def load_settings() -> Settings:
         storage_min_free_gb=max(1.0, min(100.0, float(os.getenv("STORAGE_MIN_FREE_GB") or 10.0))),
         file_cache_ttl_days=max(1, min(365, _int(os.getenv("FILE_CACHE_TTL_DAYS"), 30))),
         file_cache_max_rows=max(500, min(200000, _int(os.getenv("FILE_CACHE_MAX_ROWS"), 20000))),
-        tracker_poll_interval_seconds=max(30, min(3600, _int(os.getenv("TRACKER_POLL_INTERVAL_SECONDS"), 180))),
-        tracker_item_ttl_days=max(1, min(180, _int(os.getenv("TRACKER_ITEM_TTL_DAYS"), 30))),
     )
 
 

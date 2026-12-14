@@ -55,8 +55,8 @@ def _mode_inline_kb() -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🎨 ساخت QR Code", callback_data="qr:mode:make"),
-                InlineKeyboardButton(text="📷 خواندن هوشمند QR", callback_data="qr:mode:read"),
+                InlineKeyboardButton(text="🎨 ساخت کد QR", callback_data="qr:mode:make"),
+                InlineKeyboardButton(text="📷 خواندن کد QR", callback_data="qr:mode:read"),
             ]
         ]
     )
@@ -76,22 +76,16 @@ async def _show_modes(message: Message, state: FSMContext) -> None:
                 "<b>اسکن هوشمند QR:</b> بازیابی مستقیم عکس/فایل چنته، خروجی آماده <code>.vcf</code> برای مخاطب، کپی یک‌لمسی رمز Wi-Fi و تشخیص خودکار لینک/ویدیو",
             ],
             f"حداکثر طول متن ساخت QR حدود {service.MAX_QR_BYTES} بایت؛ برای خواندن، تصاویر ثابت تا 20 MB پشتیبانی می‌شود.",
-            "حالت مورد نظر را از دکمه‌های شیشه‌ای زیر انتخاب کنید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › 🔳 QR Code",
-            send_now="ابتدا «ساخت QR Code» یا «خواندن هوشمند QR» را بزنید و سپس متن، لینک، فایل یا تصویر QR را ارسال کنید",
-            example="<code>https://example.com</code> یا <code>wifi: MyNet / 12345678</code>",
-            output="تصویر <code>PNG</code> خوانای QR Code (یا در حالت اسکن: فایل اصلی، متن، رمز Wi-Fi و کارت مخاطب <code>.vcf</code>)",
+            "برای خواندن کد، تمام کد باید در عکس واضح باشد.",
+            send_now="ابتدا «ساخت کد QR» یا «خواندن کد QR» را بزنید. برای ساخت، متن، لینک یا فایل بفرستید و برای خواندن، عکس کد را بفرستید",
+            example="برای ساخت کد یک سایت، لینک آن را بفرستید، مثلاً <code>https://example.com</code>",
+            output="تصویر کد یا محتوای داخل آن",
         ),
-        reply_markup=grid([], placeholder="حالت ساخت یا خواندن QR Code را انتخاب کنید…"),
+        reply_markup=grid([], placeholder="ابتدا ساخت یا خواندن کد را انتخاب کنید…"),
         parse_mode="HTML",
     )
     await message.answer(
-        step_card(
-            "⚙️",
-            "انتخاب عملیات QR Code",
-            ["◈ یکی از دو حالت «ساخت QR» یا «خواندن هوشمند QR» را انتخاب کنید."],
-            "عملیات را بزنید:",
-        ),
+        "می‌خواهید کد بسازید یا آن را بخوانید؟",
         reply_markup=_mode_inline_kb(),
         parse_mode="HTML",
     )
@@ -173,7 +167,7 @@ async def pick_read(message: Message, state: FSMContext) -> None:
 @router.message(QRSG.mode, ~F.text.in_(MENU_TEXTS))
 async def invalid_mode(message: Message) -> None:
     await message.answer(
-        f"{emoji('error')} لطفاً یکی از دو دکمه شیشه‌ای «ساخت QR Code» یا «خواندن هوشمند QR» را بزنید.",
+        f"{emoji('error')} لطفاً «ساخت کد QR» یا «خواندن کد QR» را بزنید.",
         reply_markup=_mode_inline_kb(),
         parse_mode="HTML",
     )

@@ -28,7 +28,7 @@ class QualitySG(StatesGroup):
 async def _show_hub(message: Message, state: FSMContext) -> None:
     await clear_state(state)
     await state.set_state(QualitySG.hub)
-    await message.answer("✨ راهنمای بهبود فایل در کارت زیر است.", reply_markup=grid([]))
+    await message.answer("✨ کدام بخش فایل را می‌خواهید بهبود دهید؟", reply_markup=grid([]))
     await message.answer(
         tool_card(
             emoji("quality"),
@@ -41,11 +41,10 @@ async def _show_hub(message: Message, state: FSMContext) -> None:
                 "<b>نویز کنسلینگ (جدید):</b> حذف هوشمند باد، فن و شلوغی محیط از ویس، صوت و ویدیو",
             ],
             "هر فایل ورودی تا ۲۰ مگابایت؛ مدت مجاز در ابزار انتخابی توضیح داده می‌شود.",
-            "بخش مورد نظر را انتخاب کنید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت",
-            send_now="ابتدا یکی از ۴ ابزار عکس، ویدیو، صدا یا حذف صدای مزاحم را از دکمه‌های زیر انتخاب کنید",
-            example="برای پاک‌کردن صدای باد از ویس، «حذف صدای مزاحم» را انتخاب کنید",
-            output="رسانه ارتقایافته با وضوح بالاتر یا صدای پاک‌سازی‌شده (با پشتیبانی خودکار تا ۵۰۰MB)",
+            "پس از ارسال فایل، میزان بهبود را انتخاب کنید.",
+            send_now="اول یکی از دکمه‌های زیر را بزنید، سپس فایل اصلی را بفرستید",
+            example="برای کم کردن صدای باد در ویس، «حذف صدای مزاحم» را بزنید",
+            output="نسخهٔ بهبودیافته در همین گفتگو",
         ),
         reply_markup=_hub_inline_kb(),
         parse_mode="HTML",
@@ -103,7 +102,7 @@ async def choose_noise_cancelling(message: Message, state: FSMContext) -> None:
 @router.message(QualitySG.hub, ~F.text.in_(MENU_TEXTS))
 async def invalid_hub_choice(message: Message) -> None:
     await message.answer(
-        f"{emoji('error')} لطفاً یکی از گزینه‌های عکس، ویدیو، صوت یا نویز کنسلینگ را از کیبورد انتخاب کنید.",
+        f"{emoji('error')} ابتدا یکی از دکمه‌های زیر را بزنید، سپس فایل را بفرستید.",
         reply_markup=_hub_inline_kb(),
         parse_mode="HTML",
     )

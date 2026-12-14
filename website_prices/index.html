@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#edf8f3">
-  <meta name="description" content="در بازار چنته قیمت ارز دیجیتال، طلا، سکه و فلزات ایران و جهان را به تومان و دلار مقایسه کنید، نمودارها را ببینید و تبدیل ارز را با حسابگر فوری انجام دهید.">
+  <meta name="google-site-verification" content="UTGBqmJlydfAkB6RQsADZEDVHt4OrmBPnIkXbsAbg2g">
+  <meta name="description" content="قیمت لحظه‌ای ارز دیجیتال و طلا را در بازار چنته دنبال کنید. نرخ دلار، تتر و سکه را به تومان مقایسه کنید و با نمودار و حسابگر ارز تغییرات را بسنجید.">
   <link rel="canonical" href="https://chanteh-prices.pages.dev/">
   <meta property="og:locale" content="fa_IR">
   <meta property="og:site_name" content="چنته">
@@ -13,12 +14,13 @@
   <meta property="og:title" content="بازار چنته | قیمت ارز، طلا و فلزات">
   <meta property="og:description" content="نمودار قیمت، مقایسه بازار ایران و جهان و حسابگر فوری تومان و دلار">
   <meta property="og:image" content="https://chanteh-prices.pages.dev/assets/chanteh-logo.jpg">
+  <meta property="og:image:alt" content="نشان چنته">
   <meta name="twitter:card" content="summary">
   <meta name="twitter:title" content="بازار چنته | قیمت ارز، طلا و فلزات">
   <meta name="twitter:description" content="قیمت‌های منتخب، نمودار تعاملی و تبدیل فوری ارز">
   <meta name="twitter:image" content="https://chanteh-prices.pages.dev/assets/chanteh-logo.jpg">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"WebApplication","name":"بازار چنته","url":"https://chanteh-prices.pages.dev/","applicationCategory":"FinanceApplication","operatingSystem":"Any","inLanguage":"fa-IR","offers":{"@type":"Offer","price":0,"priceCurrency":"IRR"}}</script>
-  <title>قیمت دلار، طلا، سکه و ارز دیجیتال | نمودار و حسابگر بازار چنته</title>
+  <title>قیمت لحظه‌ای ارز دیجیتال و طلا، دلار و سکه | بازار چنته</title>
   <link rel="preload" href="assets/fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="icon" href="assets/mark.svg">
   <link rel="stylesheet" href="assets/market.css">
@@ -30,7 +32,7 @@
 <body>
   <a class="skip" href="#market">رفتن به بازار</a>
   <header><div class="wrap bar">
-    <a class="brand" href="https://chanteh.pages.dev/" aria-label="بازگشت به سایت چنته"><img src="assets/mark.svg" width="42" height="42" alt="">بازار چنته</a>
+    <a class="brand" href="https://chanteh.pages.dev/" aria-label="بازار چنته، بازگشت به سایت چنته"><img src="assets/mark.svg" width="42" height="42" alt="">بازار چنته</a>
     <nav aria-label="بازارها">
       <button data-page="overview" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h5l3-9 4 16 3-10 2 3h3"/></svg>وضعیت بازار</button>
       <button data-page="prices" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4v3m0 9v5M3 7h4v9H3zM12 2v2m0 8v5M10 4h4v8h-4zM19 6v4m0 8v4m-2-12h4v8h-4z"/></svg>قیمت لحظه‌ای</button>
@@ -42,7 +44,7 @@
   </div></header>
   <main class="wrap" id="market" tabindex="-1">
     <div class="bar intro">
-      <div class="heading"><img src="assets/exchange.svg" width="116" height="90" alt=""><div><h1>وضعیت بازار</h1><a href="#guide">منابع قیمت</a> · <a href="#articles">مقاله‌ها</a> · <a href="#faq">پرسش‌ها</a></div></div>
+      <div class="heading"><img src="assets/exchange.svg" width="116" height="90" alt=""><div><h1>قیمت ارز دیجیتال، دلار و طلا</h1><a href="#guide">منابع قیمت</a> · <a href="#articles">مقاله‌ها</a> · <a href="#faq">پرسش‌ها</a></div></div>
       <span id="status" role="status">داده‌های نمونه</span><button id="reload" hidden>تازه‌سازی</button><div class="switch" role="group" aria-label="واحد قیمت"><button data-unit="toman" aria-pressed="true">تومان</button><button data-unit="usd" aria-pressed="false">دلار</button></div>
     </div>
     <noscript>برای بررسی نمودارها جاوااسکریپت مرورگر را فعال کنید.</noscript>
@@ -53,7 +55,7 @@
         <div class="bar"><h2 id="list-title">فهرست قیمت‌ها</h2>
           <label class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg><input type="search" id="query" placeholder="جستجوی نام یا نماد" aria-label="جستجوی نام یا نماد"></label>
         </div>
-        <div class="groups"><button data-view="all">همه</button><button data-view="crypto">رمزارز</button><button data-view="iran">ارز و فلزات ایران</button><button data-view="global">فلزات جهان</button><button data-view="saved">★ منتخب‌ها</button></div>
+        <div class="groups" role="group" aria-label="فیلتر دارایی‌ها"><button data-view="all">همه</button><button data-view="crypto">رمزارز</button><button data-view="iran">ارز و فلزات ایران</button><button data-view="global">فلزات جهان</button><button data-view="saved">★ منتخب‌ها</button></div>
         <table><thead><tr><th scope="col">دارایی</th><th scope="col"><button id="sort-price">قیمت ↕</button></th><th scope="col"><button id="sort-change">۲۴ ساعت ↕</button></th><th scope="col" aria-label="منتخب‌ها">☆</th></tr></thead><tbody></tbody></table>
         <p id="empty" role="status" hidden></p>
       </section>
@@ -73,10 +75,10 @@
     <h2>تبدیل ارز و دارایی</h2>
     <label>مقدار<input id="amount" dir="ltr" inputmode="decimal" value="۱" maxlength="24"></label>
     <div class="bar"><label>از<select id="from"></select></label><button id="swap" type="button" aria-label="جابه‌جایی واحدها">⇄</button><label>به<select id="to"></select></label></div>
-    <output id="result"></output><small id="calc-note"></small>
+    <output id="result" for="amount from to" aria-label="نتیجهٔ تبدیل" aria-describedby="calc-note"></output><small id="calc-note"></small>
   </form>
     <section id="articles" aria-labelledby="reading-title">
-      <h2 id="reading-title">راهنمای خواندن قیمت‌ها</h2>
+      <h2 id="reading-title">راهنمای مقایسهٔ قیمت دلار، تتر و طلای ۱۸ عیار</h2>
       <div class="stories">
         <a class="story panel" href="articles/gold-price"><svg aria-hidden="true" viewBox="0 0 120 86"><use href="assets/market-art.svg#gold"/></svg><strong>قیمت یک گرم طلای ۱۸ عیار چطور به دست می‌آید؟</strong><span>از اونس جهانی تا هزینهٔ نهایی فاکتور طلا</span><b>محاسبه با مثال ←</b></a>
         <a class="story panel" href="articles/dollar-tether"><svg aria-hidden="true" viewBox="0 0 120 86"><use href="assets/market-art.svg#cash"/></svg><strong>چرا قیمت تتر با دلار آزاد فرق دارد؟</strong><span>مقایسهٔ نرخ خرید، کارمزد و مبلغ دریافتی</span><b>مقایسهٔ دو نرخ ←</b></a>
@@ -94,6 +96,7 @@
         <p>باز کردن <a href="https://t.me/ChantehTools_bot">ربات چنته</a> شما را به تلگرام می‌برد. پیش از ارسال پیام یا فایل، <a href="https://chanteh.pages.dev/#privacy">راهنمای حریم خصوصی ربات</a> را بخوانید.</p>
       </div>
       <div id="faq"><h2>پرسش‌های رایج</h2>
+        <details><summary>چطور قیمت لحظه‌ای ارز دیجیتال و طلا را در تلگرام ببینم؟</summary><p>در <a href="https://t.me/ChantehTools_bot">ربات تلگرامی چنته</a> بخش «ارز دیجیتال» را باز کنید و «بازار و حسابگر» را بزنید. زمان آخرین به‌روزرسانی را کنار نرخ بررسی کنید. اگر برچسب «ذخیره‌شده» می‌بینید، نرخ ممکن است تغییر کرده باشد.</p></details>
         <details><summary>چرا تتر دو بار در فهرست دیده می‌شود؟</summary><p>در بخش «ارز و فلزات ایران» نرخ تومانی بازار داخلی را می‌بینید. در «رمزارز» مبنا قیمت دلاری تتر است. معادل تومانی این دو لزوماً یکی نیست. <a href="articles/dollar-tether">روش مقایسهٔ تتر و دلار</a></p></details>
         <details><summary>چطور تومان را به دلار تبدیل کنم؟</summary><p>در «حسابگر فوری»، «از» را روی تومان و «به» را روی دلار آزاد بگذارید. اگر مبلغ روی رسید به ریال است، ابتدا آن را بر ۱۰ تقسیم کنید. با دکمهٔ جابه‌جایی می‌توانید جهت تبدیل را عوض کنید.</p></details>
         <details><summary>نبض بازار چه دارایی‌هایی را می‌شمارد؟</summary><p>شمارنده‌ها فقط نرخ‌هایی را در نظر می‌گیرند که تغییر مثبت یا منفی مشخص دارند و قدیمی نیستند. در حالت نمونه، شمارش هم آموزشی است. تعداد دارایی‌های صعودی به‌تنهایی میزان رشد بازار را نشان نمی‌دهد.</p></details>
@@ -105,6 +108,6 @@
       </div>
     </section>
   </main>
-  <footer class="wrap"><a href="#privacy">حریم خصوصی بازار</a> · <a href="https://chanteh.pages.dev/">صفحهٔ اصلی چنته</a> · <a href="https://chanteh.pages.dev/#capabilities">امکانات چنته</a> · <a href="https://chanteh.pages.dev/articles/persian-voice-to-text-whisper">تبدیل ویس به متن</a> · <a href="https://t.me/ChantehTools_bot">ربات چنته در تلگرام</a></footer>
+  <footer class="wrap"><a href="#privacy">حریم خصوصی بازار</a> · <a href="https://chanteh.pages.dev/">صفحهٔ اصلی چنته</a> · <a href="https://chanteh-miniapp.pages.dev/">مینی‌اپ چنته</a> · <a href="https://chanteh.pages.dev/#capabilities">امکانات چنته</a> · <a href="https://chanteh.pages.dev/articles/persian-voice-to-text-whisper">تبدیل ویس به متن</a> · <a href="https://t.me/ChantehTools_bot">ربات چنته در تلگرام</a></footer>
 </body>
 </html>

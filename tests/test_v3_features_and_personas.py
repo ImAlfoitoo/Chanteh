@@ -361,7 +361,7 @@ async def test_contextual_mklink_bridge_and_all_11_tools_guides(tmp_path: Path):
     # Every single tool under «ابزارها» (10 tools) + all sub-tools & main-menu Crypto show structured Persian guides
     import importlib
 
-    assert len(keyboards.TOOL_LABELS) == 12
+    assert len(keyboards.TOOL_LABELS) == 10
     all_mods = list(keyboards.TOOL_LABELS) + list(keyboards.EXTRA_MODULE_ROUTERS)
     for tool_key in all_mods:
         mod = importlib.import_module(f"modules.{tool_key}.handler")
@@ -444,11 +444,11 @@ async def test_main_menu_crypto_prices_fallback_cache_and_navigation(monkeypatch
 
     cr_s.clear_cache()
 
-    # 5-button Main Menu (2+2+1 balanced grid; Crypto on main menu, NOT inside TOOL_LABELS)
+    # 4-button Main Menu (balanced 2x2 grid; Crypto on main menu, NOT inside TOOL_LABELS)
     mm = keyboards.main_menu().keyboard
     assert [b.text for b in mm[0]] == [keyboards.BTN_TOOLS, keyboards.BTN_CRYPTO]
     assert [b.text for b in mm[1]] == [keyboards.BTN_SUPPORT, keyboards.BTN_MOVIES]
-    assert [b.text for b in mm[2]] == [keyboards.BTN_TRACKER]
+    assert len(mm) == 2
     assert keyboards.BTN_CRYPTO not in keyboards.TOOL_LABELS.values()
 
     # 34 curated coins: Page 1 = Overview/Metals/Gainers + 10 coins, Page 2 = 14 coins (NO Overview/Metals/Gainers), Page 3 = 10 coins
@@ -498,9 +498,12 @@ async def test_main_menu_crypto_prices_fallback_cache_and_navigation(monkeypatch
     m_open = sim_msg(keyboards.BTN_CRYPTO, uid=95)
     await cr_h.open_tool(m_open, st)
     assert await st.get_state() == cr_h.CryptoSG.menu.state
-    menu_btns = [b.text for row in m_open.answer.await_args_list[0].kwargs["reply_markup"].keyboard for b in row]
-    assert menu_btns == [keyboards.BTN_PREV, keyboards.BTN_BACK]
-    assert any(b.callback_data == "cr:prices" for row in m_open.answer.await_args.kwargs["reply_markup"].inline_keyboard for b in row)
+    menu_markup = m_open.answer.await_args_list[0].kwargs["reply_markup"]
+    site, *flows = [b for row in menu_markup.inline_keyboard for b in row]
+    assert site.url == "https://chanteh-prices.pages.dev/" and site.callback_data is None
+    assert [b.text for b in flows] == [cr_h.BTN_STATUS, cr_h.BTN_PRICES, cr_h.BTN_CALCULATOR]
+    assert [b.callback_data for b in flows] == ["cr:status", "cr:prices", "cr:calc"]
+    assert all(b.style is None for row in menu_markup.inline_keyboard for b in row)
 
     # No display-only purchasing or subscription stubs remain.
     assert not hasattr(cr_h, "pick_buy_crypto")

@@ -13,7 +13,7 @@ from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMar
 
 from core.emoji_helper import emoji
 from core.handlers import clear_state, register_back
-from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
+from core.keyboards import MENU_TEXTS, NESTED_LABELS, TOOL_LABELS, grid
 from database import db
 from modules.link_maker import service
 from modules.qrcode_tool import service as qr_service
@@ -34,8 +34,8 @@ log = logging.getLogger("chanteh.link_maker")
 router = Router(name="link_maker")
 LABEL = TOOL_LABELS["link_maker"]
 
-BTN_SINGLE = "✨ ساخت لینک تک‌موردی"
-BTN_BUNDLE = "📦 ساخت لینک چندموردی (بسته)"
+BTN_SINGLE = "✨ لینک یک پیام یا فایل"
+BTN_BUNDLE = "📦 لینک چند پیام یا فایل"
 BTN_ATTACH_POST = "📌 قرار دادن لینک زیر پیام"
 BTN_EXTERNAL = "🌐 ثبت لینک عمومی"
 BTN_MY_LINKS = "📋 لینک‌های من"
@@ -350,6 +350,7 @@ def _menu_inline_kb() -> InlineKeyboardMarkup:
                 InlineKeyboardButton(text=BTN_MY_LINKS, callback_data="lm:menu:mine"),
                 InlineKeyboardButton(text=BTN_DEFAULT_SIG, callback_data="lm:menu:sig"),
             ],
+            [InlineKeyboardButton(text=NESTED_LABELS["website_host"], callback_data="gc:open:website_host")],
         ]
     )
 
@@ -399,32 +400,26 @@ async def _show_menu(message: Message, state: FSMContext) -> None:
     await message.answer(
         tool_card(
             emoji("link"),
-            "ساخت لینک برای اشتراک‌گذاری",
-            "برای متن یا فایل‌هایتان یک لینک بسازید تا دیگران با باز کردن آن، محتوا را از همین ربات دریافت کنند.",
+            "ساخت لینک و اشتراک‌گذاری",
+            "با یک لینک، پیام یا فایل را از طریق ربات به دیگران برسانید.",
             [
                 "<b>لینک اختصاصی چنته</b> (تک‌موردی یا بسته تا ۲۰ آیتم) با ذخیره شناسه تلگرام بدون اشغال فضای سرور و نمایش کارت کامل به گیرنده",
                 "<b>لینک عمومی دلخواه</b> برای ثبت و استفاده از هر آدرس اینترنتی معتبر در کنار لینک‌های چنته",
                 "<b>قرار دادن لینک زیر پیام</b>: ساخت پست آماده فوروارد با امضا داخل متن/کپشن و دکمه شیشه‌ای خنثی زیر پیام",
                 "ذخیره <b>امضای پیش‌فرض</b> در حافظه چنته + مدیریت کامل و آمار بازدید در «لینک‌های من»",
             ],
-            f"تا {service.MAX_BUNDLE_ITEMS} آیتم در هر بسته و حداکثر {service.MAX_LINKS_PER_USER} لینک فعال برای هر کاربر.",
-            "عملیات مورد نظر را از پنل شیشه‌ای زیر انتخاب کنید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › 🔗 لینکسازی",
-            send_now="«ساخت لینک» را بزنید؛ سپس متن یا فایل مورد نظرتان را بفرستید",
-            example="عکس، ویدیو، PDF، متن دلخواه یا لینک <code>https://example.com</code>",
-            output="لینک اشتراکی اختصاصی چنته همراه با کارت آمار، دکمه کپی، QR Code و امکان قرار دادن زیر پیام",
+            f"هر بسته تا {service.MAX_BUNDLE_ITEMS} مورد و هر کاربر تا {service.MAX_LINKS_PER_USER} لینک فعال.",
+            "برای بررسی فایل‌های سایت و وضعیت انتشار، «میزبانی وب‌سایت» را بزنید.",
+            send_now="گزینهٔ یک یا چند پیام را بزنید و محتوا را بفرستید",
+            example="چند عکس در یک لینک",
+            output="لینک قابل کپی با آمار بازدید",
         ),
         reply_markup=grid([]),
         parse_mode="HTML",
     )
     # Message 2: 100% neutral Inline action menu
     await message.answer(
-        step_card(
-            "⚙️",
-            "منوی عملیات لینکسازی",
-            ["◈ همه امکانات ساخت لینک، دکمه شیشه‌ای زیر پیام و مدیریت لینک‌ها در یک نگاه:"],
-            "گزینه دلخواه را بزنید:",
-        ),
+        "برای ویرایش یا غیرفعال کردن لینک، «لینک‌های من» را بزنید.",
         reply_markup=_menu_inline_kb(),
         parse_mode="HTML",
     )
@@ -561,7 +556,7 @@ async def pick_single(message: Message, state: FSMContext) -> None:
     await message.answer(
         step_card(
             "✨",
-            "ساخت لینک تک‌موردی (اختصاصی چنته)",
+            "ساخت لینک برای یک پیام یا فایل",
             [
                 "◈ <b>کاربرد:</b> یک متن، عکس، ویدیو، ویس، فایل صوتی یا سند بفرستید تا بلافاصله لینک اختصاصی آن ساخته شود.",
                 "◉ پس از ساخت می‌توانید عنوان/توضیح اضافه کنید یا مستقیماً دکمه شیشه‌ای آن را زیر پیام قرار دهید.",
@@ -581,13 +576,13 @@ async def pick_bundle(message: Message, state: FSMContext) -> None:
     await message.answer(
         step_card(
             "📦",
-            "ساخت لینک چندموردی (بسته اختصاصی چنته)",
+            "یک لینک برای چند پیام یا فایل",
             [
                 "◈ <b>کاربرد:</b> چند عکس، ویدیو، فایل، ویس یا متن را پشت‌سرهم بفرستید تا همه داخل <b>یک لینک واحد</b> قرار گیرند.",
                 "◉ وقتی کاربر لینک را باز کند، کارت مشخصات کامل به همراه تمام فایل‌ها و پیام‌ها برایش ارسال می‌شود.",
                 f"○ <b>محدودیت:</b> حداکثر {service.MAX_BUNDLE_ITEMS} مورد در هر بسته.",
             ],
-            f"آیتم‌ها را بفرستید و در پایان «{BTN_DONE_BUNDLE}» را بزنید:",
+            f"پیام‌ها یا فایل‌ها را به‌ترتیب بفرستید و در پایان «{BTN_DONE_BUNDLE}» را بزنید.",
         ),
         reply_markup=_bundle_done_inline_kb(quick=False),
         parse_mode="HTML",
@@ -721,7 +716,7 @@ async def show_my_links(message: Message, state: FSMContext, *, user_id: int | N
 @router.message(LinkMakerSG.menu, ~F.text.in_(MENU_TEXTS | _MENU_BTNS))
 async def invalid_menu(message: Message) -> None:
     await message.answer(
-        f"{emoji('error')} لطفاً یکی از گزینه‌های شیشه‌ای لینکسازی را انتخاب کنید.",
+        f"{emoji('error')} ابتدا نوع لینک را از دکمه‌های زیر انتخاب کنید.",
         reply_markup=_menu_inline_kb(),
         parse_mode="HTML",
     )

@@ -4,7 +4,6 @@
 """
 from __future__ import annotations
 
-import asyncio
 import gc
 import logging
 import os
@@ -15,6 +14,7 @@ from pathlib import Path
 from PIL import Image, ImageFilter, ImageOps
 
 from core.config import SR_DIR, settings
+from utils.job_queue import checkpoint, run_blocking
 from utils.model_lifecycle import model_lifecycle
 
 log = logging.getLogger("chanteh.image_quality")
@@ -86,21 +86,22 @@ def is_supported_image(path: Path | str) -> bool:
 
 
 def _flatten_rgb(im: Image.Image) -> Image.Image:
-    im = ImageOps.exif_transpose(im)
-    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
-        rgba = im.convert("RGBA")
+    ImageOps.exif_transpose(im, in_place=True)
+    if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+        rgba = im if im.mode == "RGBA" else im.convert("RGBA")
         bg = Image.new("RGB", rgba.size, (255, 255, 255))
-        bg.paste(rgba, mask=rgba.split()[3])
+        bg.paste(rgba, mask=rgba.getchannel("A"))
         return bg
-    return im.convert("RGB")
+    return im if im.mode == "RGB" else im.convert("RGB")
 
 
 def inspect_image(src: Path, engine: str = "", faces_restored: int = 0) -> ImageInfo:
     """Return oriented image dimensions, format, byte size, engine, and restored face count."""
     with Image.open(src) as im:
         fmt = (im.format or src.suffix.lstrip(".") or "IMG").upper()
-        im = ImageOps.exif_transpose(im)
         w, h = im.size
+        if im.getexif().get(274) in (5, 6, 7, 8):
+            w, h = h, w
     return ImageInfo(
         width=w,
         height=h,
@@ -185,6 +186,7 @@ def _run_rgb_tiled(rgb: Image.Image, sess, *, scale: int = 2, tile: int = 256, o
     for y0 in ys:
         y1 = min(h, y0 + tile)
         for x0 in xs:
+            checkpoint()
             x1 = min(w, x0 + tile)
             pred = _infer_patch(arr[y0:y1, x0:x1, :])
             oh, ow, _ = pred.shape
@@ -206,8 +208,18 @@ def _run_rgb_tiled(rgb: Image.Image, sess, *, scale: int = 2, tile: int = 256, o
             acc[y0 * scale : y1 * scale, x0 * scale : x1 * scale, :] += pred * w2d
             weight[y0 * scale : y1 * scale, x0 * scale : x1 * scale, :] += w2d
 
-    blended = np.clip((acc / np.maximum(weight, 1e-6)) * 255.0, 0, 255).astype(np.uint8)
-    return Image.fromarray(blended)
+    return Image.fromarray(_finish_tiles(acc, weight))
+
+
+def _finish_tiles(acc, weight):
+    """Reuse the float accumulators instead of allocating several full-resolution copies."""
+    import numpy as np
+
+    np.maximum(weight, 1e-6, out=weight)
+    np.divide(acc, weight, out=acc)
+    acc *= 255.0
+    np.clip(acc, 0, 255, out=acc)
+    return acc.astype(np.uint8)
 
 
 def _run_span_tiled(rgb: Image.Image, sess, tile: int = 256, overlap: int = 16) -> Image.Image:
@@ -246,6 +258,7 @@ def _run_espcn_x3(rgb: Image.Image, sess) -> Image.Image:
         y1 = min(h, y0 + tile)
         th = y1 - y0
         for x0 in xs:
+            checkpoint()
             x1 = min(w, x0 + tile)
             tw = x1 - x0
             src_patch = y_arr[y0:y1, x0:x1]
@@ -273,8 +286,8 @@ def _run_espcn_x3(rgb: Image.Image, sess) -> Image.Image:
             acc[y0 * scale : y1 * scale, x0 * scale : x1 * scale] += pred_crop * w2d
             weight[y0 * scale : y1 * scale, x0 * scale : x1 * scale] += w2d
 
-    y_out = np.clip((acc / np.maximum(weight, 1e-6)) * 255.0, 0, 255).astype(np.uint8)
-    y_up = Image.fromarray(y_out, mode="L")
+    y_up = Image.fromarray(_finish_tiles(acc, weight))
+    del acc, weight
     cb_up = cb_im.resize((out_w, out_h), Image.Resampling.BICUBIC)
     cr_up = cr_im.resize((out_w, out_h), Image.Resampling.BICUBIC)
     return Image.merge("YCbCr", (y_up, cb_up, cr_up)).convert("RGB")
@@ -339,6 +352,7 @@ def _restore_faces_gfpgan(rgb: Image.Image, *, force_boxes: list[tuple[int, int,
     restored_count = 0
 
     for fx, fy, fw, fh in boxes:
+        checkpoint()
         # Generous square crop centered on face (matches GFPGAN 512x512 training framing)
         cx = fx + fw * 0.5
         cy = fy + fh * 0.48
@@ -416,6 +430,7 @@ def _restore_faces_lightweight(rgb: Image.Image, boxes: list[tuple[int, int, int
     h, w = canvas.shape[:2]
     count = 0
     for fx, fy, fw, fh in boxes:
+        checkpoint()
         cx, cy = fx + fw * 0.5, fy + fh * 0.48
         side = max(fw, fh) * 1.6
         x0 = max(0, int(round(cx - side * 0.5)))
@@ -497,6 +512,8 @@ def _enhance_clarity(rgb: Image.Image, *, mode: str = "enhance") -> tuple[Image.
                     work = sr3.resize((target_w, target_h), Image.Resampling.LANCZOS)
                     used.append("ESPCN")
 
+        if not used and mode != "face_restore" and not (SR_DIR / GFPGAN_NAME).is_file():
+            return _enhance_opencv_fallback(rgb), "OpenCV Clarity", 0
         if work.size != (target_w, target_h):
             work = work.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
@@ -529,6 +546,10 @@ def _process_blocking(src: Path, outdir: Path, preset: str) -> tuple[Path, Image
         raise ValueError(f"unsupported_preset:{preset}")
 
     with Image.open(src) as raw:
+        # Let Pillow use decoder-side JPEG reduction before EXIF rotation and RGB conversion.
+        target = {"medium": 1600, "low": 1080, "compact": 720}.get(preset)
+        if target and raw.mode in ("RGB", "L") and "transparency" not in raw.info:
+            raw.thumbnail((target, target), Image.Resampling.LANCZOS)
         rgb = _flatten_rgb(raw)
 
     engine = ""
@@ -536,21 +557,12 @@ def _process_blocking(src: Path, outdir: Path, preset: str) -> tuple[Path, Image
     if preset == "high":
         out = outdir / f"{src.stem}_high.jpg"
         rgb.save(out, "JPEG", quality=92, subsampling=0, optimize=True, progressive=True)
-    elif preset == "medium":
-        if max(rgb.size) > 1600:
-            rgb.thumbnail((1600, 1600), Image.Resampling.LANCZOS)
-        out = outdir / f"{src.stem}_medium.jpg"
-        rgb.save(out, "JPEG", quality=75, optimize=True, progressive=True)
-    elif preset == "low":
-        if max(rgb.size) > 1080:
-            rgb.thumbnail((1080, 1080), Image.Resampling.LANCZOS)
-        out = outdir / f"{src.stem}_low.jpg"
-        rgb.save(out, "JPEG", quality=50, optimize=True, progressive=True)
-    elif preset == "compact":
-        if max(rgb.size) > 720:
-            rgb.thumbnail((720, 720), Image.Resampling.LANCZOS)
-        out = outdir / f"{src.stem}_compact.jpg"
-        rgb.save(out, "JPEG", quality=32, optimize=True, progressive=True)
+    elif target:
+        if max(rgb.size) > target:
+            rgb.thumbnail((target, target), Image.Resampling.LANCZOS)
+        out = outdir / f"{src.stem}_{preset}.jpg"
+        quality = {"medium": 75, "low": 50, "compact": 32}[preset]
+        rgb.save(out, "JPEG", quality=quality, optimize=True, progressive=True)
     else:  # enhance | ultra_4x | face_restore
         enhanced, engine, faces = _enhance_clarity(rgb, mode=preset)
         out = outdir / f"{src.stem}_{preset}.jpg"
@@ -561,4 +573,4 @@ def _process_blocking(src: Path, outdir: Path, preset: str) -> tuple[Path, Image
 
 async def change_quality(src: Path, outdir: Path, preset: str) -> tuple[Path, ImageInfo]:
     """Asynchronously process `src` with the chosen quality/restoration preset without blocking the event loop."""
-    return await asyncio.to_thread(_process_blocking, src, outdir, preset)
+    return await run_blocking(_process_blocking, src, outdir, preset)

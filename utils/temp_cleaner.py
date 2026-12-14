@@ -208,11 +208,6 @@ async def cleaner_loop(directory: Path = TEMP_DIR, max_age: int = 3600, interval
                 )
                 if pruned:
                     log.info("Pruned %d expired/overflow file_cache DB row(s)", pruned)
-                tr_pruned = await db.tracker_prune_items(
-                    max_age_days=getattr(settings, "tracker_item_ttl_days", 30),
-                )
-                if tr_pruned:
-                    log.info("Pruned %d expired/overflow tracker item(s)", tr_pruned)
             cycle += 1
         except Exception:
             log.exception("temp cleaner / SSD janitor / idle model sweep failed")

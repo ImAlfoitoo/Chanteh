@@ -7,7 +7,7 @@ description: Zero-confusion Persian Telegram Bot UX patterns: breadcrumbs, 3-lin
 
 ## 1. Breadcrumbs & 3-Line Clarity Header
 Every section or tool entry screen MUST make the user's location and next move 100% obvious in under 2 seconds:
-- **Breadcrumb line:** `📍 مسیر: 🏠 منو › 🧰 ابزارها › 🎙 صوت به متن` (or `🏠 منو › 🔔 رصدگر هوشمند`).
+- **Breadcrumb line:** `📍 مسیر: 🏠 منو › 🧰 ابزارها › 🎙 صوت به متن` (or `🏠 منو › 💎 ارز دیجیتال`).
 - **3-Line Clarity Header inside non-nested `<blockquote>`:**
   1. **چکار می‌کند؟** (1 crisp sentence explaining the tool's real value)
   2. **الان چه بفرستید؟** (exact input type + concrete example when text is expected, e.g., `مثال: @zoomit_ir` or `مثال: 100 دلار به تومان`)

@@ -38,6 +38,9 @@ class State:
     async def set_state(self, value):
         self.state = value
 
+    async def get_state(self):
+        return self.state.state if self.state else None
+
 
 def message(uid=500, text=""):
     return SimpleNamespace(
@@ -51,6 +54,41 @@ def call(data, uid=500, msg=None):
     return SimpleNamespace(data=data, from_user=SimpleNamespace(id=uid), message=msg or message(uid), answer=AsyncMock())
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parent,child", [("converter", "sticker_maker"), ("link_maker", "website_host")])
+async def test_nested_tools_and_back(parent, child):
+    from core import handlers, keyboards
+    from modules.converter import handler as converter
+
+    msg, state = message(), State()
+    msg.chat = SimpleNamespace(type="supergroup")
+
+    def buttons():
+        rows = msg.answer.await_args.kwargs["reply_markup"].inline_keyboard
+        return {b.callback_data: b.text for row in rows for b in row}
+
+    await handlers.tools(msg, state)
+    msg.answer.assert_awaited_once()
+    assert buttons() == {f"gc:open:{key}": label for key, label in keyboards.TOOL_LABELS.items()}
+    await handlers.cb_group_open(call(f"gc:open:{parent}", msg=msg), state)
+    parent_state = await state.get_state()
+    route = f"gc:open:{child}"
+    assert buttons()[route] == keyboards.NESTED_LABELS[child]
+    await handlers.cb_group_open(call(route, msg=msg), state)
+    if child == "sticker_maker":
+        assert set(buttons()) == {"cv:target:sticker", "cv:target:video_sticker", "cv:target:gif"}
+        for target in ("sticker", "video_sticker", "gif"):
+            await converter.cb_choose_target(call(f"cv:target:{target}", msg=msg), state)
+            assert state.data["target"] == target
+            await handlers.prev_menu(msg, state)
+            assert state.state == converter.ConvertSG.stickers
+    else:
+        assert await state.get_state() == "HostingSG:upload"
+    await handlers.prev_menu(msg, state)
+    assert await state.get_state() == parent_state
+    assert route in buttons()
+
+
 @pytest.fixture
 async def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "_path", tmp_path / "launch.db")
@@ -61,7 +99,7 @@ async def isolated(tmp_path, monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("module", all_module_names())
-async def test_all_19_entries_explain_input_output_and_next_step(module, isolated):
+async def test_all_20_entries_explain_input_output_and_next_step(module, isolated):
     msg, state = message(), State()
     await importlib.import_module(f"modules.{module}.handler").open_tool(msg, state)
     texts = [args.args[0] for args in msg.answer.await_args_list]

@@ -50,10 +50,10 @@ async def test_1_sqlite_per_connection_pragmas_and_cascade(tmp_path: Path):
         assert int(rem) == 0
 
 
-def test_2_all_19_module_services_strictly_ui_agnostic():
+def test_2_all_20_module_services_strictly_ui_agnostic():
     modules_root = BASE_DIR / "modules"
     names = all_module_names()
-    assert len(names) == 21 and {"sticker_maker", "website_host"} <= set(names)
+    assert len(names) == 20 and {"sticker_maker", "website_host"} <= set(names)
     assert "gift" not in names
 
     for mod_name in names:

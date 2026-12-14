@@ -36,7 +36,7 @@ MAINTENANCE_TEXT = (
 _MAINT_CACHE: list[float | bool] = [0.0, False]  # [expires_monotonic, enabled]
 _CHAN_CFG_CACHE: list[object] = [0.0, {"channel": "", "url": "", "force_join": False}]
 _CHAN_MEMBER_CACHE: dict[tuple[int, str], tuple[float, bool]] = {}
-_ALLOWED_MEMBER_STATUSES = frozenset({"creator", "administrator", "member", "restricted"})
+_ALLOWED_MEMBER_STATUSES = frozenset({"creator", "administrator", "member"})
 
 
 def clear_maintenance_cache() -> None:
@@ -65,13 +65,13 @@ def build_channel_join_prompt(channel_cfg: dict) -> tuple[str, InlineKeyboardMar
         "<blockquote>"
         f"◈ برای استفاده رایگان از همه امکانات ربات، ابتدا در کانال رسمی ما ({disp}) عضو شوید.\n"
         "◉ ۱) روی دکمه <b>«📢 ورود و عضویت در کانال»</b> بزنید و دکمه Join را لمس کنید.\n"
-        "◉ ۲) سپس به ربات برگردید و روی <b>«✅ عضو شدم — ادامه»</b> بزنید."
+        "◉ ۲) سپس به ربات برگردید و روی <b>«✅ عضو شدم / بررسی مجدد»</b> بزنید."
         "</blockquote>"
     )
     rows: list[list[InlineKeyboardButton]] = []
     if url:
         rows.append([InlineKeyboardButton(text="📢 ورود و عضویت در کانال رسمی چنته", url=url)])
-    rows.append([InlineKeyboardButton(text="✅ عضو شدم — ادامه استفاده از ربات", callback_data="core:chkjoin")])
+    rows.append([InlineKeyboardButton(text="✅ عضو شدم / بررسی مجدد", callback_data="core:chkjoin")])
     return text, InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -128,7 +128,7 @@ async def membership_prompt(bot, uid: int, *, live: bool = False):
         return None
     rows.append([InlineKeyboardButton(text='✅ عضو شدم / بررسی مجدد', callback_data='core:chkjoin')])
     return step_card('📢', 'عضویت اجباری', [
-        'برای ادامه در کانال‌ها و گروه‌های زیر عضو شوید و سپس «بررسی مجدد» را بزنید.',
+        'برای استفاده از ربات، ابتدا در کانال(های) زیر عضو شوید و سپس بررسی عضویت را بزنید.',
         'اگر قبلاً عضو شده‌اید و تأیید انجام نشد، کمی بعد دوباره امتحان کنید.',
     ]), InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -204,9 +204,16 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
         uid = user.id
         if admin_auth.is_owner(uid):
             return await handler(event, data)
-        # Enforce DB ban flag if set
+        # Enforce DB ban flag if set (with a clear notice instead of a silent drop)
         try:
             if await db.is_user_banned(uid):
+                try:
+                    if isinstance(event, CallbackQuery):
+                        await event.answer("حساب شما توسط مدیریت مسدود شده است.", show_alert=True)
+                    elif isinstance(event, Message):
+                        await event.answer("🚫 حساب شما توسط مدیریت مسدود شده است. برای پیگیری با پشتیبانی در تماس باشید.")
+                except Exception:
+                    pass
                 return None
         except Exception:
             pass
@@ -261,7 +268,8 @@ class AccessAndThrottleMiddleware(BaseMiddleware):
             chan_cfg = await self._get_channel_cfg()
             if chan_cfg.get("enabled", True) and chan_cfg.get("force_join") and chan_cfg.get("channel") and not await admin_auth.is_admin(uid):
                 bot = data.get("bot") or getattr(event, "bot", None)
-                joined = await check_user_joined_official_channel(bot, uid, chan_cfg)
+                # Strict gate: an API error must never fail open into the bot.
+                joined = await check_user_joined_official_channel(bot, uid, chan_cfg, strict=True)
                 if not joined:
                     prompt_html, join_kb = build_channel_join_prompt(chan_cfg)
                     try:

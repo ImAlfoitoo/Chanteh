@@ -159,22 +159,12 @@ class ConversionResult:
     timestamp: str
 
 
-_QUOTE_CACHE: TTLCache[str, CoinQuote] = TTLCache(ttl_seconds=CACHE_TTL_SECONDS, max_size=256)
-_STALE_QUOTES: dict[str, CoinQuote] = {}
-_STALE_QUOTES_MAX = 500
-
-
-def _save_stale_quote(sym: str, quote: CoinQuote) -> None:
-    if sym not in _STALE_QUOTES and len(_STALE_QUOTES) >= _STALE_QUOTES_MAX:
-        _STALE_QUOTES.pop(next(iter(_STALE_QUOTES)), None)
-    _STALE_QUOTES[sym] = quote
 _TOMAN_CACHE: TTLCache[str, float] = TTLCache(ttl_seconds=TOMAN_CACHE_TTL, max_size=8)
 _LAST_TOMAN: float | None = None
 _LAST_TOMAN_TS: float = 0.0
 _METALS_CACHE: TTLCache[str, MetalsSnapshot] = TTLCache(ttl_seconds=METALS_CACHE_TTL, max_size=8)
 _MOOD_CACHE: TTLCache[str, MarketMood] = TTLCache(ttl_seconds=MOOD_CACHE_TTL, max_size=8)
 _STOCK_CACHE: TTLCache[str, tuple[float, float | None, str]] = TTLCache(ttl_seconds=STOCK_CACHE_TTL, max_size=128)
-_HISTORY_CACHE: TTLCache[tuple[str, int], tuple[list[float], str]] = TTLCache(ttl_seconds=HISTORY_CACHE_TTL, max_size=128)
 _INFLIGHT: dict[tuple[int, str], asyncio.Task] = {}
 
 
@@ -236,15 +226,12 @@ async def _first_valid(coros: list[Awaitable[T | None]]) -> T | None:
 
 def clear_cache() -> None:
     global _LAST_TOMAN, _LAST_TOMAN_TS
-    _QUOTE_CACHE.clear()
-    _STALE_QUOTES.clear()
     _STOCK_CACHE.clear()
     _TOMAN_CACHE.clear()
     _LAST_TOMAN = None
     _LAST_TOMAN_TS = 0.0
     _METALS_CACHE.clear()
     _MOOD_CACHE.clear()
-    _HISTORY_CACHE.clear()
     _INFLIGHT.clear()
     from modules.crypto.market import shared_feed
     shared_feed().cache.clear()
@@ -690,13 +677,10 @@ def _metal_source(quote: MetalQuote | None) -> str:
 
 
 async def _fetch_tgju_live() -> dict[str, dict]:
-    from modules.crypto.market import request_json
-    for host in ("call1.tgju.org", "call2.tgju.org"):
-        data = await request_json(f"https://{host}/ajax.json")
-        rows = data.get("current") if isinstance(data, dict) else None
-        if isinstance(rows, dict) and rows:
-            return rows
-    return {}
+    """Compatibility facade over the unified parallel TGJU mirror racer."""
+    from modules.crypto.market import _fetch_tgju_live as fetch
+
+    return await fetch()
 
 
 async def _fetch_gold_api_spot(symbol: str) -> tuple[float, str] | None:
@@ -708,10 +692,17 @@ async def _fetch_gold_api_spot(symbol: str) -> tuple[float, str] | None:
                 if r.status != 200:
                     return None
                 d = await r.json(content_type=None)
-        price = float(d.get("price") or 0)
-        if _is_valid_price(price):
-            return price, (d.get("updatedAt") or _now_str())[:19].replace("T", " ")
-    except Exception:
+        if not isinstance(d, dict) or d.get("symbol") != symbol or d.get("currency") != "USD":
+            return None
+        price = float(str(d.get("price")))
+        updated = d.get("updatedAt")
+        # Gold-API reports its upstream fetch time in UTC every ~30 seconds.
+        if not isinstance(updated, str) or not updated.endswith("Z"):
+            return None
+        age = time.time() - datetime.fromisoformat(updated).timestamp()
+        if _is_valid_price(price) and -60 <= age <= 300:
+            return price, updated
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, OverflowError, OSError):
         pass
     return None
 
@@ -822,10 +813,9 @@ async def get_metals_and_gold(force: bool = False) -> MetalsSnapshot:
                 *(_fetch_yahoo_commodity(tk) for _, _, _, tk in yahoo_needed),
                 return_exceptions=True,
             )
-            now_ts = _now_str()
             for (code, label, unit, _), y_val in zip(yahoo_needed, y_results):
                 if isinstance(y_val, (int, float)) and _is_valid_price(float(y_val)):
-                    items[code] = MetalQuote(code, label, float(y_val), unit, None, "Yahoo Finance", now_ts)
+                    items[code] = MetalQuote(code, label, float(y_val), unit, None, "Yahoo Finance", "")
 
         brent_obj = tgju.get("oil_brent")
         brent_val = _parse_tgju_float(brent_obj.get("p")) if isinstance(brent_obj, dict) else None

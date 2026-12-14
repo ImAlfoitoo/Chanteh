@@ -160,20 +160,12 @@ async def main() -> None:
         if settings.ui_preview_mode
         else asyncio.create_task(cleaner_loop(max_age=settings.temp_max_age_seconds, interval=300))
     )
-    tracker_poller = None
     backup_task = None
     movies_warmer = None
     if not settings.ui_preview_mode:
         from modules.movies import runtime as movies_runtime
-        from modules.tracker import handler as tracker_handler, service as tracker_service
         from utils.db_backup import backup_loop
 
-        async def _notify_tracker(uid: int, source: dict, item: dict) -> None:
-            await tracker_handler.send_live_alert(bot, uid, source, item)
-
-        tracker_poller = asyncio.create_task(
-            tracker_service.tracker_poller_loop(_notify_tracker, interval=settings.tracker_poll_interval_seconds)
-        )
         backup_task = asyncio.create_task(backup_loop(bot, interval_hours=24.0))
         movies_warmer = asyncio.create_task(movies_runtime.trending_warmer_loop())
     log.info("Chanteh starting (proxy=%s, ui_preview_mode=%s)", "configured" if settings.proxy_url else "none", settings.ui_preview_mode)
@@ -188,7 +180,7 @@ async def main() -> None:
                 await asyncio.sleep(backoff)
                 backoff = min(backoff * 2, 30)
     finally:
-        for bg_task in (cleaner, tracker_poller, backup_task, movies_warmer):
+        for bg_task in (cleaner, backup_task, movies_warmer):
             if bg_task is not None:
                 bg_task.cancel()
                 await asyncio.gather(bg_task, return_exceptions=True)

@@ -8,13 +8,12 @@ so no section ever shares a generic/broken menu with another one:
 * crypto  -> `crypto` (live prices, metals, gainers, 34 coins)
 * support -> `support` (tickets stored in SQLite, admin replies, FAQ)
  * movies  -> `movies` (live discovery, combined filters, version choice, seasons and Telegram delivery)
-* tracker -> `tracker` (live SQLite WAL + FTS5 source tracker: t.me/s/, RSS/Atom, websites, public TG search & alerts)
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from core.keyboards import BTN_CRYPTO, BTN_MOVIES, BTN_SUPPORT, BTN_TOOLS, BTN_TRACKER, EXTRA_MODULE_ROUTERS, TOOL_LABELS
+from core.keyboards import BTN_CRYPTO, BTN_MOVIES, BTN_SUPPORT, BTN_TOOLS, EXTRA_MODULE_ROUTERS, TOOL_LABELS
 
 
 @dataclass(frozen=True)
@@ -25,14 +24,13 @@ class SectionAgent:
     summary: str
 
 
-_TOOL_SUBMODULES = tuple(m for m in EXTRA_MODULE_ROUTERS if m not in ("crypto", "support", "movies", "tracker"))
+_TOOL_SUBMODULES = tuple(m for m in EXTRA_MODULE_ROUTERS if m not in ("crypto", "support", "movies"))
 
 SECTIONS: tuple[SectionAgent, ...] = (
     SectionAgent("tools", BTN_TOOLS, tuple(TOOL_LABELS) + _TOOL_SUBMODULES, "ابزارهای رسانه، فایل و متن"),
     SectionAgent("crypto", BTN_CRYPTO, ("crypto",), "قیمت لحظه‌ای ارز دیجیتال، فلزات و بازار"),
     SectionAgent("support", BTN_SUPPORT, ("support",), "ثبت و پیگیری درخواست پشتیبانی"),
     SectionAgent("movies", BTN_MOVIES, ("movies",), "جستجو، دنبال کردن و آرشیو فیلم، سریال و انیمه"),
-    SectionAgent("tracker", BTN_TRACKER, ("tracker",), "رصد هوشمند کانال‌های تلگرام، فیدهای RSS و وب‌سایت‌ها با جستجوی دقیق"),
 )
 
 

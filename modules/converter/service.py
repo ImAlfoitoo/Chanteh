@@ -12,7 +12,7 @@ from pathlib import Path
 
 from core.config import TESSDATA_DIR, settings, tool
 from utils.media_probe import normalize_persian, probe_media
-from utils.proc import run_cmd
+from utils.job_queue import checkpoint, run_blocking, run_cmd
 
 NAME = "converter"
 MAX_MEDIA_SECONDS = 900  # 15-minute smooth local CPU safety ceiling
@@ -156,50 +156,61 @@ def _to_rgb_white_bg(im):
     """Apply EXIF rotation and flatten any alpha channel onto a clean white background."""
     from PIL import Image, ImageOps
 
-    im = ImageOps.exif_transpose(im)
-    if im.mode in ("RGBA", "LA") or (im.mode == "P" and "transparency" in im.info):
-        rgba = im.convert("RGBA")
+    ImageOps.exif_transpose(im, in_place=True)
+    if im.mode in ("RGBA", "LA") or "transparency" in im.info:
+        rgba = im if im.mode == "RGBA" else im.convert("RGBA")
         bg = Image.new("RGB", rgba.size, (255, 255, 255))
-        bg.paste(rgba, mask=rgba.split()[3])
+        bg.paste(rgba, mask=rgba.getchannel("A"))
         return bg
-    return im.convert("RGB")
+    return im if im.mode == "RGB" else im.convert("RGB")
 
 
-def _image_to_pdf(src: Path, out: Path) -> Path:
+def _pdf_image_payload(src: Path) -> tuple[bytes, int, int]:
+    """Return image bytes suitable for PyMuPDF without retaining every album page in RAM."""
     from PIL import Image
 
     with Image.open(src) as im:
+        if (im.format == "JPEG" and im.mode in ("RGB", "L") and max(im.size) <= 2400
+                and not any(k in im.info for k in ("exif", "xmp", "comment"))):
+            return src.read_bytes(), im.width, im.height
+        if im.mode in ("RGB", "L") and "transparency" not in im.info:
+            im.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
         rgb = _to_rgb_white_bg(im)
-        if max(rgb.size) > 2400:
-            rgb.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
-        rgb.save(out, "PDF", resolution=150)
-    return out
+        rgb.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
+        buf = io.BytesIO()
+        if im.format == "PNG" and src.stat().st_size < 1_000_000:
+            rgb.save(buf, "PNG", compress_level=2)
+        else:
+            rgb.save(buf, "JPEG", quality=90)
+        return buf.getvalue(), rgb.width, rgb.height
 
 
 def _images_to_pdf_blocking(srcs: list[Path], out: Path) -> Path:
-    from PIL import Image
+    import pymupdf
 
     if not srcs:
         raise Unsupported("no images")
     out.parent.mkdir(parents=True, exist_ok=True)
-    pages = []
-    try:
+    with pymupdf.open() as doc:
         for src in srcs:
-            with Image.open(src) as im:
-                rgb = _to_rgb_white_bg(im)
-                if max(rgb.size) > 2400:
-                    rgb.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
-                pages.append(rgb.copy())
-        pages[0].save(out, "PDF", resolution=150, save_all=True, append_images=pages[1:])
-    finally:
-        for p in pages:
-            p.close()
+            checkpoint()
+            data, width, height = _pdf_image_payload(src)
+            page = doc.new_page(width=max(1.0, width * 72 / 150), height=max(1.0, height * 72 / 150))
+            xref = page.insert_image(page.rect, stream=data, alpha=0)
+            # MuPDF leaves decoded PNG samples resident until save unless compressed here.
+            if doc.xref_get_key(xref, "Filter")[0] == "null":
+                doc.update_stream(xref, doc.xref_stream(xref), compress=True)
+        doc.save(str(out), deflate=True)
     return out
+
+
+def _image_to_pdf(src: Path, out: Path) -> Path:
+    return _images_to_pdf_blocking([src], out)
 
 
 async def images_to_pdf(srcs: list[Path], out: Path) -> Path:
     """Combine one or more images into a single multi-page PDF in exact order."""
-    return await asyncio.to_thread(_images_to_pdf_blocking, srcs, out)
+    return await run_blocking(_images_to_pdf_blocking, srcs, out)
 
 
 def _merge_pdfs_blocking(srcs: list[Path], out: Path) -> Path:
@@ -214,6 +225,7 @@ def _merge_pdfs_blocking(srcs: list[Path], out: Path) -> Path:
         for src in srcs:
             reader = PdfReader(str(src))
             for page in reader.pages:
+                checkpoint()
                 writer.add_page(page)
         with open(out, "wb") as fh:
             writer.write(fh)
@@ -227,6 +239,7 @@ def _merge_pdfs_blocking(srcs: list[Path], out: Path) -> Path:
     merged = pymupdf.open()
     try:
         for src in srcs:
+            checkpoint()
             with pymupdf.open(str(src)) as part:
                 merged.insert_pdf(part)
         merged.save(str(out), garbage=4, deflate=True)
@@ -237,7 +250,7 @@ def _merge_pdfs_blocking(srcs: list[Path], out: Path) -> Path:
 
 async def merge_pdfs(srcs: list[Path], out: Path) -> Path:
     """Asynchronously merge multiple PDF files in order without blocking the event loop."""
-    return await asyncio.to_thread(_merge_pdfs_blocking, srcs, out)
+    return await run_blocking(_merge_pdfs_blocking, srcs, out)
 
 
 def _find_ghostscript() -> str | None:
@@ -278,6 +291,7 @@ def _compress_pdf_blocking(src: Path, out: Path) -> tuple[Path, int, int]:
 
         writer = PdfWriter(clone_from=PdfReader(str(src)))
         for page in writer.pages:
+            checkpoint()
             page.compress_content_streams()
             try:
                 for img in page.images:
@@ -322,9 +336,9 @@ async def compress_pdf(src: Path, out: Path) -> tuple[Path, int, int]:
         except Exception:
             gs_out.unlink(missing_ok=True)
 
-    py_out, _, _ = await asyncio.to_thread(_compress_pdf_blocking, src, out)
+    py_out, _, _ = await run_blocking(_compress_pdf_blocking, src, out)
     if gs_out.exists() and 0 < gs_out.stat().st_size < py_out.stat().st_size:
-        await asyncio.to_thread(shutil.move, str(gs_out), str(out))
+        await run_blocking(shutil.move, str(gs_out), str(out))
     else:
         gs_out.unlink(missing_ok=True)
     return out, orig_size, out.stat().st_size
@@ -334,25 +348,28 @@ def _save_pil_to_format(im, src_stem: str, outdir: Path, fmt: str) -> Path:
     from PIL import Image, ImageOps
 
     choice = fmt.lower()
-    im = ImageOps.exif_transpose(im)
+    if choice in ("sticker", "ico") and im.mode in ("RGB", "L"):
+        edge = 512 if choice == "sticker" else 256
+        im.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+    ImageOps.exif_transpose(im, in_place=True)
     if choice == "sticker":
         rgba = im.convert("RGBA")
         w, h = rgba.size
-        if w > 0 and h > 0:
+        if max(w, h) != 512:
             scale = 512 / max(w, h)
             rgba = rgba.resize((max(1, round(w * scale)), max(1, round(h * scale))), Image.Resampling.LANCZOS)
         out = outdir / f"{src_stem}_sticker.webp"
         canvas = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
         canvas.alpha_composite(rgba, ((512 - rgba.width) // 2, (512 - rgba.height) // 2))
         for quality in (90, 75, 60, 40, 20):
-            canvas.save(out, "WEBP", quality=quality, method=6)
+            canvas.save(out, "WEBP", quality=quality, method=3)
             if out.stat().st_size <= 256 * 1024:
                 return out
         out.unlink(missing_ok=True)
         raise ValueError("حجم استیکر مناسب نشد؛ عکس ساده‌تری بفرستید.")
     if choice == "webp":
         out = outdir / f"{src_stem}.webp"
-        im.save(out, "WEBP", quality=90)
+        im.save(out, "WEBP", quality=90, method=2)
         return out
     if choice == "jpg":
         out = outdir / f"{src_stem}.jpg"
@@ -423,6 +440,7 @@ def _pdf_to_images(src: Path, outdir: Path, limit: int = PDF_IMAGE_LIMIT, fmt: s
         for i, page in enumerate(doc):
             if i >= limit:
                 break
+            checkpoint()
             stem = f"{src.stem}_{i + 1}"
             if choice == "svg":
                 out = outdir / f"{stem}.svg"
@@ -434,10 +452,14 @@ def _pdf_to_images(src: Path, outdir: Path, limit: int = PDF_IMAGE_LIMIT, fmt: s
                 out = outdir / f"{stem}.png"
                 pix.save(out)
                 outs.append(out)
+            elif choice == "jpg":
+                out = outdir / f"{stem}.jpg"
+                pix.save(out, jpg_quality=92)
+                outs.append(out)
             else:
                 mode = "RGBA" if pix.alpha else "RGB"
-                im = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
-                outs.append(_save_pil_to_format(im, stem, outdir, choice))
+                with Image.frombytes(mode, (pix.width, pix.height), pix.samples_mv) as im:
+                    outs.append(_save_pil_to_format(im, stem, outdir, choice))
     return outs
 
 
@@ -479,7 +501,8 @@ def _scanned_pdf_to_word(src: Path, out: Path, max_pages: int = 10) -> Path:
             mode = "RGBA" if pix.alpha else "RGB"
             im = Image.frombytes(mode, (pix.width, pix.height), pix.samples)
             prep = _preprocess_ocr_image(im)
-            page_text = normalize_persian(pytesseract.image_to_string(prep, lang=ocr_lang(), config="--oem 1 --psm 3"))
+            checkpoint()
+            page_text = normalize_persian(pytesseract.image_to_string(prep, lang=ocr_lang(), config="--oem 1 --psm 3", timeout=60))
             if page_text:
                 any_text = True
                 for line in page_text.splitlines():
@@ -657,7 +680,8 @@ def _pdf_to_txt(src: Path, out: Path) -> Path:
                     break
                 pix = page.get_pixmap(dpi=200)
                 im = Image.frombytes("RGBA" if pix.alpha else "RGB", (pix.width, pix.height), pix.samples)
-                t = normalize_persian(pytesseract.image_to_string(_preprocess_ocr_image(im), lang=ocr_lang(), config="--oem 1 --psm 3"))
+                checkpoint()
+                t = normalize_persian(pytesseract.image_to_string(_preprocess_ocr_image(im), lang=ocr_lang(), config="--oem 1 --psm 3", timeout=60))
                 if t:
                     parts.append(t)
         out.write_text("\n\n".join(parts) or "(متنی شناسایی نشد)", encoding="utf-8-sig")
@@ -729,6 +753,26 @@ def _read_text_auto(src: Path) -> str:
         except UnicodeDecodeError:
             continue
     return raw.decode("utf-8", errors="replace")
+
+
+def _plain_text_to_pdf(src: Path, out: Path) -> Path:
+    """Render literal text with MuPDF's local script fonts and RTL shaping."""
+    import pymupdf
+
+    text = _read_text_auto(src)
+    paragraphs = []
+    for line in text.splitlines() or [""]:
+        direction = "rtl" if re.search(r"[\u0600-\u06ff]", line) else "ltr"
+        # Offer break points inside long URLs/log tokens so MuPDF cannot clip the right edge.
+        wrapped = re.sub(r"(\S{36})(?=\S)", r"\1" + "\u200b", line.expandtabs(4))
+        paragraphs.append(f'<p dir="{direction}">{html_lib.escape(wrapped) or "&#160;"}</p>')
+    css = "body{font:11pt sans-serif}p{margin:0;line-height:1.5;white-space:pre-wrap}p[dir=rtl]{text-align:right}"
+    story = pymupdf.Story(html="".join(paragraphs), user_css=css)
+    paper = pymupdf.paper_rect("a4")
+    area = paper + (40, 40, -40, -40)
+    with pymupdf.DocumentWriter(str(out), options="compress") as writer:
+        story.write(writer, lambda index, filled: (paper, area, None))
+    return out
 
 
 def _text_to_html(src: Path, out: Path) -> Path:
@@ -827,7 +871,7 @@ def ocr_image_to_text(src: Path) -> str:
     pytesseract.pytesseract.tesseract_cmd = tool("tesseract")
     with Image.open(src) as im:
         prep = _preprocess_ocr_image(im)
-        text = pytesseract.image_to_string(prep, lang=ocr_lang(), config="--oem 1 --psm 3")
+        text = pytesseract.image_to_string(prep, lang=ocr_lang(), config="--oem 1 --psm 3", timeout=60)
     return normalize_persian(text)
 
 
@@ -885,7 +929,7 @@ async def _ffmpeg(args: list[str]) -> None:
 
 
 async def _check_media_duration(src: Path) -> None:
-    info = await asyncio.to_thread(probe_media, src)
+    info = await run_blocking(probe_media, src)
     if info is not None and info.duration > MAX_MEDIA_SECONDS:
         raise ValueError(f"media_too_long:{int(info.duration)}")
 
@@ -897,7 +941,7 @@ async def to_mp3(src: Path, outdir: Path) -> Path:
 
 
 async def to_audio(src: Path, outdir: Path, fmt: str = "mp3") -> Path:
-    info = await asyncio.to_thread(probe_media, src)
+    info = await run_blocking(probe_media, src)
     if info is not None and not info.has_audio:
         raise RuntimeError("Output file does not contain any stream")
     if info is not None and info.duration > MAX_MEDIA_SECONDS:
@@ -991,7 +1035,7 @@ async def to_video_sticker(src: Path, outdir: Path) -> Path:
             "-c:v", "libvpx-vp9", "-b:v", f"{bitrate}k", "-crf", str(crf),
             "-deadline", "good", "-cpu-used", "4", "-row-mt", "1", "-pix_fmt", "yuv420p", str(out),
         ])
-        info = await asyncio.to_thread(probe_media, out)
+        info = await run_blocking(probe_media, out)
         if (out.stat().st_size <= 256 * 1024 and info and info.video_codec == "vp9"
                 and not info.has_audio and 0 < info.duration <= 3 and (info.width, info.height) == (512, 512)):
             return out
@@ -1004,7 +1048,7 @@ async def video_frame(src: Path, outdir: Path, fmt: str | None = None) -> Path:
     await _ffmpeg(["-i", str(src), "-frames:v", "1", str(raw_png)])
     choice = (fmt or "png").lower()
     if choice != "png":
-        out = await asyncio.to_thread(_image_to_image, raw_png, outdir, choice)
+        out = await run_blocking(_image_to_image, raw_png, outdir, choice)
         raw_png.unlink(missing_ok=True)
         return out
     return raw_png
@@ -1034,7 +1078,7 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
     if kind is None:
         raise Unsupported("unknown input type")
     eff, _ = _normalize_target(target, subfmt)
-    t = asyncio.to_thread
+    t = run_blocking
     if eff == 'ocr_pdf':
         if kind not in ('pdf', 'image'):
             raise Unsupported('ocr_input')
@@ -1044,6 +1088,8 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
     if eff == "pdf":
         if kind == "image":
             return [await t(_image_to_pdf, src, outdir / f"{src.stem}.pdf")]
+        if src.suffix.lower() in (".txt", ".log"):
+            return [await t(_plain_text_to_pdf, src, outdir / f"{src.stem}.pdf")]
         if kind in ("word", "text", "sheet", "slides"):
             return [await _soffice(src, outdir, "pdf")]
 
@@ -1121,7 +1167,7 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
         if kind == "video":
             return [await video_frame(src, outdir, img_fmt or "png")]
         if kind in ("word", "text", "sheet", "slides"):
-            pdf_tmp = await _soffice(src, outdir / "_tmp_pdf", "pdf")
+            pdf_tmp, = await convert("pdf", src, outdir / "_tmp_pdf")
             return await t(_pdf_to_images, pdf_tmp, outdir, PDF_IMAGE_LIMIT, img_fmt or "png")
 
     # 8. Individual Audio targets

@@ -118,7 +118,6 @@ def _set_admins(monkeypatch, primary: int = 101, all_ids: tuple[int, ...] = (101
         support_username="@sup",
         file_cache_ttl_days=30,
         file_cache_max_rows=20000,
-        tracker_item_ttl_days=30,
     )
     monkeypatch.setattr(handlers, "settings", ns)
     from dataclasses import replace
@@ -171,7 +170,6 @@ async def test_multi_admin_gating_and_non_admin_denial(tmpdb, monkeypatch):
         (admin_panel.cb_broadcast_send, "adm:bc:send", True),
         (admin_panel.cb_admin_system, "adm:sys", True),
         (admin_panel.cb_admin_clean_temp, "adm:clean", False),
-        (admin_panel.cb_admin_poll_tracker, "adm:poll", False),
         (admin_panel.cb_admin_toggle_maintenance, "adm:maint", False),
         (admin_panel.cb_admin_queues, "adm:queues", True),
         (admin_panel.cb_admin_movie_requests, "adm:mreqs", True),
@@ -386,7 +384,7 @@ async def test_smart_broadcast_preview_confirm_and_delivery_report(tmpdb, monkey
     assert await state.get_state() is None
 
 
-async def test_system_dashboard_clean_temp_and_tracker_poll(tmpdb, tmp_path, monkeypatch):
+async def test_system_dashboard_clean_temp(tmpdb, tmp_path, monkeypatch):
     _set_admins(monkeypatch, primary=101, all_ids=(101,))
     fake_temp = tmp_path / "fake_temp"
     fake_temp.mkdir()
@@ -408,22 +406,6 @@ async def test_system_dashboard_clean_temp_and_tracker_poll(tmpdb, tmp_path, mon
     clean_txt = c_clean.message.edits[-1][0].replace("\u2066", "").replace("\u2069", "")
     assert "پاک‌سازی انجام شد" in clean_txt
     assert "temp=<code>1</code>" in clean_txt
-
-    # 1-tap immediate tracker poll
-    from modules.tracker import service as tracker_service
-
-    poll_called = []
-
-    async def _fake_poll(notify_cb, **kw):
-        poll_called.append(notify_cb)
-        return 3
-
-    monkeypatch.setattr(tracker_service, "poll_due_sources_once", _fake_poll)
-    c_poll = FakeCall(101, "adm:poll")
-    await admin_panel.cb_admin_poll_tracker(c_poll)
-    assert len(poll_called) == 1
-    assert "<code>3</code>" in c_poll.message.edits[-1][0]
-
 
 async def test_movie_requests_queue_resolve_and_notify(tmpdb, monkeypatch):
     _set_admins(monkeypatch, primary=101, all_ids=(101,))

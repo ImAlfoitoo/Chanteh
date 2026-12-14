@@ -119,9 +119,9 @@ async def test_section_subagents_and_support_real_sqlite_ticket_pipeline(tmp_pat
 
     # Verify isolated section registry
     sec_keys = [s.key for s in sections.SECTIONS]
-    assert sec_keys == ["tools", "crypto", "support", "movies", "tracker"]
+    assert sec_keys == ["tools", "crypto", "support", "movies"]
     mods = sections.all_module_names()
-    assert "support" in mods and "crypto" in mods and "movies" in mods and "tracker" in mods and "downloader" in mods and "file_fetcher" in mods and "gift" not in mods
+    assert "support" in mods and "crypto" in mods and "movies" in mods and "tracker" not in mods and "downloader" in mods and "file_fetcher" in mods and "gift" not in mods
 
     monkeypatch.setattr(sp_h, "settings", SimpleNamespace(admin_id=9000, support_username="@ChantehAdmin"))
     from dataclasses import replace

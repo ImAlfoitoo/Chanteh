@@ -82,21 +82,18 @@ def _assert_neutral_inline(inline_markup) -> None:
             assert btn.style is None, f"Unexpected color on inline button {btn.text!r}: {btn.style}"
 
 
-async def test_phase1_five_button_main_menu_and_coming_soon_handlers():
+async def test_phase1_four_button_main_menu_and_coming_soon_handlers():
     mm = keyboards.main_menu()
     _assert_strict_reply_colors(mm)
     flat = [b.text for row in mm.keyboard for b in row]
-    assert len(flat) == 5
+    assert len(flat) == 4
     assert flat == [
         keyboards.BTN_TOOLS,
         keyboards.BTN_CRYPTO,
         keyboards.BTN_SUPPORT,
         keyboards.BTN_MOVIES,
-        keyboards.BTN_TRACKER,
     ]
     assert not hasattr(keyboards, "BTN_GIFT")
-    # Every main-menu section is active.
-    assert keyboards.BTN_CHANNEL == keyboards.BTN_TRACKER
     assert len(keyboards.COMING_SOON_MAIN_BTNS) == 0
     assert not hasattr(core_h, "main_menu_coming_soon")
 
@@ -199,4 +196,4 @@ async def test_link_maker_offers_only_implemented_actions():
     btn_texts = [b.text for row in menu_kb.inline_keyboard for b in row]
     assert all("پیش‌نمایش آنلاین" not in text for text in btn_texts)
     assert not hasattr(lm_h, "_planned_site_hosting_stub")
-    assert not any(b.callback_data == "lm:menu:host" for row in menu_kb.inline_keyboard for b in row)
+    assert "🌍 میزبانی وب‌سایت" in btn_texts

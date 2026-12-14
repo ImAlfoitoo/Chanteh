@@ -1,7 +1,6 @@
 """Audio Quality Enhancement handler: receive voice/audio/video -> choose DSP preset -> send crisp MP3."""
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 import time
@@ -18,7 +17,6 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.audio_quality import service
 from utils.bot_ui import (
-    bidi_safe,
     format_error_reply,
     glass_box,
     ltr,
@@ -28,12 +26,11 @@ from utils.bot_ui import (
     register_pending_job,
     output_actions_kb,
     safe_clear_markup,
-    safe_delete,
     step_card,
     tool_card,
 )
-from utils.queue_manager import run_limited
-from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_workdir, save_incoming, send_path
+from utils.job_queue import Job, run_blocking, run_job, send_path
+from utils.tg_files import FileTooBig, MEDIA_FILTER, human_size, save_incoming
 
 log = logging.getLogger("chanteh.audio_quality")
 router = Router(name="audio_quality")
@@ -60,9 +57,8 @@ async def _ask_audio(message: Message, state: FSMContext) -> None:
                 "پردازش دو مرحله‌ای دقیق (حذف صدای بم مزاحم، نویزگیری، شفاف‌سازی و یکسان‌سازی بلندی صدا)",
             ],
             "فایل تا ۲۰ مگابایت و حداکثر ۱۵ دقیقه.",
-            "ویس، فایل صوتی یا ویدیوی خود را ارسال کنید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت › 🎵 بهبود صدا",
-            send_now="یک ویس یا فایل صوتی بفرستید؛ سپس نوع بهبود را انتخاب کنید",
+            "پس از ارسال، نوع بهبود صدا را انتخاب کنید.",
+            send_now="ویس، فایل صوتی یا ویدیو بفرستید",
             example="ویس جلسه که صدای گوینده در آن ضعیف است",
             output="نسخه واضح‌تر صدا به‌صورت فایل آهنگ در همین چت",
         ),
@@ -101,40 +97,39 @@ async def receive_audio(message: Message, state: FSMContext) -> None:
             parse_mode="HTML",
         )
         return
+    uid = message.from_user.id if message.from_user else 0
+    await run_job(message, uid, "دریافت و بررسی صدا", _receive_audio, state)
+
+
+async def _receive_audio(job: Job, state: FSMContext) -> None:
+    message, workdir = job.message, job.workdir
     await cleanup_state_workdir(state)
     await state.update_data(workdir=None, src_path=None)
-
-    uid = message.from_user.id if message.from_user else 0
-    workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
-        summary = await asyncio.to_thread(service.inspect_audio, src)
+        job.stage(2)
+        summary = await run_blocking(service.inspect_audio, src)
     except FileTooBig:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", ["◈ حداکثر حجم فایل ورودی 20 MB است."]),
             parse_mode="HTML",
         )
         return
     except ValueError:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "فایل صوتی معتبر نیست", ["◈ فایل ارسال‌شده دارای جریان صوتی معتبر نیست."]),
             parse_mode="HTML",
         )
         return
     except Exception as exc:
-        cleanup(workdir)
         log.warning("audio_quality inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی فایل صوتی ناموفق بود", exc), parse_mode="HTML")
         return
-    except BaseException:
-        cleanup(workdir)
-        raise
 
     dur_note = f" | {int(summary.duration)}s" if summary.duration > 0 else ""
     await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=summary.size_bytes, orig_dur=summary.duration)
     await state.set_state(AudioQualitySG.choose_quality)
+    job.stage(3)
     await message.answer(
         step_card(
             emoji("ok"),
@@ -148,6 +143,7 @@ async def receive_audio(message: Message, state: FSMContext) -> None:
         reply_markup=_presets_inline_kb(),
         parse_mode="HTML",
     )
+    job.retain_workdir()
 
 
 def _presets_inline_kb() -> InlineKeyboardMarkup:
@@ -159,22 +155,16 @@ def _presets_inline_kb() -> InlineKeyboardMarkup:
 
 
 async def _execute_audio_enhance(
-    message: Message,
+    job: Job,
     src: Path,
-    workdir: Path,
     preset: str,
     label_text: str,
     orig_sz: int,
-    uid: int,
 ) -> None:
-    status = await message.answer(
-        bidi_safe(f"{emoji('wait')} در حال بهبود کیفیت صدا ({html.escape(label_text)})…"),
-        parse_mode="HTML",
-    )
-    out_dir = workdir / f"out_{preset}"
+    message, uid = job.message, job.user_id
     t0 = time.perf_counter()
     try:
-        out, out_sum = await run_limited(service.enhance_audio, src, out_dir, preset, user_id=uid, status_msg=status)
+        out, out_sum = await service.enhance_audio(src, job.workdir, preset)
         elapsed = time.perf_counter() - t0
         desc = 'سرعت پخش با حفظ زیر و بمی صدا تغییر کرد.' if preset in service.SPEEDS else html.escape(str(service.PRESET_SPECS[preset][-1]))
         cap = step_card(
@@ -185,6 +175,7 @@ async def _execute_audio_enhance(
                 f"◉ {ltr(human_size(orig_sz))} ← {ltr(human_size(out_sum.size_bytes))}  |  ⏱ {ltr(f'{elapsed:.1f}s')}",
             ],
         )
+        job.stage(3)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="audio")
         ctx_tok = None
         if fid:
@@ -218,9 +209,6 @@ async def _execute_audio_enhance(
     except Exception as exc:
         log.warning("audio_quality process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "افزایش کیفیت صوت ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(out_dir)
-        await safe_delete(status)
 
 
 async def _dispatch_audio_preset(message: Message, state: FSMContext, preset: str, label_text: str, uid: int) -> None:
@@ -252,7 +240,7 @@ async def _dispatch_audio_preset(message: Message, state: FSMContext, preset: st
         )
         return
 
-    await _execute_audio_enhance(message, src, workdir, preset, label_text, orig_sz, uid)
+    await run_job(message, uid, "بهبود کیفیت صدا", _execute_audio_enhance, src, preset, label_text, orig_sz, stage=2)
 
 
 @router.callback_query(F.data.startswith("aq:q:"))
@@ -313,7 +301,8 @@ async def handle_audio_pending(call: CallbackQuery) -> None:
             parse_mode="HTML",
         )
         return
-    await _execute_audio_enhance(call.message, src, Path(job["workdir"]), job["preset"], job["label"], int(job["orig_sz"]), uid)
+    await run_job(call.message, uid, "بهبود کیفیت صدا", _execute_audio_enhance,
+                  src, job["preset"], job["label"], int(job["orig_sz"]), stage=2)
 
 
 @router.message(AudioQualitySG.waiting_audio, ~F.text.in_(MENU_TEXTS))

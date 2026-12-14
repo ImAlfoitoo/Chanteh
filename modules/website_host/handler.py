@@ -1,6 +1,7 @@
 """Upload, publish, status and user-owned deletion; no expiry timer for hosted sites."""
 import asyncio
 import html
+import secrets
 from pathlib import Path
 
 from aiogram import F, Router
@@ -8,16 +9,18 @@ from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.types import CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message
 
-from core.handlers import clear_state
-from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
+from core.handlers import clear_state, register_back
+from core.keyboards import MENU_TEXTS, NESTED_LABELS, grid
+from modules.link_maker.handler import open_tool as open_links
 from database import db
 from modules.website_host import service
-from utils.bot_ui import safe_delete, step_card, tool_card
+from utils.bot_ui import safe_delete, safe_edit_text, step_card, tool_card
+from utils.file_utils import FileTooBig
 from utils.queue_manager import run_limited
 from utils.tg_files import cleanup, new_workdir, save_incoming
 
 router = Router(name="website_host")
-LABEL = TOOL_LABELS["website_host"]
+LABEL = NESTED_LABELS["website_host"]
 _PUBLISH_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
 
 
@@ -30,30 +33,47 @@ def home_kb():
     return InlineKeyboardMarkup(inline_keyboard=[[InlineKeyboardButton(text="🌐 سایت‌های من", callback_data="wh:list")]])
 
 
-async def configured(message):
+def publishing_enabled():
     try:
         service.config()
         return True
     except service.NotConfigured:
-        await message.answer(step_card("🌍", "میزبانی هنوز فعال نشده", [
-            "این ابزار فایل HTML یا ZIP شما را به یک سایت عمومی با لینک واقعی تبدیل می‌کند.",
-            "مدیر ربات باید اتصال GitHub را تنظیم کند. تا آن زمان سایت منتشر نمی‌شود.",
-        ], "پس از فعال‌شدن، مثلاً فایل index.html را بفرستید تا لینک سایت را بگیرید."), parse_mode="HTML")
         return False
+
+
+async def configured(message):
+    if publishing_enabled():
+        return True
+    await message.answer(step_card("🌍", "انتشار عمومی هنوز فعال نشده", [
+        "فعلاً می‌توانید ساختار فایل‌ها را بررسی کنید. برای انتشار، مدیر چنته باید میزبان را متصل کند.",
+    ]), parse_mode="HTML")
+    return False
 
 
 @router.message(F.text == LABEL)
 async def open_tool(message: Message, state: FSMContext):
     await clear_state(state)
     await state.set_state(HostingSG.upload)
-    await message.answer(tool_card("🌍", "میزبانی وب‌سایت", "فایل سایتتان را به لینک عمومی تبدیل کنید و سایت‌های خودتان را مدیریت کنید.",
-        ["فایل HTML تنها یا ZIP شامل index.html، عکس‌ها و فایل‌های ظاهر سایت را بفرستید.",
-         "پس از بررسی، «انتشار عمومی» را بزنید؛ سایت تا وقتی خودتان حذفش کنید باقی می‌ماند."],
-        "فقط سایت ثابت؛ فایل‌های سایت و سابقه انتشار در GitHub عمومی می‌شوند. رمز و اطلاعات خصوصی نفرستید.",
-        "فایل سایت را بفرستید:", send_now="یک فایل HTML یا ZIP بفرستید", example="index.html یا portfolio.zip",
-        output="پس از تکمیل انتشار، لینک واقعی سایت؛ همراه دکمه بررسی و حذف"), reply_markup=grid([]), parse_mode="HTML")
-    await message.answer("سایت‌های قبلی‌تان را از اینجا مدیریت کنید.", reply_markup=home_kb())
-    await configured(message)
+    enabled = publishing_enabled()
+    await message.answer(tool_card(
+        "🌍", "میزبانی وب‌سایت" if enabled else "بررسی فایل سایت · انتشار عمومی غیرفعال است",
+        "ساختار سایت ثابت را پیش از انتشار بررسی کنید. کد سایت در این مرحله اجرا نمی‌شود.", [],
+        "رمز، کلید دسترسی و اطلاعات شخصی را از فایل‌ها بردارید.",
+        "پس از بررسی، برای دریافت لینک «انتشار عمومی» را بزنید." if enabled else
+        "تا اتصال میزبان، فقط بررسی فایل‌ها فعال است و لینک عمومی ساخته نمی‌شود.",
+        send_now="یک فایل HTML یا بستهٔ ZIP شامل index.html بفرستید",
+        example="صفحهٔ نمونه‌کار به همراه عکس‌ها در یک بسته",
+        output="پیش‌نمایش نام، تعداد و حجم فایل‌ها",
+    ), reply_markup=grid([], placeholder="فایل HTML یا ZIP را برای بررسی بفرستید…"), parse_mode="HTML")
+    await message.answer(step_card("🔐", "حریم خصوصی و مالکیت", [
+        "چنته برای میزبانی به حساب شخصی یا فایل‌های دیگر دستگاهتان دسترسی نمی‌گیرد و رمز یا کد ورود نمی‌خواهد.",
+        "فایل ارسالی موقتاً روی سرور چنته بررسی می‌شود. در گروه، اعضا هم فایل را می‌بینند.",
+        "هنگام انتشار، شناسهٔ تلگرام شما و مشخصات سایت برای مدیریت و حذف آن ثبت می‌شوند.",
+    ]), reply_markup=home_kb(), parse_mode="HTML")
+
+
+register_back(HostingSG.upload, open_links)
+register_back(HostingSG.ready, open_tool)
 
 
 def site_kb(site):
@@ -66,8 +86,13 @@ def site_kb(site):
 
 
 async def show_site(message, site):
-    labels = {"prepared": "بارگذاری کامل نشده؛ دوباره فایل را بفرستید", "building": "در حال انتشار؛ کمی بعد «بررسی انتشار» را بزنید",
-              "live": "سایت منتشر شده است", "failed": "میزبان انتشار را کامل نکرد؛ دوباره بررسی کنید", "deleted": "حذف ثبت شد؛ نسخه عمومی پس از به‌روزرسانی میزبان برداشته می‌شود"}
+    labels = {
+        "prepared": "بارگذاری کامل نشده است. فایل سایت را دوباره بفرستید.",
+        "building": "سایت در حال انتشار است. کمی بعد «بررسی انتشار» را بزنید.",
+        "live": "سایت شما منتشر شده است. هر کسی می‌تواند این لینک را باز کند.",
+        "failed": "انتشار کامل نشد. وضعیت را دوباره بررسی کنید یا به پشتیبانی پیام بدهید.",
+        "deleted": "حذف ثبت شد. پس از به‌روزرسانی میزبان، سایت از دسترس خارج می‌شود. سابقهٔ فایل‌ها در GitHub ممکن است باقی بماند.",
+    }
     lines = [labels.get(site["status"], "در حال بررسی")]
     if site["status"] == "live" and site.get("live_url"):
         lines.append(f"<code>{html.escape(site['live_url'])}</code>")
@@ -78,7 +103,9 @@ async def show_site(message, site):
 async def show_sites(message):
     sites = await db.hosted_site_list(message.from_user.id)
     if not sites:
-        await message.answer("هنوز سایتی ندارید. یک فایل HTML یا ZIP بفرستید.")
+        await message.answer(step_card("🌐", "سایت‌های من", [
+            "هنوز سایتی ثبت نکرده‌اید. برای بررسی فایل، از بخش میزبانی وب‌سایت شروع کنید.",
+        ]), parse_mode="HTML")
     for site in sites:
         await show_site(message, site)
 
@@ -96,34 +123,51 @@ async def receive_bundle(message: Message, state: FSMContext):
     from core.handlers import cleanup_state_workdir
     await cleanup_state_workdir(state)
     await state.update_data(workdir=None, hosting_file=None)
-    if not await configured(message):
-        return
     if not message.document or Path(message.document.file_name or "").suffix.lower() not in (".html", ".htm", ".zip"):
-        await message.answer("لطفاً یک فایل HTML یا ZIP شامل index.html بفرستید.")
+        await invalid_upload(message)
         return
     workdir = new_workdir(message.from_user.id)
     try:
         src = await save_incoming(message.bot, message, workdir)
         bundle = await run_limited(asyncio.to_thread, service.prepare_bundle, src, user_id=message.from_user.id)
-        await state.update_data(workdir=str(workdir), hosting_file=str(src))
+        names = sorted(bundle, key=lambda name: (name != 'index.html', name))
+        lines = [f"<b>{len(bundle)} فایل</b> با حجم کل {sum(map(len, bundle.values())):,} بایت",
+                 *(f"<code>{html.escape(name[:100])}</code>" for name in names[:5])]
+        if len(names) > 5:
+            lines.append(f"و {len(names) - 5} فایل دیگر")
+        lines.append("ساختار فایل‌ها بررسی شد. هنوز چیزی منتشر نشده است.")
+        if not publishing_enabled():
+            cleanup(workdir)
+            await message.answer(step_card("📂", "پیش‌نمایش فایل‌های سایت", lines,
+                "انتشار عمومی هنوز فعال نشده است. برای بررسی سایت دیگری، فایل جدید بفرستید."),
+                reply_markup=home_kb(), parse_mode="HTML")
+            return
+        token = secrets.token_hex(8)
+        await state.update_data(workdir=str(workdir), hosting_file=str(src), hosting_token=token)
         await state.set_state(HostingSG.ready)
-        await message.answer(step_card("🌍", "آماده انتشار عمومی", [
-            f"بسته شامل {len(bundle)} فایل است. فایل‌ها و سابقهٔ آن‌ها در مخزن عمومی ذخیره می‌شوند.",
-            "سایت تاریخ انقضای خودکار ندارد؛ خودتان از «سایت‌های من» حذفش می‌کنید.",
-            "حذف سایت فایل‌ها را از نسخه جاری برمی‌دارد؛ سابقه GitHub ممکن است باقی بماند.",
-        ], "برای انتشار، دکمه زیر را بزنید:"), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="🌍 انتشار عمومی", callback_data="wh:publish")],
-            [InlineKeyboardButton(text="انصراف", callback_data="wh:cancel")],
+        lines.extend([
+            "<b>با تأیید شما</b> تمام فایل‌های بسته و سابقهٔ آن‌ها در GitHub عمومی می‌شوند.",
+            "سایت انقضای خودکار ندارد. پس از حذف از «سایت‌های من» هم ممکن است سابقهٔ فایل‌ها باقی بماند.",
+        ])
+        await message.answer(step_card("📂", "پیش‌نمایش فایل‌های سایت", lines,
+            "همهٔ فایل‌ها را برای دسترسی عمومی تأیید می‌کنید؟"), reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🌍 انتشار عمومی", callback_data=f"wh:publish:{token}")],
+            [InlineKeyboardButton(text="انصراف از انتشار", callback_data=f"wh:cancel:{token}")],
         ]), parse_mode="HTML")
-    except (service.HostingError, ValueError) as exc:
+    except (FileTooBig, ValueError) as exc:
         cleanup(workdir)
-        await message.answer(html.escape(str(exc)), parse_mode="HTML")
+        reason = str(exc) if isinstance(exc, service.HostingError) else "یک فایل HTML یا ZIP سالم تا ۲۰ مگابایت بفرستید."
+        await message.answer(step_card("📂", "فایل آمادهٔ انتشار نیست", [html.escape(reason)],
+            "پس از اصلاح، فایل را دوباره بفرستید."), parse_mode="HTML")
     except BaseException:
         cleanup(workdir)
         raise
 
 
 @router.callback_query(F.data == "wh:publish")
+@router.callback_query(F.data.startswith("wh:publish:"))
+@router.callback_query(F.data == "wh:cancel")
+@router.callback_query(F.data.startswith("wh:cancel:"))
 async def cb_publish(call: CallbackQuery, state: FSMContext):
     key = (id(asyncio.get_running_loop()), call.from_user.id)
     if len(_PUBLISH_LOCKS) > 2000:
@@ -131,30 +175,45 @@ async def cb_publish(call: CallbackQuery, state: FSMContext):
             _PUBLISH_LOCKS.pop(stale_key, None)
     async with _PUBLISH_LOCKS.setdefault(key, asyncio.Lock()):
         data = await state.get_data()
-        if not data.get("hosting_file"):
-            await call.answer("فایل را دوباره بفرستید.")
+        token = data.get("hosting_token")
+        if (not token or not data.get("hosting_file") or await state.get_state() != HostingSG.ready.state
+                or call.data not in (f"wh:publish:{token}", f"wh:cancel:{token}")):
+            await call.answer("این پیش‌نمایش معتبر نیست. از آخرین کارت استفاده کنید.", show_alert=True)
             return
-        await state.update_data(hosting_file=None, workdir=None)
+        await state.update_data(hosting_file=None, workdir=None, hosting_token=None)
         await state.set_state(HostingSG.upload)
-    await call.answer("انتشار آغاز شد؛ نتیجه همین‌جا نمایش داده می‌شود.")
-    status = await call.message.answer("🌍 در حال ارسال فایل‌ها به میزبان…")
+    status = None
     try:
+        cancelled = call.data.startswith("wh:cancel:")
+        if cancelled or not Path(data["hosting_file"]).is_file():
+            await call.answer()
+            reason = "از انتشار منصرف شدید." if cancelled else "زمان نگهداری فایل تمام شده است."
+            await safe_edit_text(call.message, step_card("📂", "سایت منتشر نشد", [reason],
+                "برای بررسی دوباره، فایل بفرستید."), reply_markup=home_kb(), parse_mode="HTML")
+            return
+        await call.answer("درخواست انتشار دریافت شد.")
+        await safe_edit_text(call.message, step_card("🌍", "درخواست انتشار", [
+            "وضعیت سایت را از «سایت‌های من» پیگیری کنید."]), reply_markup=home_kb(), parse_mode="HTML")
+        if not await configured(call.message):
+            return
+        status = await call.message.answer("🌍 در حال ارسال فایل‌ها به میزبان…")
         site = await run_limited(service.GitHubPages().publish, call.from_user.id, Path(data["hosting_file"]), user_id=call.from_user.id)
         await show_site(call.message, site)
-    except service.GitHubError as exc:
-        await call.message.answer(f"میزبان پاسخ {exc.status} داد. از «سایت‌های من» وضعیت را بررسی کنید یا به مدیر ربات اطلاع دهید.", reply_markup=home_kb())
     except service.HostingError as exc:
-        await call.message.answer(html.escape(str(exc)), parse_mode="HTML", reply_markup=home_kb())
+        await hosting_error(call.message, exc)
     finally:
         cleanup(data.get("workdir"))
         await safe_delete(status)
 
 
-@router.callback_query(F.data == "wh:cancel")
-async def cb_cancel(call: CallbackQuery, state: FSMContext):
-    await call.answer("انتشار لغو شد.")
-    await clear_state(state)
-    await state.set_state(HostingSG.upload)
+async def hosting_error(message, exc):
+    if isinstance(exc, service.NotConfigured):
+        reason = "اتصال به میزبان تنظیم نشده است. لطفاً با پشتیبانی چنته تماس بگیرید."
+    elif isinstance(exc, service.GitHubError):
+        reason = "میزبان انجام درخواست را تأیید نکرد. کمی بعد وضعیت سایت را بررسی کنید."
+    else:
+        reason = html.escape(str(exc))
+    await message.answer(step_card("🌍", "وضعیت میزبانی", [reason]), parse_mode="HTML", reply_markup=home_kb())
 
 
 @router.callback_query(F.data.startswith("wh:status:"))
@@ -163,7 +222,7 @@ async def cb_status(call: CallbackQuery):
     try:
         await show_site(call.message, await service.GitHubPages().status(call.from_user.id, call.data.split(":", 2)[2]))
     except service.HostingError as exc:
-        await call.message.answer(html.escape(str(exc)), parse_mode="HTML")
+        await hosting_error(call.message, exc)
 
 
 @router.callback_query(F.data.startswith("wh:delete:"))
@@ -174,8 +233,11 @@ async def cb_delete(call: CallbackQuery):
         await call.answer("این سایت متعلق به شما نیست.", show_alert=True)
         return
     await call.answer()
-    await call.message.answer("این سایت از نسخه عمومی برداشته شود؟ سابقه فایل‌ها در GitHub ممکن است باقی بماند.", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="بله، سایت خودم را حذف کن", callback_data=f"wh:confirm:{sid}")],
+    await call.message.answer(step_card("🗑", "حذف سایت", [
+        f"سایت «{html.escape(site['title'])}» از دسترس عمومی خارج شود؟",
+        "ممکن است سابقهٔ فایل‌ها در GitHub باقی بماند.",
+    ]), parse_mode="HTML", reply_markup=InlineKeyboardMarkup(inline_keyboard=[
+        [InlineKeyboardButton(text="حذف از دسترس عمومی", callback_data=f"wh:confirm:{sid}")],
         [InlineKeyboardButton(text="انصراف", callback_data="wh:list")],
     ]))
 
@@ -187,9 +249,19 @@ async def cb_confirm_delete(call: CallbackQuery):
         site = await run_limited(service.GitHubPages().delete, call.from_user.id, call.data.split(":", 2)[2], user_id=call.from_user.id)
         await show_site(call.message, site)
     except service.HostingError as exc:
-        await call.message.answer(html.escape(str(exc)), parse_mode="HTML")
+        await hosting_error(call.message, exc)
 
 
 @router.message(HostingSG.upload, ~F.text.in_(MENU_TEXTS))
 async def invalid_upload(message: Message):
-    await message.answer("فایل HTML یا ZIP سایتتان را بفرستید؛ مثلاً index.html.")
+    await message.answer(step_card("📂", "فایل سایت را بفرستید", [
+        "یک فایل HTML یا بستهٔ ZIP شامل index.html را به‌صورت فایل ضمیمه کنید.",
+        "برای بررسی به آدرس سایت، نام کاربری یا رمز نیازی نیست.",
+    ]), parse_mode="HTML")
+
+
+@router.message(HostingSG.ready, ~F.text.in_(MENU_TEXTS))
+async def pending_preview(message: Message):
+    await message.answer(step_card("📂", "پیش‌نمایش در انتظار تصمیم شماست", [
+        "برای انتشار از آخرین کارت استفاده کنید. برای جایگزینی فایل، ابتدا «انصراف از انتشار» را بزنید.",
+    ]), parse_mode="HTML")

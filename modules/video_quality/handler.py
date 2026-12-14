@@ -1,7 +1,6 @@
 """Video Quality Changer handler: receive video -> choose resolution/quality -> send re-encoded MP4."""
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 import time
@@ -18,7 +17,6 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.video_quality import service
 from utils.bot_ui import (
-    bidi_safe,
     format_error_reply,
     ltr,
     pop_pending_job,
@@ -27,12 +25,11 @@ from utils.bot_ui import (
     register_pending_job,
     output_actions_kb,
     safe_clear_markup,
-    safe_delete,
     step_card,
     tool_card,
 )
-from utils.queue_manager import run_limited
-from utils.tg_files import FileTooBig, cleanup, human_size, new_workdir, save_incoming, send_path
+from utils.job_queue import Job, run_blocking, run_job, send_path
+from utils.tg_files import FileTooBig, human_size, save_incoming
 
 log = logging.getLogger("chanteh.video_quality")
 router = Router(name="video_quality")
@@ -60,8 +57,7 @@ async def _ask_video(message: Message, state: FSMContext) -> None:
                 "تغییر سریع کیفیت به <code>1080p</code>، <code>720p</code>، <code>480p</code>، <code>360p</code> و <code>240p</code> با حفظ نسبت عمودی/افقی",
             ],
             "ویدیو تا ۲۰ مگابایت؛ بهبود تصویر تا ۳ دقیقه و کاهش حجم تا ۱۰ دقیقه.",
-            "ویدیوی مورد نظر را بفرستید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت › 🎬 ارتقای ویدیو",
+            "پس از ارسال ویدیو، کیفیت خروجی را انتخاب کنید.",
             send_now="یک ویدیو، گیف، ویدیومسیج یا فایل ویدیویی (MP4 / MKV / MOV / WebM) ارسال کنید",
             example="یک کلیپ کوتاه از گالری گوشی",
             output="ویدیوی جدید در همین چت، آماده پخش و ذخیره",
@@ -101,36 +97,34 @@ async def receive_video(message: Message, state: FSMContext) -> None:
             parse_mode="HTML",
         )
         return
+    uid = message.from_user.id if message.from_user else 0
+    await run_job(message, uid, "دریافت و بررسی ویدیو", _receive_video, state)
+
+
+async def _receive_video(job: Job, state: FSMContext) -> None:
+    message, workdir = job.message, job.workdir
     await cleanup_state_workdir(state)
     await state.update_data(workdir=None, src_path=None)
-
-    uid = message.from_user.id if message.from_user else 0
-    workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
-        summary = await asyncio.to_thread(service.inspect_video, src)
+        job.stage(2)
+        summary = await run_blocking(service.inspect_video, src)
     except FileTooBig:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "حجم ویدیو بیش از سقف مجاز است", ["◈ حداکثر حجم ویدیوی ورودی 20 MB است."]),
             parse_mode="HTML",
         )
         return
     except ValueError:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "ویدیو معتبر نیست", ["◈ فایل ارسال‌شده دارای جریان ویدیویی معتبر نیست."]),
             parse_mode="HTML",
         )
         return
     except Exception as exc:
-        cleanup(workdir)
         log.warning("video_quality inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی ویدیو ناموفق بود", exc), parse_mode="HTML")
         return
-    except BaseException:
-        cleanup(workdir)
-        raise
 
     dims = f"{summary.width}×{summary.height}" if summary.width and summary.height else "نامشخص"
     dur_note = f" | {int(summary.duration)}s" if summary.duration > 0 else ""
@@ -142,6 +136,7 @@ async def receive_video(message: Message, state: FSMContext) -> None:
         orig_dur=summary.duration,
     )
     await state.set_state(VideoQualitySG.choose_quality)
+    job.stage(3)
     await message.answer(
         step_card(
             emoji("ok"),
@@ -155,6 +150,7 @@ async def receive_video(message: Message, state: FSMContext) -> None:
         reply_markup=_presets_inline_kb(),
         parse_mode="HTML",
     )
+    job.retain_workdir()
 
 
 def _presets_inline_kb() -> InlineKeyboardMarkup:
@@ -172,22 +168,20 @@ def _presets_inline_kb() -> InlineKeyboardMarkup:
 
 
 async def _execute_video_quality(
-    message: Message,
+    job: Job,
     src: Path,
-    workdir: Path,
     code: str,
     label_text: str,
     orig_sz: int,
     orig_dims: str,
-    uid: int,
 ) -> None:
+    message, uid = job.message, job.user_id
     status_label = html.escape(label_text)
-    status = await message.answer(bidi_safe(f"{emoji('wait')} در حال پردازش ویدیو ({status_label})…"), parse_mode="HTML")
-    out_dir = workdir / f"out_{code}"
     t0 = time.perf_counter()
     try:
-        out, out_sum = await run_limited(service.change_quality, src, out_dir, code, user_id=uid, status_msg=status)
+        out, out_sum = await service.change_quality(src, job.workdir, code)
         if code == 'note':
+            job.stage(3)
             await message.answer_video_note(video_note=FSInputFile(out), length=out_sum.width)
             return
         elapsed = time.perf_counter() - t0
@@ -204,6 +198,7 @@ async def _execute_video_quality(
         if out_sum.enhanced:
             cap_lines.append("🧠 <b>پردازش:</b> رفع بلوک، نویزگیری، شارپ‌سازی و بهبود رنگ")
         cap = step_card("🎞", status_label, cap_lines)
+        job.stage(3)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="video")
         ctx_tok = None
         if fid:
@@ -253,9 +248,6 @@ async def _execute_video_quality(
     except Exception as exc:
         log.warning("video_quality process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "تغییر کیفیت ویدیو ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(out_dir)
-        await safe_delete(status)
 
 
 async def _dispatch_video_preset(message: Message, state: FSMContext, code: str, label_text: str, uid: int) -> None:
@@ -300,7 +292,8 @@ async def _dispatch_video_preset(message: Message, state: FSMContext, code: str,
         )
         return
 
-    await _execute_video_quality(message, src, workdir, code, label_text, orig_sz, orig_dims, uid)
+    await run_job(message, uid, "تغییر کیفیت ویدیو", _execute_video_quality,
+                  src, code, label_text, orig_sz, orig_dims, stage=2)
 
 
 @router.callback_query(F.data.startswith("vq:q:"))
@@ -359,16 +352,8 @@ async def handle_video_pending(call: CallbackQuery) -> None:
             parse_mode="HTML",
         )
         return
-    await _execute_video_quality(
-        call.message,
-        src,
-        Path(job["workdir"]),
-        job["code"],
-        job["label"],
-        int(job["orig_sz"]),
-        job["orig_dims"],
-        uid,
-    )
+    await run_job(call.message, uid, "تغییر کیفیت ویدیو", _execute_video_quality,
+                  src, job["code"], job["label"], int(job["orig_sz"]), job["orig_dims"], stage=2)
 
 
 @router.message(VideoQualitySG.waiting_video, ~F.text.in_(MENU_TEXTS))

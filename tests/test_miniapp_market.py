@@ -2,7 +2,6 @@
 import asyncio
 import copy
 import time
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -10,7 +9,7 @@ import aiohttp
 import pytest
 
 import main
-from core.config import settings
+from core import handlers
 from miniapp.launch import miniapp_url
 from modules.crypto import handler, market
 
@@ -27,25 +26,37 @@ def test_reject_invalid_telegram_launch_urls(value):
     assert miniapp_url(value) is None
 
 
-def test_https_url_is_normalized_and_button_is_neutral(monkeypatch):
+def test_https_url_is_normalized():
     url = "https://actual-tunnel.trycloudflare.com"
     assert miniapp_url(url) == url + "/miniapp"
-    monkeypatch.setattr(handler, "settings", replace(settings, mini_app_url=url))
-    button = handler.market_miniapp_button()
-    assert button.web_app.url == url + "/miniapp" and button.style is None
-    assert handler.market_miniapp_button(private=False).url == url + "/miniapp"
-    monkeypatch.setattr(handler, "settings", replace(settings, mini_app_url="http://127.0.0.1:7860"))
-    button = handler.market_miniapp_button()
-    assert button.web_app is None and button.callback_data == "cr:miniapp"
 
 
 @pytest.mark.asyncio
-async def test_missing_https_help_keeps_real_chat_actions():
+@pytest.mark.parametrize("chat_type", ["private", "group", "supergroup"])
+async def test_start_sites(monkeypatch, chat_type):
+    monkeypatch.setattr(handlers.db, "get_official_channel", AsyncMock(return_value={}))
+    message = SimpleNamespace(chat=SimpleNamespace(type=chat_type), text="/start", answer=AsyncMock())
+    await handlers.cmd_start(message, AsyncMock())
+    urls = ["https://chanteh.pages.dev/", "https://chanteh-prices.pages.dev/"]
+    markup = message.answer.await_args.kwargs["reply_markup"]
+    if chat_type == "private":
+        assert [len(row) for row in message.answer.await_args_list[0].kwargs["reply_markup"].keyboard] == [2, 2]
+        assert [button.web_app.url for button in markup.inline_keyboard[1]] == urls
+    else:
+        assert [len(row) for row in markup.inline_keyboard] == [2, 2]
+        assert all(button.web_app is None for row in markup.inline_keyboard for button in row)
+        assert all(f'href="{url}"' in message.answer.await_args.args[0] for url in urls)
+    assert all(button.style is None for row in markup.inline_keyboard for button in row)
+
+
+@pytest.mark.asyncio
+async def test_legacy_help_keeps_real_chat_actions():
     message = SimpleNamespace(answer=AsyncMock())
     call = SimpleNamespace(answer=AsyncMock(), message=message)
     await handler.cb_miniapp_help(call)
     text = message.answer.await_args.args[0]
-    assert "100 دلار به تومان" in text and "هنوز فعال نیست" in text
+    assert "100 دلار به تومان" in text and "هنوز فعال نیست" not in text
+    assert message.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][1].url == "https://chanteh-prices.pages.dev/"
     assert message.answer.await_args.kwargs["reply_markup"].inline_keyboard[0][0].callback_data == "cr:prices"
 
 

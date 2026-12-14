@@ -1,13 +1,12 @@
 """Video Quality Changer: RTX-VSR-inspired enhancement + 1080p/720p/480p/360p/240p re-encoding via FFmpeg."""
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
 from core.config import settings, tool
 from utils.media_probe import MediaInfo, probe_media
-from utils.proc import run_cmd
+from utils.job_queue import run_blocking, run_cmd
 
 NAME = "video_quality"
 NOTE_LABEL = '⭕ پیام ویدیویی گرد (۶۰ ثانیهٔ اول)'
@@ -123,7 +122,7 @@ async def change_quality(src: Path, outdir: Path, code: str) -> tuple[Path, Vide
         return out, inspect_video(out)
     if code not in QUALITY_SPECS:
         raise ValueError(f"unsupported_quality:{code}")
-    summary = await asyncio.to_thread(inspect_video, src)
+    summary = await run_blocking(inspect_video, src)
     target_short, crf, audio_br, is_enhance = QUALITY_SPECS[code]
     if is_enhance and summary.duration > MAX_ENHANCE_VIDEO_SECONDS:
         raise ValueError(f"enhance_too_long:{int(summary.duration)}")
@@ -155,5 +154,5 @@ async def change_quality(src: Path, outdir: Path, code: str) -> tuple[Path, Vide
     await run_cmd(args, timeout=600)
     if not out.exists() or out.stat().st_size == 0:
         raise RuntimeError("empty_output")
-    out_summary = await asyncio.to_thread(inspect_video, out, is_enhance)
+    out_summary = await run_blocking(inspect_video, out, is_enhance)
     return out, out_summary

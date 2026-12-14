@@ -1,7 +1,6 @@
 """Image Quality Changer handler: receive image -> choose quality preset -> send result."""
 from __future__ import annotations
 
-import asyncio
 import html
 import logging
 import time
@@ -18,17 +17,15 @@ from core.handlers import cleanup_state_workdir, clear_state, register_back
 from core.keyboards import MENU_TEXTS, grid
 from modules.image_quality import service
 from utils.bot_ui import (
-    bidi_safe,
     format_error_reply,
     ltr,
     register_ctx_payload,
     output_actions_kb,
-    safe_delete,
     step_card,
     tool_card,
 )
-from utils.queue_manager import run_limited
-from utils.tg_files import FileTooBig, cleanup, human_size, new_workdir, save_incoming, send_path
+from utils.job_queue import Job, run_blocking, run_job, send_path
+from utils.tg_files import FileTooBig, human_size, save_incoming
 
 log = logging.getLogger("chanteh.image_quality")
 router = Router(name="image_quality")
@@ -55,8 +52,7 @@ async def _ask_image(message: Message, state: FSMContext) -> None:
                 "۴ سطح فشرده‌سازی دقیق از <code>High 92%</code> تا <code>Compact 32%</code> با ارسال بدون افت مجدد تلگرام",
             ],
             "عکس ثابت تا ۲۰ مگابایت؛ جزئیاتی که در عکس وجود ندارند همیشه قابل بازیابی نیستند.",
-            "عکس مورد نظر را بفرستید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › ✨ کیفیت › 🖼 افزایش کیفیت تصویر",
+            "پس از ارسال عکس، میزان بهبود را انتخاب کنید.",
             send_now="یک عکس، فایل تصویری (JPG / PNG / WEBP / AVIF) یا استیکر ثابت ارسال کنید",
             example="یک عکس قدیمی یا عکس کوچک از گالری",
             output="نسخه جدید عکس به‌صورت فایل، برای حفظ کیفیت در تلگرام",
@@ -109,40 +105,39 @@ async def receive_image(message: Message, state: FSMContext) -> None:
             parse_mode="HTML",
         )
         return
+    uid = message.from_user.id if message.from_user else 0
+    await run_job(message, uid, "دریافت و بررسی تصویر", _receive_image, state)
+
+
+async def _receive_image(job: Job, state: FSMContext) -> None:
+    message, workdir = job.message, job.workdir
     await cleanup_state_workdir(state)
     await state.update_data(workdir=None, src_path=None)
-
-    uid = message.from_user.id if message.from_user else 0
-    workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir / "in")
-        info = await asyncio.to_thread(service.inspect_image, src)
+        job.stage(2)
+        info = await run_blocking(service.inspect_image, src)
     except FileTooBig:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "حجم تصویر بیش از سقف مجاز است", ["◈ حداکثر حجم تصویر ورودی 20 MB است."]),
             parse_mode="HTML",
         )
         return
     except UnidentifiedImageError:
-        cleanup(workdir)
         await message.answer(
             step_card(emoji("error"), "تصویر معتبر نیست", ["◈ فایل ارسال‌شده تصویر سالم یا معتبری نیست."]),
             parse_mode="HTML",
         )
         return
     except Exception as exc:
-        cleanup(workdir)
         log.warning("image_quality inspect failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "بررسی تصویر ناموفق بود", exc), parse_mode="HTML")
         return
-    except BaseException:
-        cleanup(workdir)
-        raise
 
     dims = f"{info.width}×{info.height}"
     await state.update_data(workdir=str(workdir), src_path=str(src), orig_size=info.size_bytes, orig_dims=dims)
     await state.set_state(ImageQualitySG.choose_quality)
+    job.stage(3)
     await message.answer(
         step_card(
             emoji("ok"),
@@ -158,6 +153,7 @@ async def receive_image(message: Message, state: FSMContext) -> None:
         reply_markup=_presets_inline_kb(),
         parse_mode="HTML",
     )
+    job.retain_workdir()
 
 
 register_back(ImageQualitySG.choose_quality, _ask_image)
@@ -171,13 +167,14 @@ async def _run_image_preset(message: Message, state: FSMContext, preset: str, la
         await _ask_image(message, state)
         return
 
-    src = Path(src_str)
-    workdir = Path(workdir_str)
-    status = await message.answer(f"{emoji('wait')} در حال پردازش تصویر…", parse_mode="HTML")
-    out_dir = workdir / f"out_{preset}"
+    await run_job(message, uid, "تغییر کیفیت تصویر", _process_image, Path(src_str), data, preset, label_text, stage=2)
+
+
+async def _process_image(job: Job, src: Path, data: dict, preset: str, label_text: str) -> None:
+    message, uid = job.message, job.user_id
     t0 = time.perf_counter()
     try:
-        out, out_info = await run_limited(service.change_quality, src, out_dir, preset, user_id=uid, status_msg=status)
+        out, out_info = await service.change_quality(src, job.workdir, preset)
         elapsed = time.perf_counter() - t0
         orig_sz = int(data.get("orig_size") or src.stat().st_size)
         orig_dims = data.get("orig_dims") or ""
@@ -197,6 +194,7 @@ async def _run_image_preset(message: Message, state: FSMContext, preset: str, la
             cap_lines.append("ℹ️ چهره‌ای در تصویر تشخیص داده نشد؛ کل تصویر با موتور ارتقای وضوح بهبود یافت.")
         cap = step_card("🖼", html.escape(label_text), cap_lines)
         # Send as document so Telegram does not re-compress and alter the chosen quality
+        job.stage(3)
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="document")
         ctx_tok = None
         if fid:
@@ -223,9 +221,6 @@ async def _run_image_preset(message: Message, state: FSMContext, preset: str, la
     except Exception as exc:
         log.warning("image_quality process failed: %s", exc)
         await message.answer(format_error_reply(emoji("error"), "تغییر کیفیت تصویر ناموفق بود", exc), parse_mode="HTML")
-    finally:
-        cleanup(out_dir)
-        await safe_delete(status)
 
 
 @router.callback_query(F.data.startswith("iq:q:"))

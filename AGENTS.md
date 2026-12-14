@@ -11,6 +11,7 @@ Use `.agent/skills/chanteh-project/SKILL.md` for product details and `.agent/rul
 - `/start` has four sections in a 2×2 grid. Tools has ten top-level entries. Groups use `ch` or `ch <query>`. Crypto quotes and charts require real data.
 - `8b780a5` covers saved video quality and cache expiry, selective ZIP extraction, searchable OCR PDFs, and audio speed and video note presets.
 - Hidden `/admin` uses owner/helper permissions. Mandatory channels and groups have separate controls from the official channel.
+- Force-Join is a strict private-chat gate (middleware + `/start` handler, fail-closed on API errors; only `member`/`administrator`/`creator` pass, owners/sub-admins exempt, groups exempt): unjoined users see only still-missing channels with `✅ عضو شدم / بررسی مجدد` (`core:chkjoin`, live recheck, FSM cleared on unlock). `/admin` dashboard shows sub-admin/active-mandatory/cache KPIs; join panel has `🧪 تست دسترسی ربات`, forwarded-post channel add, verified official-channel force toggle, and owner-only promote/demote from user profiles (`adm:role:`).
 - Movies rank eligible providers by net votes, then latency, then base priority. Advanced filters cover three eras. Use the same boundaries for six-category recommendations (before 2010, 2010–2020 inclusive, 2021 through the current year).
 
 ## UI and safety

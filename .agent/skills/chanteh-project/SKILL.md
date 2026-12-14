@@ -41,8 +41,10 @@ Long-form overview: `CLAUDE.md`. External mirror: `C:\Projects\Skills\اسکیل
 
 ## Hidden `/admin` and force-join
 - Keep owner/helper RBAC guards on callbacks and FSM input in `core/admin_panel.py`. The official channel has its own suggested/required toggle.
-- `📢 عضویت اجباری` (`adm:join`) manages up to 20 channels or groups. Add by public `@username` or negative ID with a Telegram invite link. Verify bot admin access before adding or enabling. Admins can check access, enable, disable or remove entries.
+- `📢 عضویت اجباری` (`adm:join`) manages up to 20 channels or groups. Add by public `@username`, negative ID + invite link, or a forwarded channel/group post. Verify bot admin access before adding or enabling (`🧪 تست دسترسی ربات` = `adm:join:check`). The official-channel force toggle likewise refuses to arm without verified bot-admin access.
 - `core/middlewares.py:membership_prompt` checks active entries concurrently for ordinary private-chat users. Admins bypass the gate. Show only unverified chats and `✅ عضو شدم / بررسی مجدد` (`core:chkjoin`) for a fresh check. Clear cached membership on configuration changes.
+- Hardened gate: private messages AND callbacks are blocked until ALL active mandatory chats (and the official channel when force-join is on) confirm live `member`/`administrator`/`creator` status via `get_chat_member`; API errors fail closed (`strict=True` everywhere, incl. `/start` before deep-link/referral handling). `core:chkjoin` rechecks live, lists only still-missing chats, and on unlock clears FSM state and opens the main menu. Owners/sub-admins exempt; groups exempt by design.
+- Dashboard KPIs include sub-admin count, active mandatory-chat count and file-cache size; user profiles offer owner-only promote/demote (`adm:role:{uid}`) alongside ban/unban.
 
 ## Four media upgrades in `8b780a5`
 
