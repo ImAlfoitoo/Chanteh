@@ -43,6 +43,7 @@ CREATE TABLE IF NOT EXISTS file_cache (
     file_type  TEXT,
     created_at TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX IF NOT EXISTS idx_file_cache_created ON file_cache(created_at);
 CREATE TABLE IF NOT EXISTS shared_links (
     token        TEXT PRIMARY KEY,
     creator_id   INTEGER NOT NULL,
@@ -163,6 +164,15 @@ CREATE TABLE IF NOT EXISTS movies_votes (
     PRIMARY KEY (user_id, slug)
 );
 CREATE INDEX IF NOT EXISTS idx_movies_votes_slug ON movies_votes(slug);
+CREATE TABLE IF NOT EXISTS movie_provider_votes (
+    user_id      INTEGER NOT NULL,
+    provider_key TEXT NOT NULL,
+    slug         TEXT NOT NULL DEFAULT '',
+    vote         INTEGER NOT NULL,  -- +1 (عالی) / -1 (ضعیف)
+    updated_at   TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, provider_key, slug)
+);
+CREATE INDEX IF NOT EXISTS idx_movie_provider_votes_provider ON movie_provider_votes(provider_key);
 CREATE TABLE IF NOT EXISTS movies_watched (
     user_id    INTEGER NOT NULL,
     slug       TEXT NOT NULL,
@@ -534,9 +544,12 @@ def file_cache_key(source_key: str, quality: str) -> str:
     return hashlib.sha256(f"{source_key}|{quality}".encode("utf-8")).hexdigest()
 
 
-def _cache_age() -> str:
-    from core.config import settings
-    return f"-{max(1, getattr(settings, 'file_cache_ttl_days', 30))} days"
+def _cache_age(days: int | None = None) -> str:
+    if days is None:
+        from core.config import settings
+
+        days = getattr(settings, "file_cache_ttl_days", 30)
+    return f"-{max(1, int(days))} days"
 
 
 async def get_cached_file(key: str) -> tuple[str, str] | None:
@@ -572,15 +585,22 @@ async def cache_delete(key: str) -> None:
         await conn.commit()
 
 
-async def prune_file_cache(max_age_days: int = 30, max_rows: int = 20000) -> int:
-    """Remove expired `file_cache` entries and trim oldest rows beyond `max_rows`."""
-    days = max(1, int(max_age_days))
+async def prune_file_cache(max_age_days: int | None = None, max_rows: int | None = None) -> int:
+    """Remove expired `file_cache` entries and trim oldest rows beyond `max_rows`.
+
+    Defaults come from settings (`FILE_CACHE_TTL_DAYS` / `FILE_CACHE_MAX_ROWS`)
+    so the periodic cleaner and ad-hoc calls prune with the same policy.
+    """
+    if max_rows is None:
+        from core.config import settings
+
+        max_rows = getattr(settings, "file_cache_max_rows", 20000)
     limit = max(100, int(max_rows))
     removed = 0
     async with _connect() as conn:
         cur = await conn.execute(
             "DELETE FROM file_cache WHERE datetime(created_at) IS NULL OR datetime(created_at) <= datetime('now', ?)",
-            (f"-{days} days",),
+            (_cache_age(max_age_days),),
         )
         removed += max(0, cur.rowcount or 0)
         async with conn.execute("SELECT COUNT(*) FROM file_cache") as ccur:
@@ -859,6 +879,64 @@ async def movie_vote_counts(slug: str, *, user_id: int = 0) -> tuple[int, int, i
                 if urow:
                     user_vote = int(urow[0])
     return likes, dislikes, user_vote
+
+
+async def provider_vote_counts(provider_key: str) -> tuple[int, int]:
+    """Return aggregate `(positive, negative)` votes for one movie provider key."""
+    async with _connect() as conn:
+        async with conn.execute(
+            "SELECT SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END), SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END) "
+            "FROM movie_provider_votes WHERE provider_key=?",
+            ((provider_key or "").strip()[:64],),
+        ) as cur:
+            row = await cur.fetchone()
+    return (int(row[0] or 0) if row else 0, int(row[1] or 0) if row else 0)
+
+
+async def provider_rating_stats() -> dict[str, tuple[int, int]]:
+    """Return `{provider_key: (positive, negative)}` for every rated movie provider."""
+    async with _connect() as conn:
+        async with conn.execute(
+            "SELECT provider_key, SUM(CASE WHEN vote=1 THEN 1 ELSE 0 END), SUM(CASE WHEN vote=-1 THEN 1 ELSE 0 END) "
+            "FROM movie_provider_votes GROUP BY provider_key"
+        ) as cur:
+            rows = await cur.fetchall()
+    return {str(r[0]): (int(r[1] or 0), int(r[2] or 0)) for r in rows}
+
+
+async def provider_vote_toggle(user_id: int, provider_key: str, slug: str, vote: int) -> tuple[int, int, int]:
+    """Toggle one user's provider vote (+1/-1) for a title. Returns `(pos, neg, user_vote)`."""
+    uid = int(user_id or 0)
+    key = (provider_key or "").strip()[:64]
+    s = (slug or "")[:64]
+    v = 1 if int(vote) >= 0 else -1
+    if not uid or not key:
+        pos, neg = await provider_vote_counts(key)
+        return pos, neg, 0
+    async with _connect() as conn:
+        async with conn.execute(
+            "SELECT vote FROM movie_provider_votes WHERE user_id=? AND provider_key=? AND slug=?",
+            (uid, key, s),
+        ) as cur:
+            row = await cur.fetchone()
+        if row and int(row[0]) == v:
+            await conn.execute(
+                "DELETE FROM movie_provider_votes WHERE user_id=? AND provider_key=? AND slug=?",
+                (uid, key, s),
+            )
+            new_vote = 0
+        else:
+            await conn.execute(
+                """INSERT INTO movie_provider_votes (user_id, provider_key, slug, vote, updated_at)
+                   VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+                   ON CONFLICT(user_id, provider_key, slug) DO UPDATE SET
+                     vote=excluded.vote, updated_at=CURRENT_TIMESTAMP""",
+                (uid, key, s, v),
+            )
+            new_vote = v
+        await conn.commit()
+    pos, neg = await provider_vote_counts(key)
+    return pos, neg, new_vote
 
 
 async def movie_mark_watched(

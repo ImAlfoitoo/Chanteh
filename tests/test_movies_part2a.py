@@ -36,7 +36,7 @@ async def test_slot_isolation_and_studio_attribution(monkeypatch):
     assert set(available) == {'tehran_dubshow', 'zardfilm'}
     rows = handler._slot_rows(show, 'uncensored', available, 3, 2)
     buttons = [b for row in rows for b in row]
-    assert {b.text for b in buttons} == {'زردفیلم', 'زرین‌فیلم', '🎬 تریلر قسمت', '📥 دانلود مستقیم — تهران دابشو'}
+    assert {b.text for b in buttons} == {'📥 دریافت از بهترین منبع', '🎬 تریلر قسمت', '🎙 دیدن با دوبله تهران دابشو'}
     assert all(len(b.callback_data.encode()) <= 64 and b.style is None for b in buttons)
     assert not await providers.overview(show, 3, 1)
 

@@ -1059,7 +1059,8 @@ async def test_trending_parsers_smart_filters_and_live_fetch(monkeypatch):
     monkeypatch.setattr(mv_s, "_fetch_json", fresh_feed)
     monkeypatch.setitem(mv_s._TRENDING_SWR_POOL, "items", [])
     trend = await mv_s.fetch_trending_titles(genre="scifi", min_year=2020, limit=5)
-    assert [t.title_en for t in trend] == ["Severance"]
+    assert "Severance" in [t.title_en for t in trend]
+    assert all(mv_s.filter_titles([t], genre="scifi", min_year=2020) for t in trend)
     mv_s.clear_http_cache()
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import re
 import shutil
 import stat
 import zipfile
@@ -37,6 +38,8 @@ WEB_PRESETS: dict[str, str] = {
 # Zip-bomb & local disk protection limits before extracting untrusted archives
 MAX_EXTRACT_BYTES = 250 * 1024 * 1024  # 250 MB uncompressed ceiling
 MAX_EXTRACT_FILES = 1000
+ZIP_CHUNK = 64 * 1024
+MAX_ZIP_RATIO = 500
 
 
 class Unsupported(ValueError):
@@ -111,20 +114,34 @@ def _clean_stem(path: Path) -> str:
 
 def zip_members(archive: Path) -> list[zipfile.ZipInfo]:
     with zipfile.ZipFile(archive) as z:
-        entries = z.infolist()
+        return _validated_members(z)
+
+
+def _validated_members(z: zipfile.ZipFile) -> list[zipfile.ZipInfo]:
+    entries = z.infolist()
     if len(entries) > MAX_EXTRACT_FILES or sum(i.file_size for i in entries) > MAX_EXTRACT_BYTES:
         raise ArchiveTooLarge('zip limits')
     files = []
     for item in entries:
-        path = PureWindowsPath(item.filename)
-        if (path.anchor or '..' in path.parts or ':' in item.filename or path.is_reserved()
-                or stat.S_ISLNK(item.external_attr >> 16) or '\x00' in item.orig_filename):
+        name = item.orig_filename.replace('\\', '/')
+        parts = name.removesuffix('/').split('/')
+        if (len(name) > 4096 or re.search(r'[<>:"|?*\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]', name)
+                or any(not p or p.rstrip('. ') != p or PureWindowsPath(p).is_reserved()
+                       or len(p.encode('utf-8')) > 255 for p in parts)):
             raise Unsupported('unsafe zip path')
-        if item.flag_bits & 1:
+        kind = stat.S_IFMT(item.external_attr >> 16)
+        if kind not in (0, stat.S_IFDIR if item.is_dir() else stat.S_IFREG) or item.external_attr & 0x400:
+            raise Unsupported('special zip entry')
+        if item.flag_bits & 0x41:
             raise EncryptedArchive('encrypted')
-        if item.file_size > 500 * max(item.compress_size, 1):
+        # ZipExtFile only bounds decompressor output for DEFLATE and stored data.
+        if item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+            raise Unsupported('unsupported zip compression')
+        if item.file_size > MAX_ZIP_RATIO * item.compress_size:
             raise ArchiveTooLarge('zip ratio')
-        if not item.is_dir() and item.file_size:
+        if item.compress_type == zipfile.ZIP_STORED and item.file_size != item.compress_size:
+            raise Unsupported('invalid stored size')
+        if not item.is_dir():
             files.append(item)
     if not files:
         raise Unsupported('empty zip')
@@ -132,20 +149,53 @@ def zip_members(archive: Path) -> list[zipfile.ZipInfo]:
 
 
 def _extract_selected(archive: Path, dest: Path, indices: list[int]) -> list[Path]:
-    entries = zip_members(archive)
-    if not indices or any(i < 0 or i >= len(entries) for i in indices):
-        raise Unsupported('invalid selection')
-    results = []
-    with zipfile.ZipFile(archive) as z:
-        for i in sorted(set(indices)):
-            item = entries[i]
-            # A generated directory per entry also keeps duplicate basenames distinct.
-            folder = dest / str(i)
-            folder.mkdir(parents=True, exist_ok=False)
-            out = folder / PureWindowsPath(item.filename).name
-            with z.open(item) as reader, out.open('xb') as writer:
-                shutil.copyfileobj(reader, writer, length=65536)
-            results.append(out)
+    from utils.job_queue import checkpoint
+
+    results: list[Path] = []
+    folders: list[Path] = []
+    total = 0
+    created_dest = False
+    try:
+        with zipfile.ZipFile(archive) as z:
+            entries = _validated_members(z)
+            if not indices or any(type(i) is not int or not 0 <= i < len(entries) for i in indices):
+                raise Unsupported('invalid selection')
+            if dest.is_symlink() or dest.resolve() != dest.parent.resolve() / dest.name:
+                raise Unsupported('unsafe output folder')
+            if not dest.exists():
+                dest.mkdir(parents=True)
+                created_dest = True
+            for i in sorted(set(indices)):
+                checkpoint()
+                item = entries[i]
+                # A generated directory per entry also keeps duplicate basenames distinct.
+                folder = dest / str(i)
+                folder.mkdir()
+                folders.append(folder)
+                name = PureWindowsPath(item.filename).name
+                out = folder / name
+                written = 0
+                with z.open(item) as reader, out.open('xb') as writer:
+                    # Hard streaming cap: headers can lie, bytes on disk cannot.
+                    while chunk := reader.read(ZIP_CHUNK):
+                        checkpoint()
+                        total += len(chunk)
+                        written += len(chunk)
+                        if total > MAX_EXTRACT_BYTES or written > item.file_size:
+                            raise ArchiveTooLarge('zip stream limit')
+                        writer.write(chunk)
+                    if written != item.file_size:
+                        raise Unsupported('incomplete zip entry')
+                results.append(out)
+    except BaseException:
+        for folder in folders:
+            shutil.rmtree(folder, ignore_errors=True)
+        if created_dest:
+            try:
+                dest.rmdir()
+            except OSError:
+                pass
+        raise
     return results
 
 

@@ -4,7 +4,9 @@ from __future__ import annotations
 import asyncio
 import html
 import logging
+import re
 import secrets
+import time
 import zipfile
 from pathlib import Path
 
@@ -34,6 +36,7 @@ from utils.bot_ui import (
     tool_card,
 )
 from utils.queue_manager import run_limited
+from utils.job_queue import run_blocking
 from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_workdir, save_incoming, send_path
 
 log = logging.getLogger("chanteh.archiver")
@@ -57,9 +60,9 @@ A_COMPRESS = "📉 کاهش حجم هوشمند"
 A_WEB_OPT = "🌐 بهینه‌سازی وب و سایت"
 A_ZIP = "📦 ساخت ZIP"
 A_7Z = "🧊 ساخت 7z"
-A_EXTRACT = "📂 استخراج آرشیو"
-A_MERGE = "🧩 ادغام آرشیو"
-A_CONVERT = "🔁 تبدیل آرشیو"
+A_EXTRACT = "📂 باز کردن فایل فشرده"
+A_MERGE = "🧩 ترکیب فایل‌های فشرده"
+A_CONVERT = "🔁 تغییر نوع فایل فشرده"
 ACTIONS = {
     A_COMPRESS: "compress",
     A_WEB_OPT: "web_opt",
@@ -74,6 +77,13 @@ FMT_ZIP, FMT_7Z = "📦 ZIP (استاندارد)", "🧊 7z (فوق‌فشرده
 FMT_MAP = {FMT_ZIP: "zip", FMT_7Z: "7z", "ZIP": "zip", "7z": "7z"}
 DONE = "✅ پایان و ساخت"
 MAX_COLLECT_FILES = 30
+ZIP_PAGE_SIZE = 8
+ZIP_TTL = 15 * 60
+
+
+def _empty_zip() -> dict:
+    return dict(zip_path=None, zip_token=None, zip_owner=None, zip_names=[], zip_selected=[],
+                zip_expires=0, zip_page=0, zip_upload=None)
 
 
 class ArchSG(StatesGroup):
@@ -137,7 +147,7 @@ def _fmt_inline_kb(action: str) -> InlineKeyboardMarkup:
 
 async def _show_actions(message: Message, state: FSMContext) -> None:
     await cleanup_state_workdir(state)
-    await state.update_data(files=[], workdir=None, compress_level="balanced")
+    await state.update_data(files=[], workdir=None, compress_level="balanced", **_empty_zip())
     await state.set_state(ArchSG.action)
     # Message 1: Main glass tool_card sets Back/Home-only Reply keyboard
     await message.answer(
@@ -151,23 +161,17 @@ async def _show_actions(message: Message, state: FSMContext) -> None:
                 "<b>مدیریت آرشیو:</b> ساخت، استخراج امن، ادغام و تبدیل <code>ZIP / 7z / RAR / TAR.GZ</code> با عبور هوشمند از محدودیت تلگرام",
             ],
             "هر فایل ورودی تا ۲۰ مگابایت؛ کاهش حجم عکس و ویدیو ممکن است کمی از کیفیت کم کند.",
-            "برای کاهش حجم، یک فایل بفرستید:",
-            breadcrumb="🏠 منو › 🧰 ابزارها › 🗜 آرشیو و فشرده‌سازی",
-            send_now="یک فایل بفرستید؛ برای باز کردن یا ساخت بسته، دکمه همان کار را بزنید",
+            "برای بسته‌بندی چند فایل، ابتدا «ساخت ZIP» یا «ساخت 7z» را بزنید.",
+            send_now="برای انتخاب فایل‌های داخل ZIP یا کاهش حجم فایل‌های دیگر، فایل را مستقیم بفرستید",
             example="یک عکس از گالری یا فایل جزوه <code>PDF</code>",
-            output="فایل کم‌حجم‌تر یا فایل‌های داخل بسته، در همین چت",
+            output="فایل کم‌حجم‌تر، بستهٔ فشرده یا فایل‌های داخل آن در همین گفتگو",
         ),
-        reply_markup=grid([], placeholder="فایل را برای کاهش حجم یا آرشیو ارسال کنید…"),
+        reply_markup=grid([], placeholder="ارسال مستقیم فایل برای کاهش حجم است…"),
         parse_mode="HTML",
     )
     # Message 2: Clean neutral Inline action controls
     await message.answer(
-        step_card(
-            "⚙️",
-            "انتخاب عملیات آرشیو و فشرده‌سازی",
-            ["◈ برای شروع فوری «کاهش حجم هوشمند» می‌توانید بدون کلیک، مستقیم فایل خود را بفرستید."],
-            "یا یکی از دکمه‌های زیر را بزنید:",
-        ),
+        bidi_safe("برای بسته‌های دیگر، اول «باز کردن فایل فشرده» را بزنید و بعد بسته را بفرستید."),
         reply_markup=_actions_inline_kb(),
         parse_mode="HTML",
     )
@@ -222,6 +226,7 @@ async def _enter_action(message: Message, state: FSMContext, action: str) -> Non
         workdir=None,
         fmt=action if action in ("zip", "7z") else None,
         compress_level="balanced",
+        **_empty_zip(),
     )
     if action in ("merge", "convert"):
         await _show_fmt(message, state, action)
@@ -277,7 +282,7 @@ async def choose_action(message: Message, state: FSMContext) -> None:
 
 @router.message(ArchSG.action, MEDIA_FILTER)
 async def direct_file_smart_compress(message: Message, state: FSMContext) -> None:
-    """Zero-friction shortcut: sending any file directly on Archiver's main screen runs Smart Compression immediately!"""
+    """Direct ZIP uploads open the picker. Other files use smart compression."""
     is_zip = (getattr(getattr(message, 'document', None), 'file_name', '') or '').lower().endswith('.zip')
     await state.update_data(action='extract' if is_zip else 'compress', files=[], workdir=None, compress_level="balanced")
     await state.set_state(ArchSG.collect)
@@ -287,7 +292,7 @@ async def direct_file_smart_compress(message: Message, state: FSMContext) -> Non
 @router.message(ArchSG.action, ~F.text.in_(MENU_TEXTS))
 async def invalid_action(message: Message) -> None:
     await message.answer(
-        f"{emoji('error')} لطفاً یکی از گزینه‌های شیشه‌ای بالا را بزنید (یا مستقیم فایل خود را برای «کاهش حجم هوشمند» بفرستید).",
+        f"{emoji('error')} برای کاهش حجم، فایل را مستقیم بفرستید. برای کارهای دیگر، ابتدا یکی از دکمه‌های زیر را بزنید.",
         reply_markup=_actions_inline_kb(),
         parse_mode="HTML",
     )
@@ -373,7 +378,7 @@ async def _ask_files(message: Message, state: FSMContext, action: str) -> None:
             "📂",
             "استخراج آرشیو",
             [
-                "◈ باز کردن فایل‌های ZIP / RAR / 7z / TAR.GZ و ارسال جداگانه محتویات (با عبور هوشمند از محدودیت ارسال انبوه).",
+                "◈ در بستهٔ ZIP می‌توانید چند فایل یا همه را انتخاب کنید. محتوای RAR / 7z / TAR.GZ جداگانه ارسال می‌شود.",
                 "○ آرشیو بدون رمز با سقف امن ۲۵۰MB / ۱۰۰۰ فایل.",
             ],
             "فایل آرشیو را ارسال کنید:",
@@ -475,6 +480,14 @@ async def receive_file(message: Message, state: FSMContext) -> None:
         return
 
     # Single-file actions (extract / convert / compress)
+    if action == 'extract':
+        upload = secrets.token_hex(8)
+        async with _collect_lock(uid):
+            fresh = await state.get_data()
+            if fresh.get('action') != action or await state.get_state() != ArchSG.collect.state:
+                return
+            await cleanup_state_workdir(state)
+            await state.update_data(workdir=None, **(_empty_zip() | {'zip_upload': upload}))
     workdir = new_workdir(uid)
     try:
         path = await save_incoming(message.bot, message, workdir / "in")
@@ -493,20 +506,33 @@ async def receive_file(message: Message, state: FSMContext) -> None:
         cleanup(workdir)
         raise
     if action == 'extract' and path.suffix.lower() == '.zip':
+        published = False
         try:
-            entries = await asyncio.to_thread(service.zip_members, path)
-            names = [f'{i+1}. {item.filename[-42:]} · {human_size(item.file_size)}' for i, item in enumerate(entries)]
+            entries = await run_blocking(service.zip_members, path)
+            names = [
+                f"{i + 1}. {item.filename if len(item.filename) <= 42 else '…' + item.filename[-41:]} · {human_size(item.file_size)}"
+                for i, item in enumerate(entries)
+            ]
             token = secrets.token_hex(6)
             async with _collect_lock(uid):
-                await cleanup_state_workdir(state)
+                if (await state.get_data()).get('zip_upload') != upload or await state.get_state() != ArchSG.collect.state:
+                    return
+                await message.answer(_zip_card(len(names), 0), reply_markup=_zip_keyboard(token, names, [], 0), parse_mode='HTML')
+                if (await state.get_data()).get('zip_upload') != upload:
+                    return
                 await state.update_data(workdir=str(workdir), zip_path=str(path), zip_owner=uid,
-                                        zip_token=token, zip_names=names, zip_selected=[])
-            await message.answer(_zip_card(len(names), 0), reply_markup=_zip_keyboard(token, names, [], 0), parse_mode='HTML')
-        except (service.Unsupported, zipfile.BadZipFile, OSError):
-            cleanup(workdir)
+                                        zip_token=token, zip_names=names, zip_selected=[], zip_expires=time.time() + ZIP_TTL)
+                published = True
+        except (ValueError, zipfile.BadZipFile, OSError, NotImplementedError):
             await message.answer(step_card('📦', 'باز کردن بسته ممکن نیست', [
-                'بسته را از نظر رمز، سلامت و نام فایل‌ها بررسی کنید. حداکثر ۱۰۰۰ مورد و ۲۵۰ مگابایت پس از استخراج مجاز است.',
+                'یک بستهٔ سالم و بدون رمز با نام‌های معتبر بفرستید. حداکثر ۱۰۰۰ مورد و ۲۵۰ مگابایت پس از استخراج مجاز است.',
             ]), parse_mode='HTML')
+        finally:
+            if not published:
+                cleanup(workdir)
+        return
+    if action == 'extract' and (await state.get_data()).get('zip_upload') != upload:
+        cleanup(workdir)
         return
     size_bytes = path.stat().st_size if path.exists() else 0
     level = data.get("compress_level") or "balanced"
@@ -553,21 +579,23 @@ async def receive_file(message: Message, state: FSMContext) -> None:
     )
 
 
-def _zip_card(count, selected):
-    return step_card('📦', 'انتخاب فایل‌های ZIP', [f'از {count} فایل، {selected} مورد انتخاب شده است.',
-                     'برای انتخاب یا لغو انتخاب روی نام فایل بزنید.'])
+def _zip_card(count: int, selected: int, page: int = 0) -> str:
+    pages = (count + ZIP_PAGE_SIZE - 1) // ZIP_PAGE_SIZE
+    return step_card('📦', 'انتخاب فایل‌های ZIP', [f'صفحهٔ {page + 1} از {pages} • {selected} انتخاب از {count} فایل',
+                     'برای انتخاب یا لغو انتخاب روی نام فایل بزنید. انتخاب‌ها در صفحه‌های دیگر هم حفظ می‌شوند.',
+                     'این فهرست تا ۱۵ دقیقه معتبر است.'])
 
 
 def _zip_keyboard(token, names, selected, page):
     def button(label, action):
-        return InlineKeyboardButton(text=label, callback_data=f'ar:zip:{token}:{action}')
-    start = page * 8
+        return InlineKeyboardButton(text=bidi_safe(label), callback_data=f'ar:zip:{token}:{action}')
+    start = page * ZIP_PAGE_SIZE
     rows = [[button(('✅ ' if i in selected else '') + names[i], str(i))]
-            for i in range(start, min(start + 8, len(names)))]
+            for i in range(start, min(start + ZIP_PAGE_SIZE, len(names)))]
     nav = []
     if page:
         nav.append(button('قبلی', f'p{page-1}'))
-    if start + 8 < len(names):
+    if start + ZIP_PAGE_SIZE < len(names):
         nav.append(button('بعدی', f'p{page+1}'))
     if nav:
         rows.append(nav)
@@ -578,44 +606,62 @@ def _zip_keyboard(token, names, selected, page):
 @router.callback_query(F.data.startswith('ar:zip:'))
 async def cb_zip(call: CallbackQuery, state: FSMContext) -> None:
     uid = call.from_user.id
-    _, _, token, action = call.data.split(':', 3)
+    match = re.fullmatch(r'ar:zip:([0-9a-f]{12}):(all|send|cancel|p?[0-9]{1,4})', call.data or '')
+    if not match or not callable(getattr(call.message, 'answer', None)):
+        await call.answer('این گزینه معتبر نیست.', show_alert=True)
+        return
+    token, action = match.groups()
     async with _collect_lock(uid):
         data = await state.get_data()
         if (data.get('zip_token') != token or data.get('zip_owner') != uid or not data.get('workdir')
-                or not Path(data['zip_path']).is_file()):
+                or data.get('action') != 'extract' or await state.get_state() != ArchSG.collect.state
+                or not data.get('zip_path') or Path(data['zip_path']).parent != Path(data['workdir']) / 'in'):
+            await call.answer('این فهرست منقضی شده است. دوباره فایل را بفرستید.', show_alert=True)
+            return
+        folder = Path(data['workdir'])
+        path = Path(data['zip_path'])
+        if time.time() >= data.get('zip_expires', 0) or not path.is_file() or path.is_symlink():
+            await state.update_data(workdir=None, **_empty_zip())
+            cleanup(folder)
             await call.answer('این فهرست منقضی شده است. دوباره فایل را بفرستید.', show_alert=True)
             return
         names, selected = data['zip_names'], list(data['zip_selected'])
         if action not in ('all', 'send', 'cancel'):
             raw = action.removeprefix('p')
-            if not raw.isdecimal() or int(raw) * (8 if action.startswith('p') else 1) >= len(names):
+            index = int(raw)
+            paging = action.startswith('p')
+            page = index if paging else index // ZIP_PAGE_SIZE
+            current = data['zip_page']
+            if index >= len(names) or page * ZIP_PAGE_SIZE >= len(names) or abs(page - current) != int(paging):
                 await call.answer('گزینه معتبر نیست.')
                 return
-            index = int(raw)
-            page = index
-            if not action.startswith('p'):
-                page = index // 8
+            if not paging:
                 if index in selected:
                     selected.remove(index)
                 else:
                     selected.append(index)
-                await state.update_data(zip_selected=selected)
+            try:
+                await call.message.edit_text(_zip_card(len(names), len(selected), page), parse_mode='HTML',
+                                             reply_markup=_zip_keyboard(token, names, selected, page))
+            except Exception:
+                await call.answer('به‌روزرسانی فهرست ممکن نشد. دوباره تلاش کنید.', show_alert=True)
+                return
+            if (await state.get_data()).get('zip_token') == token:
+                await state.update_data(zip_selected=selected, zip_page=page)
             await call.answer()
-            await call.message.edit_text(_zip_card(len(names), len(selected)), parse_mode='HTML',
-                                         reply_markup=_zip_keyboard(token, names, selected, page))
             return
         if action == 'send' and not selected:
             await call.answer('ابتدا فایل‌ها را انتخاب کنید.', show_alert=True)
             return
-        await state.update_data(zip_token=None, zip_names=[], zip_selected=[], workdir=None)
-    folder = Path(data['workdir'])
-    await call.answer()
-    await safe_clear_markup(call)
-    if action == 'cancel':
+        await state.update_data(workdir=None, **_empty_zip())
+    try:
+        await call.answer('انتخاب لغو شد.' if action == 'cancel' else 'در حال آماده‌سازی فایل‌ها…')
+        await safe_clear_markup(call)
+        if action != 'cancel':
+            await _process(call.message, state, [path], folder, uid=uid, action='extract',
+                           selected=list(range(len(names))) if action == 'all' else selected)
+    finally:
         cleanup(folder)
-        return
-    await _process(call.message, state, [Path(data['zip_path'])], folder, uid=uid, action='extract',
-                   selected=list(range(len(names))) if action == 'all' else selected)
 
 
 @router.callback_query(F.data.startswith("arpj:"))
@@ -628,6 +674,9 @@ async def handle_archiver_pending(call: CallbackQuery, state: FSMContext) -> Non
         await safe_clear_markup(call)
         return
     workdir = Path(job["workdir"])
+    if (await state.get_data()).get('workdir') != str(workdir):
+        await call.answer('این عملیات منقضی شده است.')
+        return
     if choice == "no":
         await call.answer("عملیات لغو شد ❌")
         await safe_clear_markup(call)
@@ -892,6 +941,6 @@ async def _process(
         await message.answer(format_error_reply(emoji("error"), "عملیات آرشیو ناموفق بود", exc), parse_mode="HTML")
     finally:
         cleanup(workdir)
-        if selected is None:
+        if selected is None and (await state.get_data()).get('workdir') == str(workdir):
             await state.update_data(files=[], workdir=None)
         await safe_delete(status)

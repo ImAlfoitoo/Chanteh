@@ -2,7 +2,7 @@
 Compact production hardening checklist for Chanteh (see `.agent/skills/chanteh-media-hardening` and `.agent/skills/chanteh-reliability-ops` for full guides).
 
 - **QR**: `zxing-cpp` primary + staged preprocessing + `cv2.QRCodeDetector` fallback; unescape `\;`/`\:` in `WIFI:` payloads.
-- **Archives**: Pre-flight `7z l -slt` via `utils.media_probe.parse_7z_slt()` (500MB / 2000-file bomb cap, encrypted check, Zip-Slip + symlink guard).
+- For ZIP selection and current limits follow `.agent/skills/chanteh-project/SKILL.md`. Preflight other archives with `utils.media_probe.parse_7z_slt()`.
 - **PDF Compress**: `pymupdf` `rewrite_images` + `save(garbage=4, deflate=True, use_objstms=True)` (keep original if smaller).
 - **FFmpeg Video**: Always even dimensions + `-pix_fmt yuv420p` + `-movflags +faststart`.
 - **Single Instance**: `utils.instance_lock.InstanceLock` (`logs/chanteh.lock`) prevents Telegram `409 Conflict`.

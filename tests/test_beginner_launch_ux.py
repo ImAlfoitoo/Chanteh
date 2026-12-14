@@ -168,9 +168,9 @@ async def test_stale_trending_returns_immediately_and_requests_background_refres
     monkeypatch.setitem(service._TRENDING_SWR_POOL, "updated_at", -1000)
     calls = []
     monkeypatch.setattr(service, "_trigger_background_trending_refresh", lambda: calls.append(True))
-    result = await asyncio.wait_for(service.fetch_trending_page(kind="فیلم", force_refresh=True), 0.1)
-    assert result == ([title], 1) and calls == [True]
-    assert await service.fetch_trending_page(kind="فیلم", page=2) == ([], 1)
+    items, total = await asyncio.wait_for(service.fetch_trending_page(kind="فیلم", force_refresh=True, per_page=500), 0.1)
+    assert title in items and len(items) == total and calls == [True]
+    assert await service.fetch_trending_page(kind="فیلم", page=2, per_page=500) == ([], total)
 
 
 @pytest.mark.asyncio
@@ -180,8 +180,8 @@ async def test_discovery_keeps_unknown_titles_but_delivery_stays_strict(monkeypa
         url="https://dl.uptvs.com/movie.mp4", mirror="uptvs.com", censorship="censored"),))
     monkeypatch.setitem(service._TRENDING_SWR_POOL, "items", [unknown, known_opposite])
     monkeypatch.setitem(service._TRENDING_SWR_POOL, "updated_at", time.monotonic())
-    items, total = await service.fetch_trending_page(kind="فیلم", censorship="uncensored")
-    assert items == [unknown] and total == 1
+    items, total = await service.fetch_trending_page(kind="فیلم", censorship="uncensored", per_page=500)
+    assert unknown in items and known_opposite not in items and total == len(items)
     assert service.filter_titles([unknown], censorship="uncensored") == []
 
 

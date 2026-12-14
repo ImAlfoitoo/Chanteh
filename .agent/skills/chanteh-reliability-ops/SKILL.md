@@ -34,4 +34,4 @@ description: Production Telegram bot reliability, single-instance polling lock, 
 
 ## 6. Windows Testing & Runtime Hygiene
 - On Windows, `pytest-asyncio` uses loopback sockets that block inside a network-isolated sandbox; run full `.\venv\Scripts\python.exe -m pytest -v` outside the sandbox while keeping pure syntax/unit probes sandboxed.
-- Before finishing any session: clean `temp/` (keep `.gitkeep`), verify `.env` `PROXY_URL` matches active VPN/TUN mode (empty for TUN VPN), and confirm exactly ONE `main.py` bot process is running with fresh polling logs.
+- Follow `AGENTS.md` for runtime isolation and verification. Use temporary SQLite databases for tests and clean up only artifacts from your own jobs.

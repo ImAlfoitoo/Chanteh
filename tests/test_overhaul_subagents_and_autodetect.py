@@ -188,13 +188,13 @@ async def test_autodetect_downloader_instagram_pinterest_applemusic_and_selector
     _assert_neutral_inline(ig_kb)
     tok = ig_kb.inline_keyboard[0][0].callback_data.split(":")[2]
 
-    # Clicking 'دانلود ویدیو' opens quality/format selector (1080p / 720p / 480p / فایل صوتی MP3)
+    # Manual download includes all four video presets and the MP3 option.
     sel_msg = _sim_msg(uid=820)
     await dl_h.cb_action(SimpleNamespace(data=f"dl:a:{tok}:video", from_user=SimpleNamespace(id=820), message=sel_msg, answer=AsyncMock()), st)
     vid_sel_kb = sel_msg.edit_text.await_args.kwargs["reply_markup"]
     _assert_neutral_inline(vid_sel_kb)
     vid_codes = [b.callback_data.split(":")[-1] for r in vid_sel_kb.inline_keyboard[:-1] for b in r]
-    assert vid_codes == ["1080", "720", "480", "mp3"]
+    assert vid_codes == ["1080", "720", "480", "360", "mp3"]
 
     # Clicking 'پیدا کردن و دانلود موزیک' opens music quality/mode selector
     await dl_h.cb_action(SimpleNamespace(data=f"dl:a:{tok}:music", from_user=SimpleNamespace(id=820), message=sel_msg, answer=AsyncMock()), st)

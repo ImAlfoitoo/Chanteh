@@ -15,9 +15,9 @@ Use these verified local-OSS patterns whenever editing `modules/converter`, `mod
 ## 2. Archive Security (Zip Bomb + Zip Slip + Symlinks)
 - Before calling `7z x`, ALWAYS run `7z l -slt <archive>` and parse with `utils.media_probe.parse_7z_slt()`.
 - Abort early if:
-  - Total uncompressed size exceeds the safe ceiling (default 500 MB) or file count exceeds 2,000 (`ArchiveTooLarge`).
+   - The archive exceeds `MAX_EXTRACT_BYTES` or `MAX_EXTRACT_FILES` in `modules/archiver/service.py` (`ArchiveTooLarge`).
   - Archive headers report encryption (`Encrypted = +`) -> raise `EncryptedArchive`.
-- Always pass `-p` (empty password) to `7z x` so encrypted archives fail immediately instead of hanging waiting on stdin.
+- For ZIP, use `zip_members` and `extract_selected` as described in `../chanteh-project/SKILL.md`. Never retry rejected ZIP files with a different extractor.
 - After extraction, verify every extracted file is NOT a symlink and `file.resolve().is_relative_to(dest.resolve())`.
 - For `7z a`, always place `--` before file paths so filenames starting with `-` (e.g. `-report.txt`) cannot inject CLI flags.
 

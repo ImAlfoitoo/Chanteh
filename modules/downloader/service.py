@@ -146,12 +146,12 @@ def format_selector(code: str, big: bool = False) -> str:
         return "bestaudio[filesize<=50M]/bestaudio[ext=m4a]/bestaudio/best"
     h = int(code)
     if big:
-        return f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b"
+        return f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]"
     return (
         f"bv*[height<={h}][filesize<=45M]+ba[filesize<=8M]/"
         f"b[height<={h}][filesize<=49M]/"
         f"bv*[height<={h}][ext=mp4]+ba[ext=m4a]/"
-        f"bv*[height<={h}]+ba/b[height<={h}]/b"
+        f"bv*[height<={h}]+ba/b[height<={h}]"
     )
 
 
@@ -471,7 +471,7 @@ async def _download_pytubefix_fallback(url: str, code: str, workdir: Path) -> li
                 if int((s.resolution or "0p").rstrip("p") or 0) <= max_h
             ]
             prog.sort(key=lambda s: int((s.resolution or "0p").rstrip("p") or 0), reverse=True)
-            stream = prog[0] if prog else yt.streams.filter(progressive=True, file_extension="mp4").order_by("resolution").desc().first()
+            stream = prog[0] if prog else None
         if not stream:
             return None
         from utils.file_utils import get_max_bypass_bytes

@@ -25,6 +25,7 @@ from core.keyboards import MENU_TEXTS, TOOL_LABELS, grid
 from database import db
 from modules.downloader import resolver, service
 from utils.bot_ui import (
+    bidi_safe,
     format_error_reply,
     register_ctx_payload,
     output_actions_kb,
@@ -70,7 +71,10 @@ def menu_kb(tok: str, info: resolver.LinkInfo, preferred: str | None = None) -> 
     rows = [[InlineKeyboardButton(text=resolver.ACTION_LABELS[a], callback_data=f"dl:a:{tok}:{a}")] for a in actions]
     if 'video' in actions:
         if preferred in QUALITY_OPTIONS:
-            rows.insert(0, [InlineKeyboardButton(text=f'⭐ دانلود با کیفیت دلخواه {QUALITY_OPTIONS[preferred]}', callback_data=f'dl:g:{tok}:{preferred}')])
+            rows.insert(0, [InlineKeyboardButton(
+                text=bidi_safe(f"⭐ دانلود با کیفیت دلخواه {QUALITY_OPTIONS[preferred]}"),
+                callback_data=f"dl:g:{tok}:{preferred}",
+            )])
         rows.append([InlineKeyboardButton(text='⚙️ کیفیت دلخواه', callback_data=f'dl:pref:{tok}:menu')])
     for i, t in enumerate(info.tracks[:8]):
         label = f"{i + 1}. {(t.get('title') or 'آهنگ')[:40]}"
@@ -80,7 +84,7 @@ def menu_kb(tok: str, info: resolver.LinkInfo, preferred: str | None = None) -> 
 
 
 def selector_kb(tok: str, options: list[tuple[str, str]]) -> InlineKeyboardMarkup:
-    rows = [[InlineKeyboardButton(text=label, callback_data=f"dl:g:{tok}:{code}")] for label, code in options]
+    rows = [[InlineKeyboardButton(text=bidi_safe(label), callback_data=f"dl:g:{tok}:{code}")] for label, code in options]
     rows.append([InlineKeyboardButton(text="↩️ بازگشت به گزینه‌ها", callback_data=f"dl:m:{tok}")])
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
@@ -285,11 +289,15 @@ async def cb_action(call: CallbackQuery, state: FSMContext) -> None:
 async def cb_go(call: CallbackQuery, state: FSMContext) -> None:
     from core.config import settings
 
-    _, _, tok, code = call.data.split(":", 3)
+    tok, _, code = call.data.removeprefix("dl:g:").partition(":")
     uid = call.from_user.id if call.from_user else 0
     info = resolver.get_link(tok, uid)
     if not info:
         await _expired(call)
+        return
+    if not any(code == option for action in resolver.actions_for(info)
+               for _, option in resolver.SELECTOR_ACTIONS.get(action, ())):
+        await call.answer("این گزینه معتبر نیست.", show_alert=True)
         return
     if not getattr(settings, "ui_preview_mode", False):
         await call.answer("در حال انجام…")
@@ -299,18 +307,30 @@ async def cb_go(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data.startswith('dl:pref:'))
 async def cb_preference(call: CallbackQuery) -> None:
-    _, _, tok, action = call.data.split(':', 3)
-    uid = call.from_user.id
+    tok, _, action = call.data.removeprefix("dl:pref:").partition(":")
+    uid = call.from_user.id if call.from_user else 0
+    if not uid:
+        await call.answer('این لینک منقضی شده؛ دوباره آن را بفرستید.', show_alert=True)
+        return
     info = resolver.get_link(tok, uid)
     if not info or 'video' not in resolver.actions_for(info):
         await _expired(call)
         return
     if action == 'menu':
         await call.answer()
-        options = [InlineKeyboardButton(text=label, callback_data=f'dl:pref:{tok}:{code}') for code, label in QUALITY_OPTIONS.items()]
+        preferred = await db.pref_get(uid, QUALITY_PREF)
+        options = [
+            InlineKeyboardButton(text=bidi_safe(("✅ " if code == preferred else "") + label),
+                                 callback_data=f"dl:pref:{tok}:{code}")
+            for code, label in QUALITY_OPTIONS.items()
+        ]
         rows = [options[:2], options[2:], [InlineKeyboardButton(text='پاک کردن انتخاب', callback_data=f'dl:pref:{tok}:clear')],
                 [InlineKeyboardButton(text='بازگشت به لینک', callback_data=f'dl:m:{tok}')]]
-        await _edit_any(call.message, step_card('⭐', 'کیفیت دلخواه', ['برای لینک‌های ویدیویی بعدی یک میانبر دانلود اضافه می‌شود.']), InlineKeyboardMarkup(inline_keyboard=rows))
+        card = step_card("⭐", "کیفیت دلخواه", [
+            f"انتخاب فعلی: {QUALITY_OPTIONS.get(preferred, 'هنوز انتخاب نکرده‌اید')}",
+            "برای دانلود با یک لمس، کیفیت دلخواه را انتخاب کنید. اگر موجود نباشد، کیفیت پایین‌تر انتخاب می‌شود.",
+        ])
+        await _edit_any(call.message, bidi_safe(card), InlineKeyboardMarkup(inline_keyboard=rows))
         return
     if action == 'clear':
         await db.pref_clear(uid, QUALITY_PREF)

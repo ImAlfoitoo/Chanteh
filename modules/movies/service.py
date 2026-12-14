@@ -511,6 +511,8 @@ class TitleItem:
     sources: tuple[MediaSource, ...] = ()
     plot_en: str = ""
     tvmaze_id: int = 0
+    runtime_minutes: int = 0
+    status: str = ""
 
     @property
     def is_movie(self) -> bool:
@@ -530,6 +532,8 @@ class TitleItem:
             "plot_fa": self.plot_fa,
             "plot_en": self.plot_en,
             "tvmaze_id": self.tvmaze_id,
+            "runtime_minutes": self.runtime_minutes,
+            "status": self.status,
             "seasons": list(self.seasons),
             "sources": [replace(s, title_key=s.title_key or _title_cache_key(self)).to_dict()
                         for s in self.sources[:2000] if _source_matches_title(s, self)],
@@ -559,6 +563,8 @@ class TitleItem:
             plot_fa=str(d.get("plot_fa") or "").strip(),
             plot_en=str(d.get("plot_en") or "").strip(),
             tvmaze_id=int(d.get("tvmaze_id") or 0),
+            runtime_minutes=int(d.get("runtime_minutes") or 0),
+            status=str(d.get("status") or ""),
             seasons=seasons,
             sources=tuple(parsed_sources),
         )
@@ -710,6 +716,74 @@ def portal_censorship(url_or_name: str) -> str:
     return ""
 
 
+PROVIDER_SLOT_KEYS: tuple[str, ...] = (
+    "zardfilm", "zarrinfilm", "aniplus", "filimo", "filmnet", "soren", "tehran_dubshow",
+)
+
+_PROVIDER_KEY_BY_HOST: dict[str, str] = {
+    "zardfilm.in": "zardfilm",
+    "zarinfilm.com": "zarrinfilm",
+    "zarinfilm.ir": "zarrinfilm",
+    "zarfilm.com": "zarrinfilm",
+    "aniplus.my": "aniplus",
+    "variko.org": "aniplus",
+    "filimo.com": "filimo",
+    "filmnet.ir": "filmnet",
+}
+
+_PROVIDER_KEY_BY_NAME: dict[str, str] = {
+    **{fa_name: _PROVIDER_KEY_BY_HOST.get(domain, "") for domain, fa_name in _PORTAL_NAMES.items()},
+    "زردفیلم": "zardfilm",
+    "زرین‌فیلم": "zarrinfilm",
+    "زرین فیلم": "zarrinfilm",
+    "زرفیلم": "zarrinfilm",
+    "انی‌پلاس": "aniplus",
+    "انی پلاس": "aniplus",
+    "فیلیمو": "filimo",
+    "فیلم‌نت": "filmnet",
+    "فیلم نت": "filmnet",
+    "سورن": "soren",
+    "دوبله سورن": "soren",
+    "تهران دابشو": "tehran_dubshow",
+    "دوبله تهران دابشو": "tehran_dubshow",
+}
+_PROVIDER_KEY_BY_NAME = {k: v for k, v in _PROVIDER_KEY_BY_NAME.items() if v}
+
+
+def provider_key_for_name(name: str) -> str:
+    """Canonical provider key for a slot key, host, URL, or Persian display name ('' if unknown)."""
+    raw = (name or "").strip()
+    if not raw:
+        return ""
+    low = raw.lower().replace("-", "_").replace(" ", "_")
+    if low in PROVIDER_SLOT_KEYS:
+        return low
+    if raw in _PROVIDER_KEY_BY_NAME:
+        return _PROVIDER_KEY_BY_NAME[raw]
+    host = (urlparse(raw.lower()).hostname or raw.lower()) if "://" in raw else raw.lower()
+    host = host.removeprefix("www.").strip("/")
+    if host in _PROVIDER_KEY_BY_HOST:
+        return _PROVIDER_KEY_BY_HOST[host]
+    for domain, key in _PROVIDER_KEY_BY_HOST.items():
+        if host.endswith("." + domain) or domain in host:
+            return key
+    norm = normalize_text(raw)
+    for fa_name, key in _PROVIDER_KEY_BY_NAME.items():
+        if norm and norm == normalize_text(fa_name):
+            return key
+    return ""
+
+
+def provider_key_for_source(source: MediaSource) -> str:
+    """Canonical provider key for a release: slot key → host/name → display-name slug fallback."""
+    for candidate in (source.mirror, source.page_url, source.label, source.url):
+        key = provider_key_for_name(candidate)
+        if key:
+            return key
+    display = portal_display_name(source.mirror or source.page_url or source.label or source.url)
+    return re.sub(r"[^0-9a-z]+", "_", display.lower().strip()).strip("_")[:64]
+
+
 def censorship_badge_label(code: str) -> str:
     """Return `'🔓 بدون سانسور'` or `'🛡️ با سانسور'` for censorship code (or empty string if unknown)."""
     c = (code or "").strip().lower()
@@ -834,11 +908,15 @@ def select_best_portal_group(
     *,
     censorship_pref: str = "all",
     source_offset: int = 0,
+    provider_scores: dict[str, int] | None = None,
+    exclude_portal: str = "",
 ) -> tuple[str, list[MediaSource], int, int, bool]:
     """Select ONLY the single best, most complete portal matching `censorship_pref` (never dumping multiple portals).
 
     Returns `(portal_name, portal_sources, active_offset, total_portals, matched_censorship)`.
     When `total_portals > 1`, the caller can offer an optional `🔄 تغییر منبع` button incrementing `source_offset`.
+    `provider_scores` (provider key → net user rating) ranks higher-rated portals first;
+    `exclude_portal` (Persian display name) drops one portal so «تغییر منبع» never re-serves it.
     """
     src_list = [s for s in sources if s.is_direct_media or s.page_url]
     if not src_list:
@@ -863,18 +941,24 @@ def select_best_portal_group(
     for s in working:
         pname = portal_display_name(s.mirror or s.page_url or s.url) or "منبع اصلی"
         groups.setdefault(pname, []).append(s)
+    if exclude_portal:
+        groups.pop(exclude_portal.strip(), None)
+        if not groups:
+            return "", [], 0, 0, False
 
-    def _portal_rank(item_kv: tuple[str, list[MediaSource]]) -> tuple[int, int, int, int, int, int]:
-        _pname, p_sources = item_kv
+    def _portal_rank(item_kv: tuple[str, list[MediaSource]]) -> tuple[int, int, int, int, int, int, int]:
+        pname, p_sources = item_kv
         direct = [x for x in p_sources if x.is_direct_media]
         pool_for_rank = direct or p_sources
+        # Self-ranking: user-rated providers move up. Unknown scores count as neutral 0.
+        net = int((provider_scores or {}).get(provider_key_for_name(pname), 0))
         cens_match = 0 if (pref == "all" or any(x.effective_censorship == pref for x in pool_for_rank)) else 1
         has_direct = 0 if direct else 1
         best_audio = min((_AUDIO_PRIORITY.get(x.audio_tag, 9) for x in pool_for_rank), default=9)
         distinct_quals = len({x.quality for x in direct if x.quality})
         best_q = min((_QUALITY_PRIORITY.get(x.quality, 9) for x in pool_for_rank), default=9)
         episodes = len({(x.season, x.episode) for x in direct})
-        return (cens_match, has_direct, -episodes, -distinct_quals, best_audio, best_q)
+        return (cens_match, has_direct, -net, -episodes, -distinct_quals, best_audio, best_q)
 
     ranked = sorted(groups.items(), key=_portal_rank)
     total_portals = len(ranked)
@@ -1116,7 +1200,7 @@ def parse_pro_search_query(raw_query: str, *, candidate_pool: Iterable[TitleItem
     if not raw:
         return ProSearchPlan(raw_query="", title_query="")
 
-    working = normalize_text(raw)
+    working = re.sub(r'^(فیلم|سریال|انیمه)\u200c?ها(?:ی)?\b', r'\1', normalize_text(raw))
     detected_cens: str | None = None
     for phrase, c_val in (
         ("بدون سانسور", CENSORSHIP_UNCENSORED),
@@ -1149,6 +1233,15 @@ def parse_pro_search_query(raw_query: str, *, candidate_pool: Iterable[TitleItem
                 break
 
     detected_year: str | None = None
+    span = re.search(r'\b((?:19|20)\d\d)\s*(?:تا|[-–])\s*((?:19|20)\d\d)\b', working)
+    if span:
+        detected_year = '-'.join(sorted(span.groups()))
+        working = working[:span.start()] + ' ' + working[span.end():]
+    elif detected_genre or working.strip().partition(' ')[0] in _QUERY_KIND_TOKENS:
+        era = re.search(r'\b(کلاسیک و قدیمی|کلاسیک|قدیمی|قدیم|جدید و روز|جدید)\b', working)
+        if era:
+            detected_year = f'2021-{datetime.now(timezone.utc).year}' if era[0].startswith('جدید') else '1888-2009'
+            working = working[:era.start()] + ' ' + working[era.end():]
     decade = re.search(r"(?:دهه\s+|\bdecade\s+)((?:19|20)\d0)(?:s)?(?=\s|$)", working)
     if decade:
         detected_year = f"d{decade.group(1)}"
@@ -1163,7 +1256,7 @@ def parse_pro_search_query(raw_query: str, *, candidate_pool: Iterable[TitleItem
 
     tokens = [t for t in working.split() if t]
     detected_kind: str | None = None
-    if tokens and tokens[0] in _QUERY_KIND_TOKENS and (len(tokens) >= 2 or detected_genre or detected_year or detected_cens):
+    if tokens and tokens[0] in _QUERY_KIND_TOKENS:
         detected_kind = _QUERY_KIND_TOKENS[tokens[0]]
         tokens = tokens[1:]
 
@@ -1204,7 +1297,7 @@ def suggest_search_queries(
 ) -> list[tuple[str, str]]:
     """Return clickable `(button_label, query_or_slug)` search suggestions from live pool & fuzzy matches."""
     cap = max(1, int(limit))
-    live_pool = list(pool) or list(_TRENDING_SWR_POOL.get("items") or [])  # type: ignore[arg-type]
+    live_pool = _discovery_pool(list(pool) or list(_TRENDING_SWR_POOL.get("items") or []))
     q_norm = normalize_text(raw_query)
     out: list[tuple[str, str]] = []
     seen_q: set[str] = set()
@@ -1235,23 +1328,16 @@ def suggest_search_queries(
                     if len(out) >= cap:
                         return out
 
-    # Fill remaining slots from diverse live trending titles (movie + series + anime)
-    by_kind: dict[str, list[TitleItem]] = {"فیلم": [], "سریال": [], "انیمه": []}
     for it in live_pool:
-        by_kind.setdefault(it.kind, []).append(it)
-    for idx in range(6):
-        for k, icon in (("فیلم", "🎬"), ("سریال", "📺"), ("انیمه", "🎌")):
-            bucket = by_kind.get(k) or []
-            if idx < len(bucket):
-                it = bucket[idx]
-                target = it.title_en or it.title_fa
-                nk = normalize_text(target)
-                if nk and nk not in seen_q:
-                    seen_q.add(nk)
-                    disp = it.title_fa if (it.title_fa and has_persian(it.title_fa)) else target
-                    out.append((f"{icon} {disp[:34]}", f"slug:{it.slug}"))
-                    if len(out) >= cap:
-                        return out
+        target = it.title_en or it.title_fa
+        nk = normalize_text(target)
+        if nk and nk not in seen_q:
+            seen_q.add(nk)
+            disp = it.title_fa if has_persian(it.title_fa) else target
+            icon = {"فیلم": "🎬", "سریال": "📺", "انیمه": "🎌"}.get(it.kind, "🎬")
+            out.append((f"{icon} {disp[:34]} {it.year[:4]}".rstrip(), f"slug:{it.slug}"))
+            if len(out) >= cap:
+                return out[:cap]
 
     for lbl, q_val in DEFAULT_SEARCH_SUGGESTIONS:
         nk = normalize_text(q_val)
@@ -1487,6 +1573,24 @@ def build_mirror_search_url(mirror_base: str, query: str) -> str:
 # ---------- Pure Metadata API Parsers (100% Offline-Testable) ----------
 
 
+def _runtime(value: object) -> int:
+    raw = str(value or '').strip().lower()
+    if raw.isdecimal() and len(raw) <= 4:
+        return int(raw)
+    hours = re.search(r'\b(\d{1,2})\s*h', raw)
+    minutes = re.search(r'\b(\d{1,3})\s*m', raw)
+    return (int(hours[1]) * 60 if hours else 0) + (int(minutes[1]) if minutes else 0)
+
+
+def _release_status(value: object) -> str:
+    label = str(value or '').strip().lower()
+    if label in {'ended', 'finished', 'finished airing', 'completed'}:
+        return 'finished'
+    if label in {'running', 'currently airing', 'current', 'returning series', 'releasing'}:
+        return 'ongoing'
+    return ''
+
+
 def parse_tvmaze_search(payload: object) -> list[TitleItem]:
     """Parse `https://api.tvmaze.com/search/shows?q=...` JSON response into `TitleItem` list."""
     if not isinstance(payload, list):
@@ -1539,6 +1643,8 @@ def parse_tvmaze_search(payload: object) -> list[TitleItem]:
                 seasons=(),
                 plot_en=summary_en,
                 tvmaze_id=tvm_id,
+                runtime_minutes=_runtime(show.get('runtime') or show.get('averageRuntime')),
+                status=_release_status(show.get('status')) or ('finished' if ended else ''),
             )
         )
     return out
@@ -1627,7 +1733,7 @@ def parse_jikan_anime(payload: object) -> list[TitleItem]:
     if not isinstance(rows, list):
         return []
     out: list[TitleItem] = []
-    for row in rows[:5]:
+    for row in rows[:25]:
         if not isinstance(row, dict):
             continue
         mal_id = int(row.get("mal_id") or 0)
@@ -1662,6 +1768,8 @@ def parse_jikan_anime(payload: object) -> list[TitleItem]:
                 poster_url=poster_url,
                 seasons=seasons,
                 plot_en=synopsis,
+                runtime_minutes=_runtime(row.get('duration')),
+                status=_release_status(row.get('status')),
             )
         )
     return out
@@ -1682,6 +1790,8 @@ def parse_kitsu_anime(payload: object) -> list[TitleItem]:
         year = str(attrs.get("startDate") or "")[:4]
         items.append(TitleItem(
             slug="kitsu_" + str(row["id"]), title_en=title, title_fa=title,
+            runtime_minutes=_runtime(attrs.get('episodeLength')),
+            status=_release_status(attrs.get('status')),
             kind="فیلم" if attrs.get("subtype") == "movie" else "انیمه", year=year,
             genres="انیمه", poster_url=str((attrs.get("posterImage") or {}).get("large") or ""),
             seasons=() if attrs.get("subtype") == "movie" else ((episodes,) if episodes else ()),
@@ -3235,6 +3345,8 @@ def year_spec_label(year_spec: str | int | None) -> str:
         return ""
     if s in _YEAR_SPEC_LABELS:
         return _YEAR_SPEC_LABELS[s]
+    if re.fullmatch(r'\d{4}-\d{4}', s):
+        return to_fa_digits(s.replace('-', ' تا '))
     if s.startswith("e") and s[1:].isdigit():
         return to_fa_digits(s[1:])
     if s.isdigit():
@@ -3244,7 +3356,7 @@ def year_spec_label(year_spec: str | int | None) -> str:
 
 def matches_year_spec(item_year: str, *, min_year: int | None = None, year_spec: str | None = None) -> bool:
     """Check whether `item_year` (e.g. `2024` or `2013–2023`) matches `min_year` and/or `year_spec` (`e2024`, `d2010`, `d1990`)."""
-    years = [int(y) for y in _YEAR_RE.findall(to_ascii_digits(item_year or ""))]
+    years = [int(y) for y in re.findall(r'\b(?:18[89]\d|19\d\d|20\d\d)\b', to_ascii_digits(item_year or ""))]
     if min_year is not None and int(min_year) > 0:
         if not years or max(years) < int(min_year):
             return False
@@ -3254,6 +3366,8 @@ def matches_year_spec(item_year: str, *, min_year: int | None = None, year_spec:
     if not years:
         return False
     lo, hi = min(years), max(years)
+    if span := re.fullmatch(r'(\d{4})-(\d{4})', to_ascii_digits(spec)):
+        return int(span[1]) <= lo <= int(span[2])
     if spec.startswith("e") and spec[1:].isdigit():
         target = int(spec[1:])
         return lo <= target <= hi
@@ -3270,7 +3384,7 @@ def matches_year_spec(item_year: str, *, min_year: int | None = None, year_spec:
         return lo < 2000
     if spec.isdigit():
         return hi >= int(spec)
-    return True
+    return False
 
 
 def _is_iranian_title(it: TitleItem) -> bool:
@@ -3292,6 +3406,8 @@ def filter_titles(
     include_unknown_versions: bool = False,
     min_rating: int | None = None,
     anime_attr: str | None = None,
+    runtime: str | None = None,
+    status: str | None = None,
 ) -> list[TitleItem]:
     """Combine catalogue filters, excluding unknown scores or episode counts when required."""
     kind_target = ""
@@ -3321,6 +3437,13 @@ def filter_titles(
     for it in items:
         if kind_target and it.kind != kind_target:
             continue
+        if status and it.status != status:
+            continue
+        if runtime:
+            minutes = it.runtime_minutes
+            if not {'short': 0 < minutes <= 30, 'medium': 30 < minutes <= 60,
+                    'long': minutes > 60}.get(runtime, False):
+                continue
         if min_rating is not None:
             score = to_ascii_digits(str(it.imdb_rating)).strip().replace('٫', '.').replace(',', '.')
             match = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:/\s*10)?', score)
@@ -3430,6 +3553,8 @@ def parse_tvmaze_popular(
                 seasons=(),
                 plot_en=summary_en,
                 tvmaze_id=tvm_id,
+                runtime_minutes=_runtime(show.get('runtime') or show.get('averageRuntime')),
+                status=_release_status(show.get('status')) or ('finished' if ended else ''),
             )
         )
         if len(out) >= limit:
@@ -4044,6 +4169,9 @@ async def search_persian_mirrors(
 def _dedupe_title_key(it: TitleItem) -> str:
     if it.imdb_id:
         return f"imdb:{it.imdb_id.strip().lower()}"
+    if not it.year and it.slug:
+        # A shared title alone cannot establish that two releases are the same work.
+        return f"slug:{it.slug}"
     en_clean = re.sub(r"[^a-z0-9]+", "", (it.title_en or "").lower())
     if len(en_clean) >= 2:
         return f"en:{en_clean}:{it.year[:4]}:{it.kind}"
@@ -4104,6 +4232,8 @@ def parse_cinemeta_catalog(payload: object, *, kind: str) -> list[TitleItem]:
             genres=translate_genres_fa(row.get("genres") or []),
             poster_url=str(row.get("poster") or ""), plot_en=str(row.get("description") or ""),
             imdb_rating=str(row.get("imdbRating") or ""),
+            runtime_minutes=_runtime(row.get('runtime')),
+            status=_release_status(row.get('status')),
         ))
     return items
 
@@ -4293,6 +4423,27 @@ async def trending_warmer_loop(*, interval_s: float = 900.0) -> None:
         await asyncio.sleep(max(120.0, float(interval_s)))
 
 
+def _discovery_pool(live: list[TitleItem]) -> list[TitleItem]:
+    """Supplement the live snapshot without persisting fallback entries as live trends."""
+    from .catalog import balanced_titles, curated_titles
+
+    curated = curated_titles()
+    merged = _merge_trending_pools(live, curated, cap=len(live) + len(curated))
+    return balanced_titles(merged)
+
+
+def supplement_title_hits(hits: list[TitleItem], title: str) -> list[TitleItem]:
+    """Keep search rank while filling missing metadata before applying strict filters."""
+    from .catalog import curated_titles
+
+    term = normalize_text(title)
+    if not term:
+        return hits
+    picks = [it for it in curated_titles() if term in normalize_text(it.title_en)
+             or term in normalize_text(it.title_fa)]
+    return _merge_trending_pools(hits, picks, cap=len(hits) + len(picks))
+
+
 async def fetch_trending_page(
     *,
     kind: str | None = None,
@@ -4305,6 +4456,8 @@ async def fetch_trending_page(
     force_refresh: bool = False,
     min_rating: int | None = None,
     anime_attr: str | None = None,
+    runtime: str | None = None,
+    status: str | None = None,
 ) -> tuple[list[TitleItem], int]:
     """Return `(page_items, total_matching)` from the fresh deduplicated SWR trending pool (`< 0.05s` warm)."""
     pool_key = f"trending:pool:{','.join(get_persian_mirrors()[:6])}"
@@ -4330,7 +4483,7 @@ async def fetch_trending_page(
                 _trigger_background_trending_refresh()
 
     filtered = filter_titles(
-        pool,
+        _discovery_pool(pool),
         genre=genre,
         min_year=min_year,
         year_spec=year_spec,
@@ -4339,6 +4492,8 @@ async def fetch_trending_page(
         include_unknown_versions=True,
         min_rating=min_rating,
         anime_attr=anime_attr,
+        runtime=runtime,
+        status=status,
     )
     eff_per_page = max(1, int(per_page))
     total = len(filtered)
@@ -4530,6 +4685,8 @@ def _merge_title_items(primary: TitleItem, secondary: TitleItem) -> TitleItem:
         sources=tuple(sort_sources([*primary.sources, *secondary.sources])),
         plot_en=primary.plot_en or secondary.plot_en,
         tvmaze_id=primary.tvmaze_id or secondary.tvmaze_id,
+        runtime_minutes=primary.runtime_minutes or secondary.runtime_minutes,
+        status=primary.status or secondary.status,
     )
 
 
@@ -4557,9 +4714,13 @@ async def search_titles(
             page=1,
             per_page=max(1, int(limit)),
         )}, timeout=4.7 if plan.genre == "iranian" else 1.7)
-        filtered_hits, _ = result.get("filtered", (filter_titles(
-            _TRENDING_SWR_POOL.get("items") or [], kind=plan.kind, genre=plan.genre,
-            year_spec=plan.year_spec, censorship=eff_cens or None), 0))
+        if 'filtered' in result:
+            filtered_hits, _ = result['filtered']
+        else:
+            filtered_hits = filter_titles(
+                _discovery_pool(list(_TRENDING_SWR_POOL.get('items') or [])),
+                kind=plan.kind, genre=plan.genre, year_spec=plan.year_spec,
+                censorship=eff_cens or None, include_unknown_versions=True)
         return filtered_hits[:limit]
 
     search_cache_key = f"prosearch:{normalize_text(raw_q)}:{eff_cens}:{limit}"
@@ -4810,6 +4971,10 @@ async def search_titles(
         items = [x for x in local_hits if _dedupe_title_key(x) not in existing_keys] + items
 
     final_items = items[:limit]
+    if not final_items:
+        matches = supplement_title_hits([], core_q)
+        final_items = filter_titles(matches, kind=plan.kind, genre=plan.genre, year_spec=plan.year_spec,
+                                    censorship=eff_cens, include_unknown_versions=True)[:limit]
     if final_items:
         _remember_titles(final_items)
         _ttl_cache_set(search_cache_key, final_items, ttl_s=300.0)
