@@ -678,7 +678,7 @@ def test_naming_bilingual_slash_and_varied_emojis():
     # First token of every tool button is a distinct emoji (no repetition)
     first_emojis = [lbl.split()[0] for lbl in labels]
     assert len(set(first_emojis)) == len(labels)
-    assert "صوت به متن" in TOOL_LABELS["voice_to_text"]
+    assert "تبدیل متن" in TOOL_LABELS["voice_to_text"]
     assert "دانلود عکس و ویدیو" in TOOL_LABELS["downloader"] and "پیدا کردن آهنگ" in TOOL_LABELS["music_finder"]
     assert "MP3 /" in dl_s.Q_MP3
     # Shazam link rendered cleanly in music_finder format_info

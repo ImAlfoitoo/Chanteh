@@ -25,6 +25,7 @@ from utils.bot_ui import (
     ltr,
     pop_pending_job,
     pre_action_kb,
+    output_actions_kb,
     register_ctx_payload,
     register_pending_job,
     related_actions_kb,
@@ -138,17 +139,17 @@ def _transcript_kb(
 
     txt_tok = register_ctx_payload(uid, {"item_type": "text", "text_content": text[:3800]})
     link_tok = file_ctx_tok or txt_tok
-    rows.append([
-        InlineKeyboardButton(text="🌐 ترجمه متن", callback_data=f"ctx:tr:{txt_tok}"),
-        InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{link_tok}"),
-    ])
+    rows.extend(related_actions_kb([
+        ("🌐 ترجمه متن", f"ctx:tr:{txt_tok}"),
+        ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{link_tok}"),
+    ]).inline_keyboard)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def _welcome_text(active_lang: str | None = None) -> str:
     return tool_card(
         emoji("voice"),
-        "نوشتن متن ویس و ویدیو",
+        "تبدیل متن",
         "حرف‌های داخل ویس یا ویدیو را به متن تبدیل کنید تا بتوانید بخوانید، کپی کنید یا ترجمه کنید.",
         [
             "<b>پشتیبانی کامل ورودی:</b> ویس تلگرام (<code>voice</code>)، فایل صوتی (<code>audio</code>)، ویدیو مسیج گرد (<code>video_note</code>)، ویدیو و لینک عمومی",
@@ -156,7 +157,7 @@ def _welcome_text(active_lang: str | None = None) -> str:
         ],
         "سقف فایل ورودی 20 MB و مدت تا ۲۰ دقیقه.",
         "زبان را از پنل شیشه‌ای زیر تنظیم کنید یا همین الان ویس، ویدیو یا لینک را بفرستید:",
-        breadcrumb="🏠 منو › 🧰 ابزارها › 🎙 صوت به متن",
+        breadcrumb="🏠 منو › 🧰 ابزارها › 🎙 تبدیل متن",
         send_now="ویس تلگرام، فایل صوتی، ویدیو مسیج، ویدیو یا لینک عمومی صوتی/ویدیویی بفرستید",
         example="ویس/صوت مستقیم یا <code>https://youtube.com/...</code>",
         output="متن دقیق در چت + فایل‌های <code>.txt</code>، زیرنویس <code>.srt</code>، <code>.docx</code>، <code>.pdf</code> و دکمه‌های ترجمه و لینک اشتراکی",
@@ -611,14 +612,12 @@ async def handle_voice_to_audio(message: Message, state: FSMContext) -> None:
             [f"◉ {ltr(human_size(out.stat().st_size))}{dur_txt}  |  ⏱ {ltr(f'{elapsed:.1f}s')}"],
         )
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="audio")
-        next_btns: list[tuple[str, str]] = []
+        ctx_tok = None
         if fid:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
-        next_btns.append(("🎙 تبدیل به متن", "ctx:goto:voice_to_text"))
         await message.answer(
             "✨ <b>اقدام پیشنهادی:</b>",
-            reply_markup=related_actions_kb(next_btns),
+            reply_markup=output_actions_kb(ftype, out.name, source="voice_to_text", token=ctx_tok),
             parse_mode="HTML",
         )
     except FileTooBig:

@@ -23,6 +23,7 @@ from utils.bot_ui import (
     bidi_safe,
     format_error_reply,
     glass_box,
+    output_actions_kb,
     register_ctx_payload,
     related_actions_kb,
     safe_copy_btn,
@@ -456,7 +457,7 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                         ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": files[0].name})
                         await message.answer(
                             "✨ <b>اقدام پیشنهادی:</b>",
-                            reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]),
+                            reply_markup=output_actions_kb(ftype, files[0].name, source="qrcode_tool", token=ctx_tok),
                             parse_mode="HTML",
                         )
                 except FileTooBig:
@@ -490,9 +491,10 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 copy_btn = safe_copy_btn("📋 کپی لینک", url, allow_truncate=False)
                 if copy_btn:
                     row1.append(copy_btn)
-                kb_rows = ([row1] if row1 else []) + [
-                    [InlineKeyboardButton(text="🔗 ساخت لینک چنته", callback_data=f"ctx:mklink:{ctx_tok}")]
-                ]
+                kb_rows = ([row1] if row1 else []) + related_actions_kb([
+                    ("🔗 ساخت لینک چنته", f"ctx:mklink:{ctx_tok}"),
+                    ("📦 دریافت فایل از لینک", "ctx:goto:file_fetcher"),
+                ]).inline_keyboard
                 await message.answer(
                     with_signature(step_card(emoji("ok"), "لینک وب‌سایت در QR Code", box_lines), max_len=4096),
                     reply_markup=InlineKeyboardMarkup(inline_keyboard=kb_rows),
@@ -511,7 +513,10 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 lb_tok = limit_bypass.register_long_text(uid, code, title="محتوای QR Code")
                 await message.answer(
                     "✨ <b>اقدام پیشنهادی:</b>",
-                    reply_markup=related_actions_kb([("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}")]),
+                    reply_markup=related_actions_kb([
+                        ("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}"),
+                        ("🌐 ترجمه فایل", "ctx:goto:translator"),
+                    ]),
                     parse_mode="HTML",
                 )
             else:
@@ -526,10 +531,10 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                     if txt_btn:
                         rows.append([txt_btn])
                     ctx_tok = register_ctx_payload(uid, {"item_type": "text", "text_content": code[:3800]})
-                    rows.append([
-                        InlineKeyboardButton(text="🌐 ترجمه سریع", callback_data=f"ctx:tr:{ctx_tok}"),
-                        InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{ctx_tok}"),
-                    ])
+                    rows.extend(related_actions_kb([
+                        ("🌐 ترجمه سریع", f"ctx:tr:{ctx_tok}"),
+                        ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
+                    ]).inline_keyboard)
                 kb = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
                 await message.answer(reply, reply_markup=kb, parse_mode="HTML")
         else:
@@ -545,7 +550,10 @@ async def read_qr(message: Message, state: FSMContext) -> None:
                 lb_tok = limit_bypass.register_long_text(uid, joined_plain, title="محتوای QR Code")
                 await message.answer(
                     "✨ <b>اقدام پیشنهادی:</b>",
-                    reply_markup=related_actions_kb([("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}")]),
+                    reply_markup=related_actions_kb([
+                        ("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}"),
+                        ("🌐 ترجمه فایل", "ctx:goto:translator"),
+                    ]),
                     parse_mode="HTML",
                 )
             else:

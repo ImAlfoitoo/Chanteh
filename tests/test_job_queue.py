@@ -250,6 +250,30 @@ async def test_trailer_cache_bypasses_busy_fifo_and_separates_seasons(cache, mon
     assert 'قسمت ۱' in chat.answer_video.await_args.kwargs['caption']
 
 
+async def test_cancelled_download_never_caches_or_delivers(cache, monkeypatch):
+    chat = Chat()
+    url = "https://youtu.be/queue-test"
+    state = SimpleNamespace(get_data=AsyncMock(return_value={}), update_data=AsyncMock())
+    started = asyncio.Event()
+    paths = []
+
+    async def download(url, platform, code, workdir, **kwargs):
+        paths.append(workdir)
+        (workdir / "clip.mp4").touch()
+        started.set()
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(downloader.service, "download", download)
+    async with asyncio.timeout(5):
+        task = asyncio.create_task(downloader._process_url(chat, state, url, "youtube", "720", uid=18))
+        token = await chat.card("۱/۳ شناسایی لینک")
+        await started.wait()
+        assert jobs.get_queue().cancel(18, token.split(":")[-1])
+        await task
+    chat.answer_video.assert_not_awaited()
+    assert await db.count_cache() == 0 and not paths[0].exists()
+
+
 async def test_cancel_joins_splitter_before_cleaning_parts(monkeypatch):
     from utils import limit_bypass, tg_files
 

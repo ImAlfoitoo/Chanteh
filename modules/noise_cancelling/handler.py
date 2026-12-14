@@ -25,7 +25,7 @@ from utils.bot_ui import (
     format_error_reply,
     ltr,
     register_ctx_payload,
-    related_actions_kb,
+    output_actions_kb,
     safe_delete,
     step_card,
     tool_card,
@@ -200,14 +200,12 @@ async def _run_noise_cancel(message: Message, state: FSMContext, level: str, lab
         cap = step_card("🔇", html.escape(label_text), cap_lines)
         kind = "video" if res.is_video else "audio"
         fid, ftype = await send_path(message, res.output_path, display_name=res.output_path.name, caption=cap, kind=kind)
-        next_btns: list[tuple[str, str]] = []
+        ctx_tok = None
         if fid:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": res.output_path.name})
-            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
-        next_btns.append(("🎙 تبدیل به متن", "ctx:goto:voice_to_text"))
         await message.answer(
             "✨ <b>اقدام پیشنهادی:</b>",
-            reply_markup=related_actions_kb(next_btns),
+            reply_markup=output_actions_kb(ftype, res.output_path.name, source="noise_cancelling", token=ctx_tok),
             parse_mode="HTML",
         )
     except FileTooBig:

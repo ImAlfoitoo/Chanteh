@@ -26,7 +26,7 @@ from utils.bot_ui import (
     pre_action_kb,
     register_ctx_payload,
     register_pending_job,
-    related_actions_kb,
+    output_actions_kb,
     safe_clear_markup,
     safe_delete,
     step_card,
@@ -184,14 +184,12 @@ async def _execute_audio_enhance(
             ],
         )
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="audio")
-        next_btns: list[tuple[str, str]] = []
+        ctx_tok = None
         if fid:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
-        next_btns.append(("🎙 تبدیل به متن", "ctx:goto:voice_to_text"))
         await message.answer(
             "✨ <b>اقدام پیشنهادی:</b>",
-            reply_markup=related_actions_kb(next_btns),
+            reply_markup=output_actions_kb(ftype, out.name, source="audio_quality", token=ctx_tok),
             parse_mode="HTML",
         )
     except FileTooBig:

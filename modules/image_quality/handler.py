@@ -22,7 +22,7 @@ from utils.bot_ui import (
     format_error_reply,
     ltr,
     register_ctx_payload,
-    related_actions_kb,
+    output_actions_kb,
     safe_delete,
     step_card,
     tool_card,
@@ -198,15 +198,12 @@ async def _run_image_preset(message: Message, state: FSMContext, preset: str, la
         cap = step_card("🖼", html.escape(label_text), cap_lines)
         # Send as document so Telegram does not re-compress and alter the chosen quality
         fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="document")
-        next_btns: list[tuple[str, str]] = []
+        ctx_tok = None
         if fid:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
-        next_btns.append(("⚡ بهینه‌سازی وب", "ctx:goto:web_optimizer"))
-        next_btns.append(("🔄 تبدیل فرمت (PDF/PNG/Sticker)", "ctx:goto:converter"))
         await message.answer(
             "✨ <b>اقدام پیشنهادی:</b>",
-            reply_markup=related_actions_kb(next_btns),
+            reply_markup=output_actions_kb(ftype, out.name, source="image_quality", token=ctx_tok),
             parse_mode="HTML",
         )
     except FileTooBig:

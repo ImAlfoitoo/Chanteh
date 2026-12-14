@@ -207,10 +207,68 @@ def get_ctx_payload(token: str, user_id: int) -> dict | None:
 
 
 def related_actions_kb(buttons: list[tuple[str, str]]) -> InlineKeyboardMarkup:
-    """Build balanced neutral inline follow-up action rows (2 buttons per row, up to 4 actions)."""
-    items = [InlineKeyboardButton(text=label, callback_data=cb) for label, cb in buttons[:4]]
-    rows = [items[i : i + 2] for i in range(0, len(items), 2)]
-    return InlineKeyboardMarkup(inline_keyboard=rows)
+    """A follow-up is one pair of distinct, neutral actions."""
+    if len(buttons) != 2 or buttons[0][1] == buttons[1][1]:
+        raise ValueError("Expected two distinct follow-up actions")
+    return InlineKeyboardMarkup(inline_keyboard=[[
+        InlineKeyboardButton(text=label, callback_data=cb) for label, cb in buttons
+    ]])
+
+
+_ACTION_LABELS = {
+    "video_quality": "🎞 بهبود کیفیت ویدیو",
+    "image_quality": "✨ بهبود کیفیت عکس",
+    "audio_quality": "🎧 بهبود کیفیت صدا",
+    "converter": "🔄 تبدیل فرمت",
+    "sticker_maker": "🎭 تبدیل به استیکر",
+    "noise_cancelling": "🎚 حذف نویز",
+    "voice_to_text": "🎙 تبدیل متن",
+    "link_maker": "🔗 ساخت لینک و اشتراک‌گذاری",
+    "archiver": "🗜 فشرده‌سازی",
+}
+
+
+def output_actions_kb(item_type: str, file_name: str = '', *, source: str = '', token: str | None = None) -> InlineKeyboardMarkup:
+    """Prefer Telegram's media type, falling back to the name for documents."""
+    kind = (item_type or '').lower()
+    if kind in {'document', 'file', ''}:
+        suffix = Path(file_name or '').suffix.lower()
+        if suffix in {'.mp4', '.webm', '.mov', '.mkv', '.avi', '.m4v', '.gif'}:
+            kind = 'video'
+        elif suffix in {'.mp3', '.wav', '.ogg', '.oga', '.opus', '.m4a', '.flac', '.aac'}:
+            kind = 'audio'
+        elif suffix in {'.jpg', '.jpeg', '.png', '.webp', '.bmp', '.heic', '.avif', '.tiff'}:
+            kind = 'photo'
+
+    if source == 'web_optimizer':
+        choices = ('link_maker', 'archiver')
+    elif source == 'music_finder':
+        choices = ('link_maker', 'video_quality' if kind == 'video' else 'audio_quality')
+    elif kind in {'video', 'animation', 'video_note'}:
+        choices = ('video_quality', 'converter', 'link_maker')
+    elif kind in {'voice', 'audio'}:
+        choices = ('noise_cancelling', 'voice_to_text', 'audio_quality', 'converter')
+    elif kind in {'photo', 'image'}:
+        choices = ('image_quality', 'sticker_maker', 'link_maker')
+    elif source == 'archiver':
+        link = f'ctx:mklink:{token}' if token else 'ctx:goto:link_maker'
+        archive = Path(file_name or '').suffix.lower() in {'.zip', '.7z', '.rar', '.tar', '.gz'}
+        return related_actions_kb([
+            (_ACTION_LABELS['link_maker'], link),
+            ('📦 استخراج فایل‌ها', 'ar:act:extract') if archive else ('🗜 ساخت زیپ', 'ar:act:zip'),
+        ])
+    else:
+        choices = ('link_maker', 'archiver', 'converter')
+
+    actions = []
+    for key in choices:
+        if key == source:
+            continue
+        callback = f'ctx:mklink:{token}' if key == 'link_maker' and token else f'ctx:goto:{key}'
+        actions.append((_ACTION_LABELS[key], callback))
+        if len(actions) == 2:
+            break
+    return related_actions_kb(actions)
 
 
 # ---------- Safe message lifecycle helpers ----------

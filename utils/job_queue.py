@@ -236,7 +236,9 @@ class JobQueue:
 
     async def run(self, message: Message, user_id: int, title: str, worker: Callable[..., Awaitable[T]],
                   *args, stage: int = 1, workdir: Path | None = None,
-                  cache_key: str = "", caption: str | None = None, legacy_key: str = "") -> T | None:
+                  cache_key: str = "", caption: str | None = None, legacy_key: str = "",
+                  job_class: type[Job] = Job,
+                  on_cache_hit: Callable[[str, str], Awaitable[None]] | None = None) -> T | None:
         from utils.bot_ui import glass_box
         from utils.tg_files import cleanup
 
@@ -249,12 +251,12 @@ class JobQueue:
                 "لطفاً تا پایان آن صبر کنید یا با دکمهٔ «❌ لغو» متوقفش کنید.",
             ]), parse_mode="HTML")
             return None
-        job = Job(message, user_id, title, workdir)
+        job = job_class(message, user_id, title, workdir)
         self._users[user_id] = job
 
         async def execute() -> T | None:
             async with self._slots:
-                if job.waited and cache_key and await _send_hit(message, cache_key, caption):
+                if job.waited and cache_key and await _send_hit(message, cache_key, caption, legacy_key, on_cache_hit):
                     return None
                 job.stage(stage)
                 if job._status is None and job._publisher is not None:
@@ -265,7 +267,7 @@ class JobQueue:
         async def dispatch() -> T | None:
             if config.settings.ui_preview_mode:
                 raise PreviewModeIdle("ui_preview_mode_active")
-            if cache_key and await _send_hit(message, cache_key, caption, legacy_key):
+            if cache_key and await _send_hit(message, cache_key, caption, legacy_key, on_cache_hit):
                 return None
             ctx = _current.set(job)
             try:
@@ -364,7 +366,8 @@ async def deliver_files(message: Message, files: list[Path], *, title: str, kind
         raise limit_bypass.DeliveryCancelled("delivery_cancelled")
 
 
-async def _send_hit(message: Message, key: str, caption: str | None, legacy_key: str = "") -> bool:
+async def _send_hit(message: Message, key: str, caption: str | None, legacy_key: str = "",
+                    on_cache_hit: Callable[[str, str], Awaitable[None]] | None = None) -> bool:
     from utils.tg_files import send_cached
 
     try:
@@ -379,12 +382,14 @@ async def _send_hit(message: Message, key: str, caption: str | None, legacy_key:
         return False
     try:
         await send_cached(message, *cached, caption=caption)
-        return True
     except Exception as exc:
         if not any(s in str(exc).lower() for s in ("wrong file", "file_id_invalid", "file reference", "file_reference", "invalid file")):
             raise
         await db.cache_delete(key)
         return False
+    if on_cache_hit:
+        await on_cache_hit(*cached)
+    return True
 
 
 async def cache_sent(key: str, file_id: str, kind: str, *, packed: bool = False) -> None:

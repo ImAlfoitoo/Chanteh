@@ -21,6 +21,7 @@ from utils.bot_ui import (
     format_error_reply,
     glass_box,
     ltr,
+    output_actions_kb,
     register_ctx_payload,
     safe_copy_btn,
     safe_delete,
@@ -95,12 +96,10 @@ def _result_kb(uid: int, file_id: str, file_type: str, file_name: str, html_snip
     snip_btn = safe_copy_btn("📋 کپی کد HTML بهینه (Lazy)", html_snippet, allow_truncate=False)
     if snip_btn:
         rows.append([snip_btn])
-    action_row: list[InlineKeyboardButton] = []
+    ctx_tok = None
     if file_id:
         ctx_tok = register_ctx_payload(uid, {"item_type": file_type, "file_id": file_id, "file_name": file_name})
-        action_row.append(InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{ctx_tok}"))
-    action_row.append(InlineKeyboardButton(text="🗜 بازگشت به آرشیو", callback_data="ctx:goto:archiver"))
-    rows.append(action_row)
+    rows.extend(output_actions_kb(file_type, file_name, source="web_optimizer", token=ctx_tok).inline_keyboard)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 

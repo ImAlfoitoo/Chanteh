@@ -25,7 +25,7 @@ from utils.bot_ui import (
     pre_action_kb,
     register_ctx_payload,
     register_pending_job,
-    related_actions_kb,
+    output_actions_kb,
     safe_clear_markup,
     safe_delete,
     step_card,
@@ -667,7 +667,7 @@ async def _process(
                 ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
                 await message.answer(
                     "✨ <b>اقدام پیشنهادی:</b>",
-                    reply_markup=related_actions_kb([("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}")]),
+                    reply_markup=output_actions_kb(ftype, out.name, source="archiver", token=ctx_tok),
                     parse_mode="HTML",
                 )
         elif action == "extract":
@@ -730,7 +730,7 @@ async def _process(
                 ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
                 await message.answer(
                     "✨ <b>اقدام پیشنهادی:</b>",
-                    reply_markup=related_actions_kb([("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}")]),
+                    reply_markup=output_actions_kb(ftype, out.name, source="archiver", token=ctx_tok),
                     parse_mode="HTML",
                 )
         elif action == "compress":
@@ -751,11 +751,9 @@ async def _process(
                 ],
             )
             fid, ftype = await send_path(message, out, display_name=out.name, caption=cap, kind="document")
-            next_btns: list[tuple[str, str]] = []
+            ctx_tok = None
             if fid:
                 ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-                next_btns.append(("🔗 دریافت لینک دانلود چنته", f"ctx:mklink:{ctx_tok}"))
-            next_btns.append(("🌐 بهینه‌سازی تخصصی وب", "ctx:goto:web_optimizer"))
             await message.answer(
                 step_card(
                     "✨",
@@ -765,9 +763,9 @@ async def _process(
                         f"◉ <b>نتیجه:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(out_sz))} ({delta})",
                         f"○ <b>روش هوشمند:</b> {html.escape(note)}",
                     ],
-                    "برای دریافت لینک دانلود اختصاصی چنته روی دکمه زیر بزنید:" if fid else "",
+                    "برای ادامه یکی از گزینه‌های زیر را انتخاب کنید:",
                 ),
-                reply_markup=related_actions_kb(next_btns),
+                reply_markup=output_actions_kb(ftype, out.name, source="archiver", token=ctx_tok),
                 parse_mode="HTML",
             )
     except service.EncryptedArchive:

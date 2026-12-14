@@ -27,7 +27,7 @@ from utils.bot_ui import (
     pre_action_kb,
     register_ctx_payload,
     register_pending_job,
-    related_actions_kb,
+    output_actions_kb,
     safe_clear_markup,
     safe_delete,
     step_card,
@@ -263,14 +263,12 @@ async def _do_finish_images_pdf(message: Message, state: FSMContext, uid: int) -
             display_name=out.name,
             caption=bidi_safe(f"📄 PDF ساخته‌شده از {len(imgs)} تصویر ({human_size(out.stat().st_size)})"),
         )
-        next_btns: list[tuple[str, str]] = []
+        ctx_tok = None
         if fid:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
-        next_btns.append(("🗜 فشرده‌سازی", "ctx:goto:archiver"))
         await message.answer(
             "✨ <b>اقدام پیشنهادی:</b>",
-            reply_markup=related_actions_kb(next_btns),
+            reply_markup=output_actions_kb(ftype, out.name, source="converter", token=ctx_tok),
             parse_mode="HTML",
         )
         succeeded = True
@@ -349,14 +347,12 @@ async def _do_finish_merge_pdfs(message: Message, state: FSMContext, uid: int) -
             display_name=out.name,
             caption=bidi_safe(f"📚 {len(pdfs)} فایل PDF در یک سند ادغام شد | 📦 {human_size(out.stat().st_size)} | ⏱ {elapsed:.1f}s"),
         )
-        next_btns: list[tuple[str, str]] = []
+        ctx_tok = None
         if fid:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-            next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
-        next_btns.append(("🗜 فشرده‌سازی", "ctx:goto:archiver"))
         await message.answer(
             "✨ <b>اقدام پیشنهادی:</b>",
-            reply_markup=related_actions_kb(next_btns),
+            reply_markup=output_actions_kb(ftype, out.name, source="converter", token=ctx_tok),
             parse_mode="HTML",
         )
     except FileTooBig:
@@ -430,15 +426,13 @@ async def _run_single_conversion(message: Message, target: str, src: Path, workd
                 bidi_safe(f"ℹ️ این PDF دارای {total_p} صفحه است؛ {service.PDF_IMAGE_LIMIT} صفحه‌ی اول تبدیل شد."),
                 parse_mode="HTML",
             )
-        if last_fid and len(outs) == 1 and last_ftype != "sticker":
+        if last_fid and len(outs) == 1:
             ctx_tok = register_ctx_payload(uid, {"item_type": last_ftype, "file_id": last_fid, "file_name": last_name})
-            next_btns = [
-                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                ("🗜 فشرده‌سازی", "ctx:goto:archiver"),
-            ]
-            if target in service.VIDEO_TARGETS:
-                next_btns.append(("🎞 تغییر کیفیت ویدیو", "ctx:goto:video_quality"))
-            await message.answer("✨ <b>اقدام پیشنهادی:</b>", reply_markup=related_actions_kb(next_btns), parse_mode="HTML")
+            await message.answer(
+                "✨ <b>اقدام پیشنهادی:</b>",
+                reply_markup=output_actions_kb(last_ftype, last_name, source="converter", token=ctx_tok),
+                parse_mode="HTML",
+            )
     except service.Unsupported:
         await message.answer(
             step_card(

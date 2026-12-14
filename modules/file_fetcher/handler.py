@@ -31,7 +31,7 @@ from utils.bot_ui import (
     friendly_error as _ui_friendly_error,
     glass_box,
     register_ctx_payload,
-    related_actions_kb,
+    output_actions_kb,
     safe_clear_markup,
     safe_delete,
     safe_edit_text,
@@ -761,11 +761,7 @@ async def go(call: CallbackQuery, state: FSMContext) -> None:
                         await msg.answer(
                             "✨  <b>فایل آماده است</b>\n\n"
                             + glass_box([f"📄 <code>{html.escape(path.name)}</code>"]),
-                            reply_markup=related_actions_kb([
-                                ("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"),
-                                ("🔄 تبدیل فرمت", "ctx:goto:converter"),
-                                ("🗜 فشرده‌سازی", "ctx:goto:archiver"),
-                            ]),
+                            reply_markup=output_actions_kb(ftype, path.name, source="file_fetcher", token=ctx_tok),
                             parse_mode="HTML",
                         )
                 finally:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
@@ -11,11 +12,12 @@ from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 
-from core.config import TOOLS, settings
+from core.config import BASE_DIR, TOOLS, settings
+from database import db
 from utils.errors import friendly_error as _ui_friendly_error
 from utils.http import extract_og_images, http_session, is_public_http_url
 from utils.media_probe import canonicalize_url
-from utils.proc import run_cmd
+from utils.job_queue import in_job, run_blocking, run_cmd
 from utils.file_utils import UPLOAD_LIMIT, FileTooBig
 
 NAME = "downloader"
@@ -154,6 +156,11 @@ def format_selector(code: str, big: bool = False) -> str:
 
 
 def cache_key(platform: str, code: str, url: str) -> str:
+    source = canonicalize_url(normalize_download_url(url)) if platform in PLATFORMS else url
+    return db.file_cache_key(f"dl:{platform}:{source}", code)
+
+
+def legacy_cache_key(platform: str, code: str, url: str) -> str:
     return f"dl:{platform}:{code}:{canonicalize_url(url)}"
 
 
@@ -388,6 +395,47 @@ def _download_blocking(
     return _filter_requested_outputs(list(workdir.iterdir()), code)
 
 
+async def _download_worker(engine: str, target: str, workdir: Path, code: str, *, timeout: float,
+                           on_progress=None, extra_opts=None, big: bool = False) -> list[Path]:
+    """Isolate synchronous downloaders and their FFmpeg children in a killable process."""
+    root = workdir.resolve()
+    request = json.dumps([engine, target, str(root), code, extra_opts, big])
+    files = []
+    oversized = 0
+
+    def receive(line: str) -> None:
+        nonlocal oversized
+        if not line.startswith("chanteh:"):
+            return
+        data = json.loads(line.removeprefix("chanteh:"))
+        if "progress" in data and on_progress:
+            on_progress(*data["progress"])
+        elif "oversized" in data:
+            oversized = int(data["oversized"])
+        elif "files" in data:
+            for name in data["files"]:
+                path = (root / name).resolve()
+                if path.is_relative_to(root) and path.is_file():
+                    files.append(path)
+
+    await run_cmd([sys.executable, "-m", "modules.downloader.service", request], timeout=timeout,
+                  cwd=BASE_DIR, on_line=receive)
+    if oversized:
+        raise FileTooBig(oversized)
+    return files
+
+
+async def download_with_ytdlp(target: str, workdir: Path, code: str, on_progress=None,
+                              extra_opts=None, big: bool = False, *, timeout: float = DOWNLOAD_TIMEOUT) -> list[Path]:
+    if in_job():
+        return await _download_worker("yt", target, workdir, code, timeout=timeout, on_progress=on_progress,
+                                      extra_opts=extra_opts, big=big)
+    args = (target, workdir, code)
+    if on_progress or extra_opts or big:
+        args += (on_progress, extra_opts, big)
+    return await asyncio.wait_for(asyncio.to_thread(_download_blocking, *args), timeout=timeout)
+
+
 async def _extract_mp3_local(src: Path, outdir: Path, bitrate: str = "192k") -> Path:
     from core.config import tool
 
@@ -435,6 +483,8 @@ async def _download_pytubefix_fallback(url: str, code: str, workdir: Path) -> li
         return Path(out_str) if out_str else None
 
     try:
+        if in_job():
+            return await _download_worker("pytube", url, workdir, code, timeout=90)
         dl_path = await asyncio.wait_for(asyncio.to_thread(_run), timeout=90)
     except FileTooBig:
         raise
@@ -652,7 +702,7 @@ async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path)
         raise
     except Exception:
         return outs
-    return await asyncio.to_thread(_dedupe_files, outs)
+    return await run_blocking(_dedupe_files, outs)
 
 
 async def _download_instaloader_fallback(url: str, code: str, workdir: Path) -> list[Path]:
@@ -689,6 +739,8 @@ async def _download_instaloader_fallback(url: str, code: str, workdir: Path) -> 
         return _dedupe_files(found)[:10]
 
     try:
+        if in_job():
+            return await _download_worker("instaloader", url, workdir, code, timeout=45)
         files = await asyncio.wait_for(asyncio.to_thread(_run), timeout=45)
     except Exception:
         return []
@@ -737,7 +789,7 @@ async def _download_gallery_fallback(url: str, workdir: Path) -> list[Path]:
         await run_cmd(args, timeout=45)
         found = sorted(p for p in gal_dir.rglob("*") if p.is_file() and p.suffix.lower() not in TEMP_EXTS and p.stat().st_size > 0)
         if found:
-            return (await asyncio.to_thread(_dedupe_files, found))[:10]
+            return (await run_blocking(_dedupe_files, found))[:10]
     except Exception:
         pass
 
@@ -765,7 +817,7 @@ async def _download_gallery_fallback(url: str, workdir: Path) -> list[Path]:
                         continue
                     ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
                     dest = gal_dir / f"photo_{idx}{ext}"
-                    await asyncio.to_thread(dest.write_bytes, data)
+                    await run_blocking(dest.write_bytes, data)
                     outs.append(dest)
             return outs
     except Exception:
@@ -790,11 +842,10 @@ async def download(
     if platform in ("spotify", "applemusic"):
         target = f"ytsearch1:{await resolve_music_query(norm_url, platform)} audio"
     job_timeout = DOWNLOAD_TIMEOUT * 3 if big else DOWNLOAD_TIMEOUT
-    args = (target, workdir, code, on_progress, None, big) if (on_progress is not None or big) else (target, workdir, code)
     last_exc: Exception | None = None
     for attempt in range(2):
         try:
-            files = await asyncio.wait_for(asyncio.to_thread(_download_blocking, *args), timeout=job_timeout)
+            files = await download_with_ytdlp(target, workdir, code, on_progress, big=big, timeout=job_timeout)
             if files:
                 return files
             break
@@ -814,10 +865,8 @@ async def download(
         # 1. Alternate YouTube player clients via yt-dlp
         try:
             alt_opts = {"extractor_args": {"youtube": {"player_client": ["android", "ios", "tv_embedded"]}}}
-            alt_files = await asyncio.wait_for(
-                asyncio.to_thread(_download_blocking, target, workdir / "yt_alt", code, on_progress, alt_opts, big),
-                timeout=job_timeout,
-            )
+            alt_files = await download_with_ytdlp(target, workdir / "yt_alt", code, on_progress, alt_opts, big,
+                                                  timeout=job_timeout)
             if alt_files:
                 return alt_files
         except FileTooBig:
@@ -873,9 +922,8 @@ async def download_query(
     last_exc: Exception | None = None
     for idx, target in enumerate(candidates):
         sub_dir = workdir if idx == 0 else (workdir / f"fb_{idx}")
-        args = (target, sub_dir, code, on_progress) if on_progress is not None else (target, sub_dir, code)
         try:
-            files = await asyncio.wait_for(asyncio.to_thread(_download_blocking, *args), timeout=DOWNLOAD_TIMEOUT)
+            files = await download_with_ytdlp(target, sub_dir, code, on_progress)
             if files:
                 return files
         except FileTooBig:
@@ -897,3 +945,26 @@ def file_kind(path: Path) -> str:
     if ext in (".jpg", ".jpeg", ".png", ".webp"):
         return "photo"
     return "document"
+
+
+def _worker_main(request: str) -> None:
+    engine, target, folder, code, extra_opts, big = json.loads(request)
+    root = Path(folder)
+
+    def emit(**data) -> None:
+        print("chanteh:" + json.dumps(data), flush=True)
+
+    try:
+        if engine == "yt":
+            files = _download_blocking(target, root, code, lambda n, total: emit(progress=[n, total]), extra_opts, big)
+        else:
+            fallback = {"pytube": _download_pytubefix_fallback, "instaloader": _download_instaloader_fallback}[engine]
+            files = asyncio.run(fallback(target, code, root))
+    except FileTooBig as exc:
+        emit(oversized=exc.args[0])
+        return
+    emit(files=[str(p.resolve().relative_to(root)) for p in files])
+
+
+if __name__ == "__main__":
+    _worker_main(sys.argv[1])

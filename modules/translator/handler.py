@@ -20,6 +20,7 @@ from utils.bot_ui import (
     format_error_reply,
     friendly_error as _ui_friendly_error,
     glass_box,
+    output_actions_kb,
     register_ctx_payload,
     related_actions_kb,
     safe_copy_btn,
@@ -61,13 +62,14 @@ def target_inline_kb(active: str = service.AUTO_TARGET) -> InlineKeyboardMarkup:
 def _result_inline_kb(uid: int, translated: str, eff_target: str) -> InlineKeyboardMarkup:
     """Neutral Inline bar under a translation: instant re-translate to other languages + copy + share link."""
     rows: list[list[InlineKeyboardButton]] = []
-    top_row: list[InlineKeyboardButton] = []
     copy_btn = safe_copy_btn("📋 کپی ترجمه", translated, allow_truncate=False)
     if copy_btn:
-        top_row.append(copy_btn)
+        rows.append([copy_btn])
     ctx_tok = register_ctx_payload(uid, {"item_type": "text", "text_content": translated[:3800]})
-    top_row.append(InlineKeyboardButton(text="🔗 ساخت لینک", callback_data=f"ctx:mklink:{ctx_tok}"))
-    rows.append(top_row)
+    rows.extend(related_actions_kb([
+        ("🔗 ساخت لینک", f"ctx:mklink:{ctx_tok}"),
+        ("🔳 ساخت کد QR", "ctx:goto:qrcode_tool"),
+    ]).inline_keyboard)
 
     # 1-tap instant re-translation pills (always neutral)
     alts = [c for c in ("fa", "en", "ar", "de", "tr", "fr") if c != eff_target][:4]
@@ -216,10 +218,10 @@ async def _deliver_text_translation(
                 caption=bidi_safe(f"🌐 ترجمه کامل به {lang_fa}"),
             )
             lb_tok = limit_bypass.register_long_text(uid, translated, title=f"ترجمه به {lang_fa}")
-            next_btns: list[tuple[str, str]] = [("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}")]
+            link_action = "ctx:goto:link_maker"
             if fid:
                 ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
-                next_btns.append(("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}"))
+                link_action = f"ctx:mklink:{ctx_tok}"
             await message.answer(
                 step_card(
                     "✨",
@@ -227,7 +229,10 @@ async def _deliver_text_translation(
                     ["◈ نسخه کامل به‌صورت فایل <code>.txt</code> ارسال شد."],
                     "برای مطالعه مرحله‌ای در چت یا ساخت لینک اشتراکی انتخاب کنید:",
                 ),
-                reply_markup=related_actions_kb(next_btns),
+                reply_markup=related_actions_kb([
+                    ("📑 خواندن بخش‌بندی‌شده (حذف خودکار)", f"lb:txt:{lb_tok}"),
+                    ("🔗 ساخت لینک اشتراکی", link_action),
+                ]),
                 parse_mode="HTML",
             )
         else:
@@ -303,7 +308,7 @@ async def translate_user_doc(message: Message, state: FSMContext) -> None:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
             await message.answer(
                 "✨ <b>اقدام پیشنهادی:</b>",
-                reply_markup=related_actions_kb([("🔗 ساخت لینک اشتراکی", f"ctx:mklink:{ctx_tok}")]),
+                reply_markup=output_actions_kb(ftype, out.name, source="translator", token=ctx_tok),
                 parse_mode="HTML",
             )
     except FileTooBig:

@@ -23,7 +23,7 @@ TOOL_LABELS: dict[str, str] = {
     "quality": "✨ بهبود عکس و صدا و ویدیو",
     "music_finder": "🎧 پیدا کردن آهنگ",
     "qrcode_tool": "🔳 ساخت و خواندن کد QR",
-    "voice_to_text": "🎙 صوت به متن",
+    "voice_to_text": "🎙 تبدیل متن",
     "translator": "🌐 ترجمه متن و فایل",
     "link_maker": "🔗 ساخت لینک اشتراک‌گذاری",
     "sticker_maker": "🎭 ساخت استیکر",

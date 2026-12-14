@@ -25,6 +25,7 @@ from utils.bot_ui import (
     format_error_reply,
     glass_box,
     job_workdir,
+    output_actions_kb,
     register_ctx_payload,
     safe_delete,
     step_card,
@@ -58,7 +59,7 @@ class MusicSG(StatesGroup):
     waiting = State()
 
 
-def _track_inline_kb(*, ctx_tok: str = "", has_local_src: bool = False) -> InlineKeyboardMarkup:
+def _track_inline_kb(*, actions: InlineKeyboardMarkup | None = None, has_local_src: bool = False) -> InlineKeyboardMarkup:
     """100% neutral Inline actions attached directly to the track result (no Reply mode clutter)."""
     rows: list[list[InlineKeyboardButton]] = [
         [
@@ -70,13 +71,10 @@ def _track_inline_kb(*, ctx_tok: str = "", has_local_src: bool = False) -> Inlin
             InlineKeyboardButton(text="🤖 نسخه هوش مصنوعی", callback_data="mf:ai"),
         ],
     ]
-    tail: list[InlineKeyboardButton] = []
     if has_local_src:
-        tail.append(InlineKeyboardButton(text="🎚 افکت صوتی محلی", callback_data="mf:local"))
-    if ctx_tok:
-        tail.append(InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{ctx_tok}"))
-    if tail:
-        rows.append(tail)
+        rows.append([InlineKeyboardButton(text="🎚 افکت صوتی محلی", callback_data="mf:local")])
+    if actions:
+        rows.extend(actions.inline_keyboard)
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -201,10 +199,12 @@ async def _fetch_and_send_audio(
         fid, _, ftype = cached.partition("|")
         try:
             await send_cached(target_msg, fid, ftype or kind)
-            ctx_tok = register_ctx_payload(uid, {"item_type": ftype or kind, "file_id": fid, "file_name": f"{query}.mp3"})
+            name = f"{query}.mp4" if kind == "video" else f"{query}.mp3"
+            ctx_tok = register_ctx_payload(uid, {"item_type": ftype or kind, "file_id": fid, "file_name": name})
+            actions = output_actions_kb(ftype or kind, name, source="music_finder", token=ctx_tok)
             await target_msg.answer(
                 "✨ <b>گزینه‌های بیشتر برای این آهنگ:</b>",
-                reply_markup=_track_inline_kb(ctx_tok=ctx_tok, has_local_src=has_local_src),
+                reply_markup=_track_inline_kb(actions=actions, has_local_src=has_local_src),
                 parse_mode="HTML",
             )
             return True
@@ -258,10 +258,11 @@ async def _fetch_and_send_audio(
         fid, ftype = await send_path(target_msg, deliver_path, display_name=deliver_path.name, **send_kwargs)
         if fid:
             await db.cache_put(cache_key, f"{fid}|{ftype}", ftype)
-        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": deliver_path.name}) if fid else ""
+        ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": deliver_path.name}) if fid else None
+        actions = output_actions_kb(ftype or kind, deliver_path.name, source="music_finder", token=ctx_tok)
         await target_msg.answer(
             "✨ <b>گزینه‌های بیشتر برای این آهنگ:</b>",
-            reply_markup=_track_inline_kb(ctx_tok=ctx_tok, has_local_src=has_local_src),
+            reply_markup=_track_inline_kb(actions=actions, has_local_src=has_local_src),
             parse_mode="HTML",
         )
         return True
@@ -729,9 +730,7 @@ async def run_local_dsp_variant(call: CallbackQuery, state: FSMContext) -> None:
             ctx_tok = register_ctx_payload(uid, {"item_type": ftype, "file_id": fid, "file_name": out.name})
             await call.message.answer(
                 "✨ <b>اقدام پیشنهادی:</b>",
-                reply_markup=InlineKeyboardMarkup(
-                    inline_keyboard=[[InlineKeyboardButton(text="🔗 ساخت لینک اشتراکی", callback_data=f"ctx:mklink:{ctx_tok}")]]
-                ),
+                reply_markup=output_actions_kb(ftype, out.name, source="music_finder", token=ctx_tok),
                 parse_mode="HTML",
             )
     except FileTooBig:
