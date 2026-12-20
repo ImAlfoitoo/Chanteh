@@ -671,15 +671,13 @@ async def _join_panel(
         lines.append(f"{n}. <b>{title}</b> · <code>{t['chat_id']}</code>\n"
                      f"{'🟢 روشن' if active else '⚪ خاموش'} · {badge}")
         key = f"{t['id']}:{t['chat_id']}"
-        # Keep each row scannable on mobile; deletion confirmation and weekly
-        # replacement remain separate neutral actions.
         rows.append([
             InlineKeyboardButton(text=f"{n} · {'خاموش کردن' if active else 'روشن کردن'}",
                                  callback_data=f"adm:join:{'off' if active else 'on'}:{key}"),
-            InlineKeyboardButton(text=f'حذف {n}', callback_data=f'adm:join:ask:{key}'),
+            InlineKeyboardButton(text=f'حذف {n}', callback_data=f'adm:join:remove:{key}'),
         ])
         rows.append([
-            InlineKeyboardButton(text=f'🔁 تعویض {n}', callback_data=f'adm:join:swap:{key}'),
+            InlineKeyboardButton(text=f'🔁 جایگزینی سریع کانال هفتگی · {n}', callback_data=f'adm:join:swap:{key}'),
         ])
     if not chats:
         lines.append('هنوز کانال یا گروهی ثبت نشده است.')
@@ -688,7 +686,7 @@ async def _join_panel(
     elif check:
         lines.append('✅ ربات در همهٔ موارد دسترسی مدیریت دارد.')
     if chats:
-        lines.append('برای جایگزینی سریع کانال هفتگی یا ویرایش لینک، «تعویض» همان شماره را بزنید.')
+        lines.append('برای تعویض کانال یا ویرایش لینک، «جایگزینی سریع» همان شماره را بزنید.')
     rows.extend([[InlineKeyboardButton(text='➕ افزودن کانال جدید', callback_data='adm:join:add'),
                   InlineKeyboardButton(text='🧪 تست دسترسی ربات', callback_data='adm:join:check')],
                  [InlineKeyboardButton(text='داشبورد', callback_data='adm:home')]])

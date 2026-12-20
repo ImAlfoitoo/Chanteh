@@ -102,7 +102,15 @@ _PORTAL_NAMES: dict[str, str] = {
     "zardfilm.in": "زردفیلم",
     "digimoviez.com": "دیجی‌موویز",
     "aniplus.my": "انی‌پلاس",
+    "aniplus.pro": "انی‌پلاس",
     "variko.org": "انی‌پلاس",
+    "filimo.com": "فیلیمو",
+    "tv.filmnet.ir": "فیلم‌نت",
+    "filmnet.ir": "فیلم‌نت",
+    "sheyda.tv": "شیدا",
+    "televika.com": "شیدا",
+    "sorenvhs.ir": "دوبله سورن",
+    "tehrandubshow.com": "تهران دابشو",
     "uptvs.com": "آپ‌تی‌وی",
     "film2movie.asia": "فیلم‌تومووی",
     "doostihaa.com": "دوستی‌ها",
@@ -119,7 +127,15 @@ _PORTAL_CENSORSHIP: dict[str, str] = {
     "zarfilm.com": CENSORSHIP_UNCENSORED,
     "digimoviez.com": CENSORSHIP_UNCENSORED,
     "aniplus.my": CENSORSHIP_UNCENSORED,
+    "aniplus.pro": CENSORSHIP_UNCENSORED,
     "variko.org": CENSORSHIP_UNCENSORED,
+    "filimo.com": CENSORSHIP_CENSORED,
+    "tv.filmnet.ir": CENSORSHIP_CENSORED,
+    "filmnet.ir": CENSORSHIP_CENSORED,
+    "sheyda.tv": CENSORSHIP_CENSORED,
+    "televika.com": CENSORSHIP_CENSORED,
+    "sorenvhs.ir": CENSORSHIP_CENSORED,
+    "tehrandubshow.com": CENSORSHIP_CENSORED,
     "uptvs.com": CENSORSHIP_CENSORED,
     "film2movie.asia": CENSORSHIP_CENSORED,
     "doostihaa.com": CENSORSHIP_CENSORED,
@@ -142,6 +158,22 @@ _PORTAL_NAME_TO_CENSORSHIP: dict[str, str] = {
     "انی‌پلاس": CENSORSHIP_UNCENSORED,
     "انی پلاس": CENSORSHIP_UNCENSORED,
     "aniplus": CENSORSHIP_UNCENSORED,
+    "انیمیشن آرت": CENSORSHIP_UNCENSORED,
+    "animateart": CENSORSHIP_UNCENSORED,
+    "فیلیمو": CENSORSHIP_CENSORED,
+    "filimo": CENSORSHIP_CENSORED,
+    "فیلم‌نت": CENSORSHIP_CENSORED,
+    "فیلم نت": CENSORSHIP_CENSORED,
+    "filmnet": CENSORSHIP_CENSORED,
+    "شیدا": CENSORSHIP_CENSORED,
+    "sheida": CENSORSHIP_CENSORED,
+    "سورن": CENSORSHIP_CENSORED,
+    "دوبله سورن": CENSORSHIP_CENSORED,
+    "soren": CENSORSHIP_CENSORED,
+    "تهران دابشو": CENSORSHIP_CENSORED,
+    "دوبله تهران دابشو": CENSORSHIP_CENSORED,
+    "tehran dubshow": CENSORSHIP_CENSORED,
+    "tehran_dubshow": CENSORSHIP_CENSORED,
     "آپ‌تی‌وی": CENSORSHIP_CENSORED,
     "آپ تی وی": CENSORSHIP_CENSORED,
     "uptvs": CENSORSHIP_CENSORED,
@@ -717,18 +749,26 @@ def portal_censorship(url_or_name: str) -> str:
 
 
 PROVIDER_SLOT_KEYS: tuple[str, ...] = (
-    "zardfilm", "zarrinfilm", "aniplus", "filimo", "filmnet", "soren", "tehran_dubshow",
+    "zardfilm", "zarrinfilm", "zarfilm", "aniplus", "animateart", "filimo", "filmnet", "sheida", "soren", "tehran_dubshow",
 )
 
 _PROVIDER_KEY_BY_HOST: dict[str, str] = {
     "zardfilm.in": "zardfilm",
     "zarinfilm.com": "zarrinfilm",
     "zarinfilm.ir": "zarrinfilm",
-    "zarfilm.com": "zarrinfilm",
+    "zarfilm.com": "zarfilm",
     "aniplus.my": "aniplus",
+    "aniplus.pro": "aniplus",
     "variko.org": "aniplus",
+    "t.me": "aniplus",  # fallback; AnimotionArt paths are disambiguated in provider_key_for_name
     "filimo.com": "filimo",
+    "tv.filmnet.ir": "filmnet",
     "filmnet.ir": "filmnet",
+    "sheyda.tv": "sheida",
+    "tv.sheyda.tv": "sheida",
+    "televika.com": "sheida",  # Sheida content on Televika
+    "sorenvhs.ir": "soren",
+    "tehrandubshow.com": "tehran_dubshow",
 }
 
 _PROVIDER_KEY_BY_NAME: dict[str, str] = {
@@ -736,12 +776,14 @@ _PROVIDER_KEY_BY_NAME: dict[str, str] = {
     "زردفیلم": "zardfilm",
     "زرین‌فیلم": "zarrinfilm",
     "زرین فیلم": "zarrinfilm",
-    "زرفیلم": "zarrinfilm",
+    "زرفیلم": "zarfilm",
+    "انیمیشن آرت": "animateart",
     "انی‌پلاس": "aniplus",
     "انی پلاس": "aniplus",
     "فیلیمو": "filimo",
     "فیلم‌نت": "filmnet",
     "فیلم نت": "filmnet",
+    "شیدا": "sheida",
     "سورن": "soren",
     "دوبله سورن": "soren",
     "تهران دابشو": "tehran_dubshow",
@@ -762,6 +804,12 @@ def provider_key_for_name(name: str) -> str:
         return _PROVIDER_KEY_BY_NAME[raw]
     host = (urlparse(raw.lower()).hostname or raw.lower()) if "://" in raw else raw.lower()
     host = host.removeprefix("www.").strip("/")
+    if host == "t.me" and "://" in raw:
+        tg_path = urlparse(raw.lower()).path
+        if "animotionart" in tg_path or "animateart" in tg_path:
+            return "animateart"
+        if "aniplus" in tg_path:
+            return "aniplus"
     if host in _PROVIDER_KEY_BY_HOST:
         return _PROVIDER_KEY_BY_HOST[host]
     for domain, key in _PROVIDER_KEY_BY_HOST.items():

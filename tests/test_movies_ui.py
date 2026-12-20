@@ -1276,6 +1276,7 @@ async def test_hexdownload_captcha_records_actual_redirect_and_stops_retries(mon
 
 
 def test_portal_registry_censorship_badges_and_anime_priority(monkeypatch):
+    monkeypatch.delenv("MOVIES_PERSIAN_MIRRORS", raising=False)
     # Live audit (2026-12-11): every uncensored portal is paywalled/gated, so
     # none enter the default rotation; the registry/adapters stay for parsers.
     assert len(mv_s.UNCENSORED_MIRRORS) == 0

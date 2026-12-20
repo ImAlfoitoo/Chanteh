@@ -96,7 +96,7 @@ async def test_live_badges_and_stale_delete(join):
     assert '&amp;' in text and '✅ ربات ادمین است' in text and 'تأیید نشد' in text
     buttons = options['reply_markup'].inline_keyboard[0]
     assert all(len(b.callback_data.encode()) <= 64 and b.style is None for b in buttons)
-    assert buttons[-1].callback_data == 'adm:join:ask:7:-77'
+    assert buttons[-1].callback_data == 'adm:join:remove:7:-77'
     join.row['chat_id'] = -99
     join.bot.get_chat_member.side_effect = None
     call = FakeCall(101, buttons[-1].callback_data, msg=msg)

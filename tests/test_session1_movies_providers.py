@@ -104,6 +104,11 @@ async def test_race_censored_falls_back_between_filmnet_and_filimo():
     async def fake(key, item, season, episode):
         if key == "filmnet":
             return []
+        if key == "sheida":
+            # Slower responder: with sheida in the censored race, two instant
+            # responders would be decided by sub-millisecond timing jitter
+            # instead of the filmnet -> filimo base-priority fallback.
+            await asyncio.sleep(0.05)
         return [_src()]
 
     choice = await ranking.race_auto_provider(MOVIE, 0, 0, "censored", lookup_fn=fake)

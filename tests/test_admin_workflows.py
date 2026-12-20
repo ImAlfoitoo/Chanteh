@@ -271,6 +271,18 @@ async def test_join_success_reuses_panel_and_revalidates_row_identity(flow, monk
     assert (await flow.state.get_data())['panel_id'] == 42
 
 
+async def test_single_tap_disable_enable_delete_from_list(flow, monkeypatch):
+    await db.save_mandatory_chat(-77, 'Sponsor', 'https://t.me/sponsor')
+    monkeypatch.setattr(panel, '_can_verify', AsyncMock(return_value=True))
+    await flow.tap('adm:join')
+    for operation, enabled in [('off', False), ('on', True), ('remove', False)]:
+        button = next(k for k in actions(flow.msg.edits[-1]) if k.startswith(f'adm:join:{operation}:'))
+        await flow.tap(button)
+        assert bool(await db.mandatory_chats(active_only=True)) == enabled
+    assert not await db.mandatory_chats()
+    assert await db.channels_version() == 4
+
+
 async def test_stale_join_callback_does_not_clear_active_input(flow):
     await flow.tap('adm:join:add')
     data_before = await flow.state.get_data()

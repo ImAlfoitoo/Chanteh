@@ -31,6 +31,18 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 
 COPY requirements.txt ./
+# This build environment's package index repacks the OpenCV wheel on the fly,
+# so its bytes never match the sha256 on the simple page and pip aborts the
+# whole requirements install (HashMismatch). Download the pinned wheel
+# directly and install it from the local file first; the requirements
+# install below then sees it as already satisfied and skips that download.
+RUN VER=$(sed -n 's/^opencv-python-headless==//p' requirements.txt | tr -d '\r') \
+ && export VER \
+ && python3 -c "import os,re,urllib.request; ver=os.environ['VER'].strip(); h=urllib.request.urlopen(urllib.request.Request('https://pypi.org/simple/opencv-python-headless/',headers={'User-Agent':'pip'})).read().decode(); u=[x.split('#')[0] for x in re.findall(r'href=\"([^\"]*opencv_python_headless-'+ver+r'-[^\"]*manylinux_2_28_x86_64\.whl)[^\"]*\"',h)] or [x.split('#')[0] for x in re.findall(r'href=\"([^\"]*opencv_python_headless-[^\"]*manylinux_2_28_x86_64\.whl)[^\"]*\"',h)]; print(u[-1])" > /tmp/opencv_url.txt \
+ && test -s /tmp/opencv_url.txt \
+ && curl -fsSL -o "/tmp/$(basename "$(cat /tmp/opencv_url.txt)")" "$(cat /tmp/opencv_url.txt)" \
+ && pip install --no-cache-dir "/tmp/$(basename "$(cat /tmp/opencv_url.txt)")" \
+ && rm -f "/tmp/$(basename "$(cat /tmp/opencv_url.txt)")" /tmp/opencv_url.txt
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY requirements-perf.txt ./

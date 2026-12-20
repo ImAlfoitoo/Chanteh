@@ -13,7 +13,7 @@ from .. import service as svc
 
 Resolver = Callable[[svc.TitleItem, int, int], Awaitable[Sequence[svc.MediaSource]]]
 
-from . import aniplus, filimo, filmnet, soren, tehran_dubshow, zardfilm, zarrinfilm
+from . import animateart, aniplus, filimo, filmnet, sheida, soren, tehran_dubshow, zardfilm, zarfilm, zarrinfilm
 
 
 @dataclass(frozen=True)
@@ -27,16 +27,23 @@ class Slot:
 SLOTS = {
     'zardfilm': Slot(zardfilm, 'زردفیلم', 'uncensored', 5),
     'zarrinfilm': Slot(zarrinfilm, 'زرین‌فیلم', 'uncensored', 6),
+    'zarfilm': Slot(zarfilm, 'زرفیلم', 'uncensored', 6),
     'aniplus': Slot(aniplus, 'انی‌پلاس', 'uncensored', 7),
+    'animateart': Slot(animateart, 'انیمیشن آرت', 'uncensored', 6),
     'filimo': Slot(filimo, 'فیلیمو', 'censored', 3),
     'filmnet': Slot(filmnet, 'فیلم‌نت', 'censored', 4),
+    'sheida': Slot(sheida, 'شیدا', 'censored', 5),
     'soren': Slot(soren, 'دوبله سورن', '', 4.5),
     'tehran_dubshow': Slot(tehran_dubshow, 'تهران دابشو', '', 5.5),
 }
 
 
 def eligible(item, key):
-    return key in SLOTS and (key != 'aniplus' or item.kind == 'انیمه' or 'انیمه' in item.genres)
+    return key in SLOTS and (
+        key not in ('aniplus', 'animateart')
+        or item.kind == 'انیمه'
+        or 'انیمه' in (item.genres or '')
+    )
 
 
 async def lookup(key, item, season=0, episode=0):
