@@ -123,10 +123,11 @@ def _get_denoiser(model_path: Path, attenuation_limit_db: float):
         return _DENOISER_CACHE[key]
     if not model_path.is_file():
         raise FileNotFoundError(model_path.name)
+    model_lifecycle.evict_others("noise_denoise")
     import sherpa_onnx
 
     _DENOISER_CACHE.clear()
-    threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 2)))
+    threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
     if model_path.name == GTCRN_NAME:
         model = sherpa_onnx.OfflineSpeechDenoiserModelConfig(
             gtcrn=sherpa_onnx.OfflineSpeechDenoiserGtcrnModelConfig(model=str(model_path)),

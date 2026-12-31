@@ -154,7 +154,7 @@ def test_5_staged_linux_vps_deploy_bundle_verified():
     assert svc.is_file() and sh.is_file() and chk.is_file()
 
     svc_txt = svc.read_text(encoding="utf-8")
-    for expected in ("UI_PREVIEW_MODE=0", "WHISPER_MODEL=small", "MAX_CONCURRENT_JOBS=2", "MemoryMax=6G", "Restart=always"):
+    for expected in ("UI_PREVIEW_MODE=0", "WHISPER_MODEL=base", "MAX_CONCURRENT_JOBS=1", "MemoryMax=3400M", "Restart=always"):
         assert expected in svc_txt, expected
 
     sh_raw = sh.read_bytes()

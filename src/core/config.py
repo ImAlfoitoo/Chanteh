@@ -167,6 +167,14 @@ def apply_environment() -> None:
     os.environ["TESSDATA_PREFIX"] = str(TESSDATA_DIR)
     os.environ.setdefault("HF_HOME", str(HF_DIR))
     os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_DIR / "hub"))
+    ai_threads = str(getattr(globals().get("settings"), "ai_cpu_threads", max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), 2)))))
+    os.environ.setdefault("OMP_NUM_THREADS", ai_threads)
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", ai_threads)
+    os.environ.setdefault("MKL_NUM_THREADS", ai_threads)
+    os.environ.setdefault("NUMEXPR_NUM_THREADS", ai_threads)
+    os.environ.setdefault("RAYON_NUM_THREADS", ai_threads)
+    os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+    os.environ.setdefault("KMP_BLOCKTIME", "0")
     dirs = {str(Path(p).parent) for p in TOOLS.values() if p}
     if TOOLS_DIR.is_dir():
         dirs.add(str(TOOLS_DIR))
@@ -179,13 +187,13 @@ class Settings:
     admin_id: int
     support_username: str
     admin_ids: tuple[int, ...] = ()
-    max_concurrent_jobs: int = 2
+    max_concurrent_jobs: int = 1
     temp_max_age_seconds: int = 900
-    model_idle_timeout_seconds: int = 900
+    model_idle_timeout_seconds: int = 300
     ffmpeg_threads: int = 2
-    ai_cpu_threads: int = 4
+    ai_cpu_threads: int = 2
     proxy_url: str = ""
-    whisper_model: str = "small"
+    whisper_model: str = "base"
     cookies_file: str = ""
     ui_preview_mode: bool = False
     limit_bypass_ttl_seconds: int = 45
@@ -217,6 +225,13 @@ def _int(value: str | None, default: int = 0) -> int:
     try:
         return int(value or default)
     except ValueError:
+        return default
+
+
+def _float(value: str | None, default: float = 0.0) -> float:
+    try:
+        return float(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
         return default
 
 
@@ -280,13 +295,13 @@ def load_settings() -> Settings:
         admin_id=primary_admin,
         admin_ids=all_admins,
         support_username=support,
-        max_concurrent_jobs=max(1, _int(os.getenv("MAX_CONCURRENT_JOBS"), 2)),
+        max_concurrent_jobs=max(1, _int(os.getenv("MAX_CONCURRENT_JOBS"), 1)),
         temp_max_age_seconds=max(120, _int(os.getenv("TEMP_MAX_AGE_SECONDS"), 900)),
-        model_idle_timeout_seconds=max(60, min(7200, _int(os.getenv("MODEL_IDLE_TIMEOUT_SECONDS"), 900))),
+        model_idle_timeout_seconds=max(60, min(7200, _int(os.getenv("MODEL_IDLE_TIMEOUT_SECONDS"), 300))),
         ffmpeg_threads=max(1, min(8, _int(os.getenv("FFMPEG_THREADS"), _default_ffmpeg_threads()))),
-        ai_cpu_threads=max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), _default_ai_cpu_threads()))),
+        ai_cpu_threads=max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), 2))),
         proxy_url=(os.getenv("PROXY_URL") or "").strip(),
-        whisper_model=(os.getenv("WHISPER_MODEL") or "small").strip(),
+        whisper_model=(os.getenv("WHISPER_MODEL") or "base").strip(),
         groq_api_key=(os.getenv("GROQ_API_KEY") or "").strip(),
         cookies_file=_detect_cookies_file(),
         ui_preview_mode=_bool(os.getenv("UI_PREVIEW_MODE"), False),
@@ -308,8 +323,8 @@ def load_settings() -> Settings:
         local_ai_translate_model=(os.getenv("LOCAL_AI_TRANSLATE_MODEL") or "translategemma:4b").strip(),
         local_ai_translate_token=(os.getenv("LOCAL_AI_TRANSLATE_TOKEN") or "").strip(),
         storage_max_temp_mb=max(128, min(32768, _int(os.getenv("STORAGE_MAX_TEMP_MB"), 2048))),
-        storage_max_disk_percent=max(50.0, min(95.0, float(os.getenv("STORAGE_MAX_DISK_PERCENT") or 80.0))),
-        storage_min_free_gb=max(1.0, min(100.0, float(os.getenv("STORAGE_MIN_FREE_GB") or 10.0))),
+        storage_max_disk_percent=max(50.0, min(95.0, _float(os.getenv("STORAGE_MAX_DISK_PERCENT"), 80.0))),
+        storage_min_free_gb=max(1.0, min(100.0, _float(os.getenv("STORAGE_MIN_FREE_GB"), 10.0))),
         file_cache_ttl_days=max(1, min(365, _int(os.getenv("FILE_CACHE_TTL_DAYS"), 30))),
         file_cache_max_rows=max(500, min(200000, _int(os.getenv("FILE_CACHE_MAX_ROWS"), 20000))),
     )

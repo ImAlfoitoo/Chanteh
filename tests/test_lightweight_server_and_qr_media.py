@@ -121,7 +121,7 @@ async def test_8gb_ram_offline_models_staged_compact_and_prune_heavy_weights():
 
 
 async def test_stt_persian_english_prompts_and_ui_preview_mode_guard(tmp_path: Path, monkeypatch):
-    # Verify Persian & English initial prompts + beam_size=3 without loading real Whisper locally
+    # Verify Persian & English initial prompts + 4 GB / 2 vCPU adaptive beam_size without loading real Whisper locally
     captured: dict = {}
 
     class StubWhisper:
@@ -136,8 +136,9 @@ async def test_stt_persian_english_prompts_and_ui_preview_mode_guard(tmp_path: P
 
     dummy_wav = tmp_path / "dummy.wav"
     dummy_wav.write_bytes(b"RIFF" + b"\x00" * 40)
+    expected_beam = 1 if config.settings.ai_cpu_threads <= 2 else 2
     vt_s._call_transcribe(StubWhisper(), dummy_wav, "fa", vad_filter=True)
-    assert captured["beam_size"] == 3
+    assert captured["beam_size"] == expected_beam
     assert captured["vad_filter"] is True
     assert captured["initial_prompt"] is None  # avoid seeding invented speech on silence
 

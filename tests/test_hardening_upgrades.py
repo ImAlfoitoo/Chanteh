@@ -227,16 +227,15 @@ async def test_archiver_zip_bomb_guard_pymupdf_compress_and_odd_video(tmp_path, 
 
     # 2. PyMuPDF PDF compression achieves high reduction & preserves searchable text
     heavy_pdf = tmp_path / "heavy.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page(width=595, height=842)
-    page.insert_text((40, 40), "Chanteh PDF Searchable", fontsize=14)
-    yy, xx = np.mgrid[0:1200, 0:900]
-    arr = np.stack([(xx * 255 // 900), (yy * 255 // 1200), ((xx + yy) * 127 // 2100)], axis=-1).astype(np.uint8)
-    buf = io.BytesIO()
-    Image.fromarray(arr).save(buf, format="PNG")
-    page.insert_image(pymupdf.Rect(40, 70, 550, 760), stream=buf.getvalue())
-    doc.save(heavy_pdf)
-    doc.close()
+    with pymupdf.open() as doc:
+        page = doc.new_page(width=595, height=842)
+        page.insert_text((40, 40), "Chanteh PDF Searchable", fontsize=14)
+        yy, xx = np.mgrid[0:1200, 0:900]
+        arr = np.stack([(xx * 255 // 900), (yy * 255 // 1200), ((xx + yy) * 127 // 2100)], axis=-1).astype(np.uint8)
+        buf = io.BytesIO()
+        Image.fromarray(arr).save(buf, format="PNG")
+        page.insert_image(pymupdf.Rect(40, 70, 550, 760), stream=buf.getvalue())
+        doc.save(heavy_pdf)
 
     cpdf = await arch_s.compress(heavy_pdf, tmp_path / "c_out")
     assert cpdf.stat().st_size < heavy_pdf.stat().st_size * 0.25

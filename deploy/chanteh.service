@@ -12,15 +12,22 @@ Group=chanteh
 WorkingDirectory=/opt/chanteh
 EnvironmentFile=/opt/chanteh/.env
 
-# Production 8 GB RAM / 60 GB SSD CPU-Only VPS Runtime Overrides
+# Production 4 GB RAM / 2 vCPU AWS Lightsail CPU-Only VPS Runtime Overrides
 Environment="PYTHONUNBUFFERED=1"
 Environment="PYTHONUTF8=1"
 Environment="UI_PREVIEW_MODE=0"
-Environment="WHISPER_MODEL=small"
-Environment="MAX_CONCURRENT_JOBS=2"
-Environment="AI_CPU_THREADS=4"
+Environment="WHISPER_MODEL=base"
+Environment="MAX_CONCURRENT_JOBS=1"
+Environment="AI_CPU_THREADS=2"
 Environment="FFMPEG_THREADS=2"
-Environment="MODEL_IDLE_TIMEOUT_SECONDS=900"
+Environment="MODEL_IDLE_TIMEOUT_SECONDS=300"
+Environment="OMP_NUM_THREADS=2"
+Environment="OPENBLAS_NUM_THREADS=2"
+Environment="MKL_NUM_THREADS=2"
+Environment="NUMEXPR_NUM_THREADS=2"
+Environment="OMP_WAIT_POLICY=PASSIVE"
+Environment="KMP_BLOCKTIME=0"
+Environment="MALLOC_ARENA_MAX=2"
 
 ExecStart=/opt/chanteh/venv/bin/python /opt/chanteh/main.py
 Restart=always
@@ -28,9 +35,11 @@ RestartSec=5
 TimeoutStopSec=30
 KillSignal=SIGINT
 
-# Hard Memory & Security Sandboxing (leaves >= 2 GB headroom for OS & CLI subprocesses)
-MemoryHigh=5G
-MemoryMax=6G
+# Hard Memory & CPU Sandboxing (leaves headroom for OS & CLI subprocesses on 4 GB / 2 vCPU)
+MemoryHigh=2800M
+MemoryMax=3400M
+MemorySwapMax=2G
+CPUQuota=180%
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

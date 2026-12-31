@@ -126,11 +126,14 @@ def _find_local_whisper_snapshot(model_name: str) -> Path | None:
 
 
 def get_model():
-    """Load and cache faster-whisper int8 model inside ./models/whisper (8 GB RAM CPU-tuned, local-first)."""
+    """Load and cache faster-whisper int8 model inside ./models/whisper (4 GB RAM CPU-tuned, local-first)."""
     global _model
     if _model is None:
         with _model_lock:
             if _model is None:
+                evict = getattr(model_lifecycle, "evict_others", None)
+                if evict:
+                    evict("whisper")
                 from faster_whisper import WhisperModel
 
                 WHISPER_DIR.mkdir(parents=True, exist_ok=True)
@@ -476,18 +479,28 @@ def export_pdf(
 
     raw_tmp = out_path.with_name(f"{out_path.stem}_raw.pdf")
     story = fitz.Story(html=doc_html, user_css=css, archive=archive)
-    writer = fitz.DocumentWriter(str(raw_tmp))
     mediabox = fitz.paper_rect("a4")
     where = mediabox + (44, 44, -44, -44)
-    more = 1
-    while more:
-        dev = writer.begin_page(mediabox)
-        more, _ = story.place(where)
-        story.draw(dev)
-        writer.end_page()
-    writer.close()
-    del writer
-    del story
+    writer = None
+    dev = None
+    try:
+        with fitz.DocumentWriter(str(raw_tmp)) as writer:
+            more = 1
+            while more:
+                dev = writer.begin_page(mediabox)
+                more, _ = story.place(where)
+                story.draw(dev)
+                writer.end_page()
+                dev = None
+    except Exception:
+        dev = None
+        writer = None
+        raw_tmp.unlink(missing_ok=True)
+        raise
+    finally:
+        dev = None
+        writer = None
+        del story
 
     # Subset embedded fonts & deflate streams so the output PDF stays super lightweight (~20-50 KB!)
     try:
@@ -557,7 +570,7 @@ def _call_transcribe(
     if "condition_on_previous_text" in params:
         kwargs["condition_on_previous_text"] = False
     if "beam_size" in params:
-        kwargs["beam_size"] = 3
+        kwargs["beam_size"] = 1 if settings.ai_cpu_threads <= 2 else 2
     if "no_speech_threshold" in params:
         kwargs["no_speech_threshold"] = 0.6
     if "compression_ratio_threshold" in params:
@@ -749,6 +762,40 @@ async def transcribe_detailed(src: Path, workdir: Path, language: str | None = N
     return result["text"], result["language"], result["ts_text"], result["duration"]
 
 
+def _try_tinyasr_blocking(wav_path: Path, language: str | None) -> dict[str, Any] | None:
+    """Run TinyASR directly on raw 16 kHz mono WAV (skipping GTCRN); return None to fall back to Whisper."""
+    try:
+        from engines import stt_tinyasr
+
+        if not stt_tinyasr.is_available():
+            return None
+        audio = _load_wav_float32(wav_path)
+        if isinstance(audio, str):
+            return None
+        checkpoint()
+        res = stt_tinyasr.transcribe_audio(audio, language=language, beam=2)
+        if res is None:
+            return None
+        segments, detected = res
+        duration = _wav_duration(wav_path)
+        transcript = _transcript(segments, detected, duration)
+        text = transcript["text"]
+        if _looks_repetitive(text):
+            log.info("TinyASR output looked repetitive; falling back to Whisper")
+            return None
+        if not text and getattr(audio, "size", 0) >= 8000:
+            import numpy as np
+
+            rms = float(np.sqrt(np.mean(audio * audio)))
+            if rms >= 0.008:
+                log.info("TinyASR returned empty text on non-silent audio (rms=%.4f); falling back to Whisper", rms)
+                return None
+        return transcript
+    except Exception as exc:
+        log.warning("TinyASR failed (%s); falling back to Whisper", exc)
+        return None
+
+
 async def transcribe_rich(src: Path, workdir: Path, language: str | None = None) -> dict[str, Any]:
     """Rich transcription returning `text`, `language`, `ts_text`, `srt_text`, and `duration`."""
     loop = asyncio.get_running_loop()
@@ -764,4 +811,7 @@ async def transcribe_rich(src: Path, workdir: Path, language: str | None = None)
         except (aiohttp.ClientError, OSError, ValueError, TypeError, OverflowError) as exc:
             # Never log request headers, provider response text or user audio.
             log.info("Groq STT unavailable (%s), using local Whisper", type(exc).__name__)
+    tiny_result = await run_blocking(_try_tinyasr_blocking, wav, language)
+    if tiny_result is not None:
+        return tiny_result
     return await run_blocking(_transcribe_rich_blocking, wav, language)

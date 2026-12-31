@@ -190,25 +190,32 @@ def clean_stale_logs(logs_dir: Path = LOG_DIR, max_age_days: int = 14) -> int:
     return removed
 
 
-async def cleaner_loop(directory: Path = TEMP_DIR, max_age: int = 3600, interval: int = 600) -> None:
+async def cleaner_loop(directory: Path = TEMP_DIR, max_age: int = 3600, interval: int = 300) -> None:
     from database import db
     from utils.model_lifecycle import model_lifecycle
 
+    mem_interval = min(60, max(1, int(interval)))
+    disk_interval = max(1, int(interval))
+    last_disk_sweep = 0.0
     cycle = 0
     while True:
         try:
-            await asyncio.to_thread(clean_once, directory, max_age)
-            await asyncio.to_thread(enforce_disk_watermark, directory)
-            await asyncio.to_thread(model_lifecycle.unload_idle)
-            if cycle % 6 == 0:
-                await asyncio.to_thread(clean_stale_logs, LOG_DIR, 14)
-                pruned = await db.prune_file_cache(
-                    max_age_days=getattr(settings, "file_cache_ttl_days", 30),
-                    max_rows=getattr(settings, "file_cache_max_rows", 20000),
-                )
-                if pruned:
-                    log.info("Pruned %d expired/overflow file_cache DB row(s)", pruned)
-            cycle += 1
+            await asyncio.to_thread(model_lifecycle.evict_if_memory_pressure)
+            now = time.monotonic()
+            if cycle == 0 or (now - last_disk_sweep) >= disk_interval:
+                await asyncio.to_thread(clean_once, directory, max_age)
+                await asyncio.to_thread(enforce_disk_watermark, directory)
+                await asyncio.to_thread(model_lifecycle.unload_idle)
+                if cycle % 6 == 0:
+                    await asyncio.to_thread(clean_stale_logs, LOG_DIR, 14)
+                    pruned = await db.prune_file_cache(
+                        max_age_days=getattr(settings, "file_cache_ttl_days", 30),
+                        max_rows=getattr(settings, "file_cache_max_rows", 20000),
+                    )
+                    if pruned:
+                        log.info("Pruned %d expired/overflow file_cache DB row(s)", pruned)
+                last_disk_sweep = now
+                cycle += 1
         except Exception:
             log.exception("temp cleaner / SSD janitor / idle model sweep failed")
-        await asyncio.sleep(interval)
+        await asyncio.sleep(mem_interval)

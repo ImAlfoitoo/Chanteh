@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import re
-import shutil
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -228,6 +228,36 @@ def _minify_web_code_blocking(src: Path, out: Path) -> tuple[Path, str]:
 
 # ---------- Image Optimization Engine ----------
 
+def _optimize_png_bytes(data: bytes) -> bytes:
+    """Losslessly recompress PNG bytes via native Rust `pyoxipng` (bounded by RAYON_NUM_THREADS)."""
+    if not data:
+        return data
+    try:
+        import oxipng
+
+        opt = oxipng.optimize_from_memory(
+            data,
+            level=3,
+            strip=oxipng.StripChunks.safe(),
+        )
+        return opt if opt and len(opt) < len(data) else data
+    except Exception:
+        return data
+
+
+def _optimize_jpeg_bytes(data: bytes) -> bytes:
+    """Losslessly optimize JPEG Huffman/progressive scans via native C `mozjpeg`."""
+    if not data:
+        return data
+    try:
+        import mozjpeg_lossless_optimization
+
+        opt = mozjpeg_lossless_optimization.optimize(data)
+        return opt if opt and len(opt) < len(data) else data
+    except Exception:
+        return data
+
+
 def _optimize_image_blocking(
     src: Path,
     outdir: Path,
@@ -273,21 +303,22 @@ def _optimize_image_blocking(
 
         if fmt == "png":
             out = outdir / f"{src.stem}_web.png"
-            q_out = outdir / f"{src.stem}_web_q.png"
-            l_out = outdir / f"{src.stem}_web_l.png"
+            q_buf = io.BytesIO()
+            l_buf = io.BytesIO()
             if has_alpha:
                 im_q = im.convert("RGBA").quantize(colors=256, method=Image.Quantize.FASTOCTREE)
-                im_q.save(q_out, "PNG", optimize=True, compress_level=9)
-                im.convert("RGBA").save(l_out, "PNG", optimize=True, compress_level=9)
+                im_q.save(q_buf, "PNG", optimize=True, compress_level=9)
+                im.convert("RGBA").save(l_buf, "PNG", optimize=True, compress_level=9)
             else:
                 im_q = im.convert("RGB").quantize(colors=256)
-                im_q.save(q_out, "PNG", optimize=True, compress_level=9)
-                im.convert("RGB").save(l_out, "PNG", optimize=True, compress_level=9)
-            best = q_out if q_out.stat().st_size <= l_out.stat().st_size else l_out
-            shutil.move(str(best), str(out))
-            q_out.unlink(missing_ok=True)
-            l_out.unlink(missing_ok=True)
-            return out, "PNG بهینه‌شده با حفظ شفافیت و حذف متادیتا", orig_dims, new_dims, "png"
+                im_q.save(q_buf, "PNG", optimize=True, compress_level=9)
+                im.convert("RGB").save(l_buf, "PNG", optimize=True, compress_level=9)
+            q_bytes = q_buf.getvalue()
+            l_bytes = l_buf.getvalue()
+            best_bytes = q_bytes if len(q_bytes) <= len(l_bytes) else l_bytes
+            best_bytes = _optimize_png_bytes(best_bytes)
+            out.write_bytes(best_bytes)
+            return out, "PNG بهینه‌شده (oxipng) با حفظ شفافیت و حذف متادیتا", orig_dims, new_dims, "png"
 
         # Progressive web JPEG
         out = outdir / f"{src.stem}_web.jpg"
@@ -299,8 +330,10 @@ def _optimize_image_blocking(
             rgb = bg
         else:
             rgb = im.convert("RGB")
-        rgb.save(out, "JPEG", quality=q, optimize=True, progressive=True)
-        return out, f"JPEG پیشرونده وب (Progressive {q}% + حذف EXIF)", orig_dims, new_dims, "jpeg"
+        jpg_buf = io.BytesIO()
+        rgb.save(jpg_buf, "JPEG", quality=q, optimize=True, progressive=True)
+        out.write_bytes(_optimize_jpeg_bytes(jpg_buf.getvalue()))
+        return out, f"JPEG پیشرونده وب (MozJPEG {q}% + حذف EXIF)", orig_dims, new_dims, "jpeg"
 
 
 def _zip_single_blocking(src: Path, out: Path) -> Path:

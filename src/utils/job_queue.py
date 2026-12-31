@@ -69,7 +69,7 @@ async def run_cmd(args: list[str], timeout: float = MAX_SUBPROCESS_SECONDS, cwd:
         raise PreviewModeIdle("ui_preview_mode_active")
     checkpoint()
     priority = ({"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt"
-                else {"preexec_fn": _nice_child})
+                else {"start_new_session": True, "preexec_fn": _nice_child})
     spawn = asyncio.create_task(asyncio.create_subprocess_exec(
         *map(str, args), cwd=cwd, stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, **priority,
@@ -102,10 +102,19 @@ async def run_cmd(args: list[str], timeout: float = MAX_SUBPROCESS_SECONDS, cwd:
             except ProcessLookupError:
                 pass
         if io is not None:
-            await asyncio.gather(io, return_exceptions=True)
-            await proc.wait()
+            try:
+                await asyncio.wait_for(asyncio.shield(asyncio.gather(io, return_exceptions=True)), timeout=5)
+            except (TimeoutError, OSError, asyncio.CancelledError):
+                pass
+            try:
+                await asyncio.wait_for(asyncio.shield(proc.wait()), timeout=5)
+            except (TimeoutError, OSError, asyncio.CancelledError):
+                pass
         else:
-            await proc.communicate()
+            try:
+                await asyncio.wait_for(asyncio.shield(proc.communicate()), timeout=5)
+            except (TimeoutError, OSError, asyncio.CancelledError):
+                pass
         if isinstance(exc, TimeoutError):
             raise CommandError(args, -1, "timeout") from exc
         raise

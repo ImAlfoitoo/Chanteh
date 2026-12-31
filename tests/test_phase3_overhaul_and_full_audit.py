@@ -189,11 +189,10 @@ async def test_2_smart_translator_auto_detect_pdf_retranslate_and_limit_bypass(t
 
     # 2. Real PDF document translation (English PDF -> Persian UTF-8 RTL PDF!)
     src_pdf = tmp_path / "sample.pdf"
-    doc = fitz.open()
-    page = doc.new_page()
-    page.insert_text((72, 90), "Chanteh smart PDF document translation test.")
-    doc.save(str(src_pdf))
-    doc.close()
+    with fitz.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 90), "Chanteh smart PDF document translation test.")
+        doc.save(str(src_pdf))
 
     tr_pdf = await tr_s.translate_file(src_pdf, tmp_path / "out_pdf", "auto")
     assert tr_pdf.exists() and tr_pdf.suffix == ".pdf" and tr_pdf.read_bytes().startswith(b"%PDF")
@@ -251,10 +250,14 @@ async def test_4_crypto_live_chart_conversion_and_support_photo_ticket(tmp_path:
     # A. Crypto 7-day chart rendering from real points (480x920 portrait cyber-glass card, zero fabricated points)
     pts = [60000.0, 60800.0, 61200.0, 60500.0, 62100.0, 63400.0, 64250.0]
     chart_png = chart_renderer.render_coin_history_chart_image("BTC", pts, "Binance", tmp_path / "btc7d.png", toman_per_usd=110000.0)
-    assert chart_png.is_file() and Image.open(chart_png).size == (480, 920)
+    assert chart_png.is_file()
+    with Image.open(chart_png) as ch_im:
+        assert ch_im.size == (480, 920)
     for d in (1, 30, 365):
         tf_png = chart_renderer.render_coin_history_chart_image("BTC", pts, "Binance", tmp_path / f"btc_{d}d.png", days=d)
-        assert tf_png.is_file() and Image.open(tf_png).size == (480, 920)
+        assert tf_png.is_file()
+        with Image.open(tf_png) as tf_im:
+            assert tf_im.size == (480, 920)
 
     # Inline cr:chart:BTC and cr:chart:BTC:30 send chart photo when live history succeeds, and honest error when offline
     monkeypatch.setattr(cr_s, "fetch_coin_history", AsyncMock(return_value=(pts, "Binance")))

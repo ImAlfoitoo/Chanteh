@@ -43,9 +43,12 @@ def _get_engine():
     global _engine
     with _lock:
         if _engine is None:
+            model_lifecycle.evict_others("rapidocr")
             from rapidocr_onnxruntime import RapidOCR
+            from core.config import settings
 
-            _engine = RapidOCR()
+            threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
+            _engine = RapidOCR(intra_op_num_threads=threads, inter_op_num_threads=1)
         model_lifecycle.touch("rapidocr")
         return _engine
 

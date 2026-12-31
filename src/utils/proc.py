@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import signal
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,12 @@ def kill_proc_tree(pid: int | None) -> None:
     """Terminate a process and all its child processes safely (Windows & Linux)."""
     if not pid:
         return
+    if os.name != "nt":
+        try:
+            os.killpg(pid, signal.SIGKILL)
+            return
+        except (ProcessLookupError, PermissionError, OSError):
+            pass
     try:
         import psutil
 
@@ -57,10 +64,12 @@ async def run_cmd(
     if getattr(settings, "ui_preview_mode", False):
         raise PreviewModeIdle("ui_preview_mode_active")
     extra: dict = {}
-    if low_priority:
-        if os.name == "nt":
+    if os.name == "nt":
+        if low_priority:
             extra["creationflags"] = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x00004000)
-        else:
+    else:
+        extra["start_new_session"] = True
+        if low_priority:
             extra["preexec_fn"] = _nice_child
     proc = await asyncio.create_subprocess_exec(
         *map(str, args),
@@ -78,7 +87,10 @@ async def run_cmd(
             proc.kill()
         except ProcessLookupError:
             pass
-        await proc.communicate()
+        try:
+            await asyncio.wait_for(asyncio.shield(proc.communicate()), timeout=5)
+        except (asyncio.TimeoutError, OSError, asyncio.CancelledError):
+            pass
         if isinstance(exc, asyncio.CancelledError):
             raise
         raise CommandError(args, -1, "timeout")

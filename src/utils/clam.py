@@ -4,10 +4,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+import weakref
 from pathlib import Path
 from urllib.parse import urlparse
 
 from core.config import CLAMDB_DIR, TOOLS, settings
+from utils.model_lifecycle import model_lifecycle
 from utils.proc import CommandError, run_cmd
 
 log = logging.getLogger("chanteh.clam")
@@ -16,6 +18,19 @@ _update_attempted = False
 _last_update_ts = 0.0
 _UPDATE_RETRY_SECONDS = 3600.0
 _update_lock: asyncio.Lock | None = None
+_scan_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+_scan_lock: asyncio.Semaphore | None = None
+
+
+def _get_scan_lock() -> asyncio.Semaphore:
+    global _scan_lock
+    loop = asyncio.get_running_loop()
+    sem = _scan_locks.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(1)
+        _scan_locks[loop] = sem
+        _scan_lock = sem
+    return sem
 
 
 def db_ready(db_dir: Path = CLAMDB_DIR) -> bool:
@@ -68,13 +83,15 @@ async def scan_file(path: Path, db_dir: Path = CLAMDB_DIR) -> tuple[str, str]:
         return "unavailable", "clamscan not installed"
     if not await ensure_db(db_dir):
         return "unavailable", "virus database missing"
-    try:
-        code, out, _ = await run_cmd([exe, f"--database={db_dir}", "--no-summary",
-                                      "--max-filesize=500M", "--max-scansize=1000M",
-                                      "--alert-exceeds-max=yes", str(path)],
-                                     timeout=600, ok_codes=(0, 1))
-    except CommandError as exc:
-        return "error", str(exc)
+    async with _get_scan_lock():
+        await asyncio.to_thread(model_lifecycle.unload_all)
+        try:
+            code, out, _ = await run_cmd([exe, f"--database={db_dir}", "--no-summary",
+                                          "--max-filesize=100M", "--max-scansize=250M",
+                                          "--alert-exceeds-max=yes", str(path)],
+                                         timeout=600, ok_codes=(0, 1))
+        except CommandError as exc:
+            return "error", str(exc)
     for line in out.strip().splitlines():
         if "FOUND" in line:
             if "Heuristics.Limits.Exceeded" in line:

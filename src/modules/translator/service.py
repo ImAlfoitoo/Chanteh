@@ -442,18 +442,19 @@ def _extract_pdf_paragraphs(src: Path) -> list[str]:
         return paras
 
     # Scanned PDF fallback via local Tesseract OCR
+    tmp_txt = src.with_name(f"{src.stem}_ocr_tmp.txt")
     try:
         from modules.converter import service as conv_s
 
-        tmp_txt = src.with_name(f"{src.stem}_ocr_tmp.txt")
         conv_s._pdf_to_txt(src, tmp_txt)
         if tmp_txt.is_file():
             raw_ocr = tmp_txt.read_text(encoding="utf-8", errors="replace").strip()
-            tmp_txt.unlink(missing_ok=True)
             if raw_ocr:
                 return [p.strip() for p in re.split(r"\n{2,}", raw_ocr) if p.strip()]
     except Exception:
         pass
+    finally:
+        tmp_txt.unlink(missing_ok=True)
     return []
 
 

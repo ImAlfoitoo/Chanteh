@@ -1,4 +1,17 @@
-# Chanteh (@ChantehTools_bot) — CPU-only Linux container (8 GB RAM / 4 CPU profile)
+# Chanteh (@ChantehTools_bot) — CPU-only Linux container (4 GB RAM / 2 vCPU AWS Lightsail profile)
+FROM rust:1-slim-bookworm AS tinyasr-builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        git \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /src
+RUN git clone https://github.com/dkaraush/tinyasr.git \
+    && cd tinyasr \
+    && git checkout c2e03f26 \
+    && cargo rustc --lib --release --features c-api --crate-type cdylib
+
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
@@ -9,10 +22,16 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=7860 \
     HF_HOME=/app/models/hf \
     TESSDATA_DIR=/usr/share/tesseract-ocr/5/tessdata \
-    FFMPEG_THREADS=4 \
-    AI_CPU_THREADS=4 \
-    OMP_NUM_THREADS=4 \
-    OPENBLAS_NUM_THREADS=4
+    FFMPEG_THREADS=2 \
+    AI_CPU_THREADS=2 \
+    OMP_NUM_THREADS=2 \
+    OPENBLAS_NUM_THREADS=2 \
+    MKL_NUM_THREADS=2 \
+    NUMEXPR_NUM_THREADS=2 \
+    MALLOC_ARENA_MAX=2 \
+    WHISPER_MODEL=base \
+    MODEL_IDLE_TIMEOUT_SECONDS=300 \
+    MAX_CONCURRENT_JOBS=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ffmpeg \
@@ -50,11 +69,12 @@ COPY requirements-perf.txt ./
 RUN pip install --no-cache-dir -r requirements-perf.txt
 
 COPY . .
+COPY --from=tinyasr-builder /src/tinyasr/target/release/libtinyasr.so /app/tools/tinyasr/libtinyasr.so
 
 ENV OMP_WAIT_POLICY=PASSIVE \
     KMP_BLOCKTIME=0
 
-RUN mkdir -p logs temp database clamdb models/whisper models/sr models/denoise models/translate models/hf
+RUN mkdir -p logs temp database clamdb models/whisper models/tinyasr models/sr models/denoise models/translate models/hf tools/tinyasr
 
 EXPOSE 7860
 

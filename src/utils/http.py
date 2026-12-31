@@ -245,6 +245,25 @@ async def google_translate_via_aiohttp(text: str, target: str, proxy_url: str | 
     return "".join(parts).strip()
 
 
+async def _google_translate_single_shot(text: str, target: str, proxy_url: str | None) -> str:
+    """Single-shot Google Translate call closing its own session before `asyncio.run()` exits."""
+    endpoint = "https://translate.googleapis.com/translate_a/single"
+    params = {"client": "gtx", "sl": "auto", "tl": target, "dt": "t", "q": text}
+    eff_proxy = None if (not proxy_url or is_local_url(endpoint)) else proxy_url.strip()
+    is_socks = is_socks_proxy(eff_proxy)
+    connector = _build_pooled_connector(eff_proxy if is_socks else None)
+    request_proxy = None if is_socks else eff_proxy
+    timeout = aiohttp.ClientTimeout(total=20, connect=10)
+    async with aiohttp.ClientSession(connector=connector, headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout) as s:
+        async with s.get(endpoint, params=params, proxy=request_proxy) as r:
+            r.raise_for_status()
+            data = await r.json(content_type=None)
+    if not isinstance(data, list) or not data or not isinstance(data[0], list):
+        raise RuntimeError("unexpected translate response")
+    parts = [seg[0] for seg in data[0] if isinstance(seg, list) and seg and seg[0]]
+    return "".join(parts).strip()
+
+
 def google_translate_via_socks_sync(text: str, target: str, proxy_url: str | None) -> str:
-    """Synchronous bridge (for worker threads) calling google_translate_via_aiohttp."""
-    return asyncio.run(google_translate_via_aiohttp(text, target, proxy_url))
+    """Synchronous bridge (for worker threads) calling Google Translate with clean session teardown."""
+    return asyncio.run(_google_translate_single_shot(text, target, proxy_url))

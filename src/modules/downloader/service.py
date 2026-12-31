@@ -321,7 +321,7 @@ def _ydl_options(
         "writeinfojson": False,
         "writesubtitles": False,
         "keepvideo": False,
-        "concurrent_fragment_downloads": 4,
+        "concurrent_fragment_downloads": 2,
         "socket_timeout": 15,
         "retries": 2,
         "fragment_retries": 2,

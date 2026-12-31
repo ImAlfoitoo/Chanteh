@@ -582,8 +582,12 @@ async def test_crypto_frozen_metals_gainers_glass_images_and_converter(tmp_path:
     sample_mood = cr_s.MarketMood(fng_value=24, fng_label="Fear", btc_dominance=57.9, eth_dominance=10.1, total_mcap_usd=2.11e12, mcap_change_24h=1.4)
     ov_img = chart_renderer.render_market_overview_image(sample_quotes, snap, sample_mood, tmp_path / "ov.png")
     q_img = chart_renderer.render_coin_quote_image(sample_quotes[0], tmp_path / "btc.png")
-    assert ov_img.is_file() and Image.open(ov_img).size == (1280, 900)
-    assert q_img.is_file() and Image.open(q_img).size == (920, 430)
+    assert ov_img.is_file()
+    with Image.open(ov_img) as ov_im:
+        assert ov_im.size == (1280, 900)
+    assert q_img.is_file()
+    with Image.open(q_img) as q_im:
+        assert q_im.size == (920, 430)
 
     monkeypatch.setattr(cr_s, "get_market_overview", AsyncMock(return_value=sample_quotes))
     monkeypatch.setattr(cr_s, "get_metals_and_gold", AsyncMock(return_value=snap))

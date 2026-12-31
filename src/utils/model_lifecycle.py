@@ -1,13 +1,15 @@
-"""Centralized idle-timeout AI model lifecycle manager for 8 GB RAM CPU-only Linux VPS.
+"""Centralized idle-timeout & memory-pressure AI model lifecycle manager for 4 GB RAM CPU-only Linux VPS.
 
-Tracks last-used timestamps for Whisper, ONNX Super-Resolution, and sherpa-onnx Noise Cancelling
-sessions so idle models are automatically evicted with gc.collect(), keeping idle RAM near baseline
-and active peak RAM comfortably under 1.5-2 GB.
+Tracks last-used timestamps for Whisper, TinyASR, ONNX Super-Resolution, RapidOCR, CTranslate2,
+and sherpa-onnx Noise Cancelling sessions so models are mutually excluded and evicted under
+idle timeouts or memory pressure with gc.collect() + glibc malloc_trim(0).
 """
 from __future__ import annotations
 
+import ctypes
 import gc
 import logging
+import sys
 import threading
 import time
 from typing import Callable
@@ -15,8 +17,27 @@ from typing import Callable
 log = logging.getLogger("chanteh.model_lifecycle")
 
 
+def _trim_process_memory() -> None:
+    """Collect Python garbage and return freed heap pages to the OS on Linux glibc."""
+    gc.collect()
+    if sys.platform.startswith("linux"):
+        try:
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+        except Exception:
+            pass
+
+
+def _read_memory_usage() -> tuple[float, float]:
+    """Return `(process_rss_mb, system_memory_percent)` via psutil."""
+    import psutil
+
+    rss_mb = psutil.Process().memory_info().rss / (1024 * 1024)
+    sys_pct = float(psutil.virtual_memory().percent)
+    return rss_mb, sys_pct
+
+
 class ModelLifecycleManager:
-    """Thread-safe registry managing idle eviction of heavy local AI models."""
+    """Thread-safe registry managing idle and memory-pressure eviction of heavy local AI models."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -36,12 +57,82 @@ class ModelLifecycleManager:
         with self._lock:
             self._last_used.pop(name, None)
 
+    def _run_unloader(self, name: str, unloader: Callable[[], bool | None]) -> bool:
+        try:
+            res = unloader()
+            return res is not False
+        except Exception as exc:
+            log.warning("Unload failed for model %s: %s", name, exc)
+            return False
+        finally:
+            self.mark_unloaded(name)
+
+    def evict_others(self, keep: str) -> int:
+        """Unload all other registered models except `keep`, reclaiming heap memory."""
+        with self._lock:
+            candidates = [(name, unloader) for name, unloader in self._unloaders.items() if name != keep]
+
+        evicted: list[str] = []
+        for name, unloader in candidates:
+            if self._run_unloader(name, unloader):
+                evicted.append(name)
+
+        if evicted:
+            _trim_process_memory()
+            log.info("Evicted other AI model(s) before loading %s: %s", keep, ", ".join(evicted))
+        return len(evicted)
+
+    def evict_if_memory_pressure(
+        self,
+        rss_mb_limit: float = 1400.0,
+        sys_pct_limit: float = 80.0,
+    ) -> int:
+        """Evict oldest-used loaded models until process RSS & system RAM % drop below thresholds."""
+        try:
+            rss_mb, sys_pct = _read_memory_usage()
+        except Exception as exc:
+            log.debug("Memory pressure check skipped: %s", exc)
+            return 0
+
+        if rss_mb < rss_mb_limit and sys_pct < sys_pct_limit:
+            return 0
+
+        evicted: list[str] = []
+        while rss_mb >= rss_mb_limit or sys_pct >= sys_pct_limit:
+            with self._lock:
+                loaded = [
+                    (ts, name, self._unloaders[name])
+                    for name, ts in self._last_used.items()
+                    if name in self._unloaders
+                ]
+            if not loaded:
+                break
+            loaded.sort(key=lambda item: item[0])
+            _, name, unloader = loaded[0]
+            if self._run_unloader(name, unloader):
+                evicted.append(name)
+                _trim_process_memory()
+            try:
+                rss_mb, sys_pct = _read_memory_usage()
+            except Exception:
+                break
+
+        if evicted:
+            log.warning(
+                "Memory-pressure eviction unloaded %d model(s) (%s); RSS=%.1f MB, sys=%.1f%%",
+                len(evicted),
+                ", ".join(evicted),
+                rss_mb,
+                sys_pct,
+            )
+        return len(evicted)
+
     def unload_idle(self, max_idle_seconds: float | None = None, *, now: float | None = None) -> list[str]:
         """Unload any registered model that has been idle longer than `max_idle_seconds`."""
         if max_idle_seconds is None:
             from core.config import settings
 
-            max_idle_seconds = float(getattr(settings, "model_idle_timeout_seconds", 900))
+            max_idle_seconds = float(getattr(settings, "model_idle_timeout_seconds", 300))
         cutoff = max(1.0, float(max_idle_seconds))
         cur = time.monotonic() if now is None else float(now)
 
@@ -53,22 +144,16 @@ class ModelLifecycleManager:
 
         evicted: list[str] = []
         for name, unloader in candidates:
-            try:
-                res = unloader()
-                if res is not False:
-                    evicted.append(name)
-            except Exception as exc:
-                log.warning("Idle unload failed for model %s: %s", name, exc)
-            finally:
-                self.mark_unloaded(name)
+            if self._run_unloader(name, unloader):
+                evicted.append(name)
 
         if evicted:
-            gc.collect()
+            _trim_process_memory()
             log.info("Auto-unloaded idle AI model(s) to reclaim VPS RAM: %s", ", ".join(evicted))
         return evicted
 
     def unload_all(self) -> list[str]:
-        """Force-unload all registered models cleanly (shutdown / memory pressure)."""
+        """Force-unload all registered models cleanly (shutdown / memory pressure / clamscan)."""
         with self._lock:
             items = list(self._unloaders.items())
             self._last_used.clear()
@@ -81,7 +166,7 @@ class ModelLifecycleManager:
             except Exception as exc:
                 log.warning("Unload failed for model %s: %s", name, exc)
         if evicted:
-            gc.collect()
+            _trim_process_memory()
         return evicted
 
     def active_models(self) -> list[str]:

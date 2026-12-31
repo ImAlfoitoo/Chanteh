@@ -58,14 +58,18 @@ def is_model_loaded() -> bool:
 
 def unload_models() -> bool:
     """Release resident ONNX Super-Resolution session(s) cleanly to reclaim VPS RAM."""
-    evicted = False
-    with _ORT_LOCK:
+    if not _ORT_LOCK.acquire(blocking=False):
+        return False
+    try:
+        evicted = False
         if _ORT_SESSIONS:
             _ORT_SESSIONS.clear()
             evicted = True
             gc.collect()
-    model_lifecycle.mark_unloaded("image_sr")
-    return evicted
+        model_lifecycle.mark_unloaded("image_sr")
+        return evicted
+    finally:
+        _ORT_LOCK.release()
 
 
 model_lifecycle.register("image_sr", unload_models)
@@ -122,15 +126,17 @@ def _get_ort_session(model_path: Path):
             return sess
         if not model_path.is_file():
             return None
-        # Keep at most 1 SR ONNX session resident at once so peak RAM stays comfortably < 500 MB
+        # Keep at most 1 SR ONNX session resident at once and evict other AI models first
         if _ORT_SESSIONS:
             _ORT_SESSIONS.clear()
             gc.collect()
+        model_lifecycle.evict_others("image_sr")
         import onnxruntime as ort
 
         opts = ort.SessionOptions()
         opts.log_severity_level = 3
-        opts.intra_op_num_threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 2)))
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        opts.intra_op_num_threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
         opts.inter_op_num_threads = 1
         opts.enable_mem_pattern = False
         opts.enable_cpu_mem_arena = False
@@ -487,8 +493,8 @@ def _enhance_clarity(rgb: Image.Image, *, mode: str = "enhance") -> tuple[Image.
         used: list[str] = []
         faces_restored = 0
 
-        # Stage 1: Compact 8 GB RAM-safe ONNX super-resolution (realesr-general-x4v3 4.6 MB primary, SPAN/ESPCN fallback)
-        if esr4_path.is_file() and longest <= 1400:
+        # Stage 1: Compact 4 GB RAM-safe ONNX super-resolution (realesr-general-x4v3 4.6 MB primary, SPAN/ESPCN fallback)
+        if esr4_path.is_file() and longest <= 1024:
             s4 = _get_ort_session(esr4_path)
             if s4 is not None:
                 work = _run_rgb_tiled(work, s4, scale=4, tile=192, overlap=16, even_dims=True)

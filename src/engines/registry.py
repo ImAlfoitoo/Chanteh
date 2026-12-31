@@ -5,8 +5,8 @@ import importlib.metadata
 import importlib.util
 from typing import Any
 
-from core.config import DENOISE_DIR, MODELS_DIR, SR_DIR, TESSDATA_DIR, TOOLS, WHISPER_DIR, settings
-from engines import ocr_rapid, translation_ct2
+from core.config import DENOISE_DIR, SR_DIR, TESSDATA_DIR, TOOLS, WHISPER_DIR, settings
+from engines import ocr_rapid, stt_tinyasr, translation_ct2
 
 
 def _pkg_version(name: str) -> str | None:
@@ -36,8 +36,7 @@ def engine_inventory() -> dict[str, dict[str, Any]]:
     ct2_pairs = translation_ct2.available_pairs()
     local_ai_configured = bool((getattr(settings, "local_ai_translate_url", "") or "").strip())
     local_ai_model = (getattr(settings, "local_ai_translate_model", "") or "translategemma:4b").strip()
-    tinyasr_dir = MODELS_DIR / "tinyasr"
-    tinyasr_staged = tinyasr_dir.is_dir() and any(tinyasr_dir.rglob("*.onnx"))
+    tinyasr_status = stt_tinyasr.get_status()
     whisper_snaps = _whisper_snapshots()
     tess_langs = sorted(p.stem for p in TESSDATA_DIR.glob("*.traineddata")) if TESSDATA_DIR.is_dir() else []
     denoise_files = sorted(p.name for p in DENOISE_DIR.glob("*.onnx")) if DENOISE_DIR.is_dir() else []
@@ -71,8 +70,9 @@ def engine_inventory() -> dict[str, dict[str, Any]]:
             "version": _pkg_version("faster-whisper"),
             "staged_models": whisper_snaps,
             "ready": bool(whisper_snaps),
-            "tinyasr_onnx_ready": tinyasr_staged,
+            "tinyasr_onnx_ready": bool(tinyasr_status["ready"]),
         },
+        "tinyasr": tinyasr_status,
         "denoise": {
             "engine": "sherpa-onnx GTCRN / DPDFNet",
             "version": _pkg_version("sherpa-onnx"),

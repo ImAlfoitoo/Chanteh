@@ -123,7 +123,8 @@ async def enhance_audio(src: Path, outdir: Path, preset: str = "studio") -> tupl
     if preset in SPEEDS:
         outdir.mkdir(parents=True, exist_ok=True)
         result = outdir / f'{src.stem}_{preset}.mp3'
-        await run_cmd([tool('ffmpeg'), '-y', '-loglevel', 'error', '-i', str(src), '-map', '0:a:0',
+        threads = str(getattr(settings, "ffmpeg_threads", 2))
+        await run_cmd([tool('ffmpeg'), '-y', '-loglevel', 'error', '-threads', threads, '-i', str(src), '-map', '0:a:0',
                        '-af', f'atempo={SPEEDS[preset]}', '-c:a', 'libmp3lame', '-b:a', '160k', str(result)], timeout=300)
         return result, await run_blocking(inspect_audio, result, preset)
 

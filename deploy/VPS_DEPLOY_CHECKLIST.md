@@ -1,6 +1,6 @@
 # Chanteh (`@ChantehTools_bot`) — Production Linux VPS Deployment Checklist
 
-Target profile: **Ubuntu 22.04 / 24.04 LTS or Debian 12+ (`CPU-only`, `8 GB RAM`, `60 GB SSD`)**.
+Target profile: **Ubuntu 22.04 / 24.04 LTS or Debian 12+ (`CPU-only`, `4 GB RAM`, `2 vCPU` AWS Lightsail)**.
 
 ---
 
@@ -43,9 +43,10 @@ sudo bash deploy/setup_vps.sh /opt/chanteh
 
 What `setup_vps.sh` configures automatically:
 - Installs `ffmpeg`, `p7zip-full`, `libreoffice`, `tesseract-ocr` (`eng` + `fas`), `clamav` / `freshclam`, and `python3-venv`.
-- Creates dedicated non-root system user `chanteh` and canonical portable folders (`database/`, `logs/`, `temp/`, `clamdb/`, `models/`, `tessdata/`).
-- Builds `/opt/chanteh/venv` with `--no-cache-dir` and installs pinned `requirements.txt`.
-- Installs `/etc/systemd/system/chanteh.service` (`MemoryHigh=5G`, `MemoryMax=6G`, `Restart=always`, `UI_PREVIEW_MODE=0`, `WHISPER_MODEL=small`, `MAX_CONCURRENT_JOBS=2`).
+- Disables resident `clamav-daemon` / `clamav-freshclam` so ClamAV runs strictly on-demand without holding ~1.2 GB RAM, and provisions a 2 GB `/swapfile` if missing.
+- Creates dedicated non-root system user `chanteh` and canonical portable folders (`database/`, `logs/`, `temp/`, `clamdb/`, `models/{whisper,tinyasr,denoise,sr,translate,hf}/`, `tools/tinyasr/`, `tessdata/`).
+- Builds `/opt/chanteh/venv` with `--no-cache-dir` and installs pinned `requirements.txt` and `requirements-perf.txt`.
+- Installs `/etc/systemd/system/chanteh.service` (`MemoryHigh=2800M`, `MemoryMax=3400M`, `MemorySwapMax=2G`, `CPUQuota=180%`, `Restart=always`, `UI_PREVIEW_MODE=0`, `WHISPER_MODEL=base`, `MAX_CONCURRENT_JOBS=1`).
 
 ---
 
@@ -58,11 +59,13 @@ ADMIN_ID=YOUR_NUMERIC_TELEGRAM_USER_ID
 SUPPORT_USERNAME=@YourSupportHandle
 PROXY_URL=
 UI_PREVIEW_MODE=0
-WHISPER_MODEL=small
-MODEL_IDLE_TIMEOUT_SECONDS=900
-MAX_CONCURRENT_JOBS=2
-AI_CPU_THREADS=4
+WHISPER_MODEL=base
+MODEL_IDLE_TIMEOUT_SECONDS=300
+MAX_CONCURRENT_JOBS=1
+AI_CPU_THREADS=2
 FFMPEG_THREADS=2
+STORAGE_MAX_TEMP_MB=1024
+STORAGE_MIN_FREE_GB=8
 LIMIT_BYPASS_TTL_SECONDS=45
 LIMIT_BYPASS_CHUNK_MB=45
 LIMIT_BYPASS_MAX_FILE_MB=500
@@ -93,5 +96,5 @@ sudo -u chanteh /opt/chanteh/venv/bin/python -m pytest /opt/chanteh/tests -q
    Confirm every CLI (`ffmpeg`, `7z`, `soffice`, `tesseract`, `clamscan`, `freshclam`) logs a resolved binary path (not `MISSING`) and `ui_preview_mode=False`.
 3. **In-Telegram Smoke Check:**
    - Send `/start` to `@ChantehTools_bot` → verify the `3x2` main menu renders immediately.
-   - Send `/admin` from your `ADMIN_ID` account → verify CPU, RAM (`< 200 MB` idle, `< 1.5–2.0 GB` under load), free SSD (`~50+ GB`), `temp: 0.0 KB (0 فایل)`, and `5/6` or `6/6` local tools ready.
-   - Test 1 real AI flow (e.g., short voice note in «صوت به متن» or photo in «افزایش کیفیت عکس») and confirm automatic temp cleanup + `MODEL_IDLE_TIMEOUT_SECONDS=900` idle RAM reclamation.
+   - Send `/admin` from your `ADMIN_ID` account → verify CPU, RAM (`< 200 MB` idle, `< 1.4 GB` under AI load with auto-eviction), free SSD, `temp: 0.0 KB (0 فایل)`, and `5/6` or `6/6` local tools ready.
+   - Test 1 real AI flow (e.g., short voice note in «صوت به متن» or photo in «افزایش کیفیت عکس») and confirm automatic temp cleanup + `MODEL_IDLE_TIMEOUT_SECONDS=300` idle RAM reclamation.

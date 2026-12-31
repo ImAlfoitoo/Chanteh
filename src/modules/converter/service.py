@@ -10,7 +10,7 @@ import re
 import shutil
 from pathlib import Path
 
-from core.config import TESSDATA_DIR, settings, tool
+from core.config import TESSDATA_DIR, TOOLS, ToolMissing, settings, tool
 from utils.media_probe import normalize_persian, probe_media
 from utils.job_queue import checkpoint, run_blocking, run_cmd
 
@@ -936,10 +936,13 @@ async def _soffice(src: Path, outdir: Path, fmt: str) -> Path:
     global _soffice_lock
     if _soffice_lock is None:
         _soffice_lock = asyncio.Lock()
-    profile = (outdir.parent / "lo_profile").resolve()
-    async with _soffice_lock:
-        await run_cmd([tool("soffice"), f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
-                       "--convert-to", fmt, "--outdir", str(outdir), str(src)], timeout=300)
+    profile = (outdir / "_lo_profile").resolve()
+    try:
+        async with _soffice_lock:
+            await run_cmd([tool("soffice"), f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
+                           "--convert-to", fmt, "--outdir", str(outdir), str(src)], timeout=300)
+    finally:
+        shutil.rmtree(profile, ignore_errors=True)
     ext = fmt.split(":")[0]
     out = outdir / f"{src.stem}.{ext}"
     if not out.exists():
@@ -1197,8 +1200,12 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
         if kind == "video":
             return [await video_frame(src, outdir, img_fmt or "png")]
         if kind in ("word", "text", "sheet", "slides"):
-            pdf_tmp, = await convert("pdf", src, outdir / "_tmp_pdf")
-            return await t(_pdf_to_images, pdf_tmp, outdir, PDF_IMAGE_LIMIT, img_fmt or "png")
+            tmp_pdf_dir = outdir / "_tmp_pdf"
+            try:
+                pdf_tmp, = await convert("pdf", src, tmp_pdf_dir)
+                return await t(_pdf_to_images, pdf_tmp, outdir, PDF_IMAGE_LIMIT, img_fmt or "png")
+            finally:
+                shutil.rmtree(tmp_pdf_dir, ignore_errors=True)
 
     # 8. Individual Audio targets
     elif eff in AUDIO_TARGETS:

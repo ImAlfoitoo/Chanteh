@@ -30,19 +30,26 @@ async def main():
                 rows.append({"check": "actual_speech", "url": url, "bytes": path.stat().st_size, "result": result})
             except Exception as exc:
                 rows.append({"check": "actual_speech", "error_type": type(exc).__name__, "error": str(exc), "traceback": traceback.format_exc()})
-        for url in (
-            "https://cdn.irdanlod.top/S10/Film/2014/I/Interstellar.2014.480p.Farsi.Dubbed.mkv",
-            "https://cdn.uptvs.com/?s=11&f=film/Interstellar_2014_720p_UPTV.co.mp4",
-        ):
-            try:
-                async with http_session(url, settings.proxy_url, headers={"Range": "bytes=0-31", "Accept-Encoding": "identity"}) as (session, proxy):
-                    async with session.get(url, proxy=proxy, timeout=12) as response:
-                        data = await response.content.read(32)
-                        rows.append({"check": "movie_binary_probe", "url": url, "status": response.status,
-                                     "content_type": response.headers.get("Content-Type"), "length": response.headers.get("Content-Length"),
-                                     "range": response.headers.get("Content-Range"), "head_hex": data.hex()})
-            except Exception as exc:
-                rows.append({"check": "movie_binary_probe", "url": url, "error_type": type(exc).__name__, "error": str(exc)})
+        try:
+            from modules.movies import service as movie_service, trailers
+
+            sample_item = movie_service.TitleItem(
+                slug="tt0816692",
+                imdb_id="tt0816692",
+                title_en="Interstellar",
+                title_fa="میان‌ستاره‌ای",
+                kind="فیلم",
+                year="2014",
+            )
+            cands = await trailers.resolve_trailer_links(sample_item)
+            rows.append({
+                "check": "official_trailers_hub",
+                "imdb_id": sample_item.imdb_id,
+                "count": len(cands),
+                "providers": sorted({c.provider for c in cands}),
+            })
+        except Exception as exc:
+            rows.append({"check": "official_trailers_hub", "error_type": type(exc).__name__, "error": str(exc)})
         for query in ("Godot 4.3 Linux x64", "F-Droid Android", "Mindustry 146 Windows x64"):
             try:
                 rows.append({"check": "catalog", "result": await search_software(query)})

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# Chanteh (@ChantehTools_bot) — Idempotent Ubuntu/Debian 8 GB RAM VPS Setup
-# Target: Ubuntu 22.04 / 24.04 LTS or Debian 12+ (CPU-Only, 8 GB RAM, 60 GB SSD)
+# Chanteh (@ChantehTools_bot) — Idempotent Ubuntu/Debian 4 GB RAM / 2 vCPU VPS Setup
+# Target: Ubuntu 22.04 / 24.04 LTS or Debian 12+ (CPU-Only, 4 GB RAM, 2 vCPU Lightsail)
 # Usage:  sudo bash deploy/setup_vps.sh [/opt/chanteh]
 # ==============================================================================
 set -euo pipefail
@@ -31,6 +31,19 @@ apt-get install -y --no-install-recommends \
 # Optional Chromaprint audio fingerprinter (non-fatal if absent in minimal mirrors)
 apt-get install -y --no-install-recommends libchromaprint-tools || true
 
+# Ensure no resident ClamAV daemon consumes ~1.2 GB RAM (bot runs on-demand clamscan only)
+systemctl disable --now clamav-daemon clamav-freshclam 2>/dev/null || true
+
+# Ensure 2 GB swapfile exists for 4 GB RAM spike protection (e.g. ClamAV / LibreOffice)
+if [[ -z "$(swapon --show --noheadings 2>/dev/null || true)" && ! -f /swapfile ]]; then
+    echo "  -> Creating 2 GB swapfile at /swapfile..."
+    (fallocate -l 2G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=2048 status=none)
+    chmod 600 /swapfile
+    mkswap /swapfile >/dev/null
+    swapon /swapfile
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+fi
+
 echo "[2/6] Ensuring dedicated non-root service user '${APP_USER}'..."
 if ! id -u "${APP_USER}" >/dev/null 2>&1; then
     useradd --system --create-home --home-dir "${APP_DIR}" --shell /usr/sbin/nologin "${APP_USER}"
@@ -42,11 +55,14 @@ mkdir -p \
     "${APP_DIR}/logs" \
     "${APP_DIR}/temp" \
     "${APP_DIR}/tools" \
+    "${APP_DIR}/tools/tinyasr" \
     "${APP_DIR}/clamdb" \
     "${APP_DIR}/tessdata" \
     "${APP_DIR}/models/whisper" \
+    "${APP_DIR}/models/tinyasr" \
     "${APP_DIR}/models/denoise" \
     "${APP_DIR}/models/sr" \
+    "${APP_DIR}/models/translate" \
     "${APP_DIR}/models/hf"
 
 if [[ ! -f "${APP_DIR}/.env" && -f "${APP_DIR}/.env.example" ]]; then
@@ -62,6 +78,9 @@ fi
 "${APP_DIR}/venv/bin/pip" install --upgrade --no-cache-dir pip wheel
 if [[ -f "${APP_DIR}/requirements.txt" ]]; then
     "${APP_DIR}/venv/bin/pip" install --no-cache-dir -r "${APP_DIR}/requirements.txt"
+fi
+if [[ -f "${APP_DIR}/requirements-perf.txt" ]]; then
+    "${APP_DIR}/venv/bin/pip" install --no-cache-dir -r "${APP_DIR}/requirements-perf.txt"
 fi
 
 echo "[5/6] Seeding local ClamAV signature database (best-effort) and permissions..."

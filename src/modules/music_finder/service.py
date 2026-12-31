@@ -90,7 +90,7 @@ async def extract_sample(
     """Extract a mono 44.1kHz WAV sample with optional noise-cancelling, voiceover attenuation, or tempo compensation."""
     outdir.mkdir(parents=True, exist_ok=True)
     wav = outdir / filename
-    args = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error"]
+    args = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(getattr(settings, "ffmpeg_threads", 2))]
     if start > 0:
         args += ["-ss", str(start)]
     args += ["-i", str(src), "-t", str(seconds)]
@@ -115,7 +115,7 @@ async def _find_peak_offset(src: Path, workdir: Path, window_sec: int = 12) -> i
     probe_wav = workdir / "_energy_probe.wav"
     try:
         await run_cmd(
-            [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-i", str(src), "-t", "120", "-ac", "1", "-ar", "8000", "-vn", str(probe_wav)],
+            [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(getattr(settings, "ffmpeg_threads", 2)), "-i", str(src), "-t", "120", "-ac", "1", "-ar", "8000", "-vn", str(probe_wav)],
             timeout=30,
         )
         if not probe_wav.exists() or probe_wav.stat().st_size <= 44:
@@ -213,6 +213,19 @@ def _create_shazam(proxy_url: str):
                 def _ensure_client(self):
                     loop = asyncio.get_running_loop()
                     if self._retry_client is None or (self._loop is not loop and not self._closed):
+                        old_client = self._retry_client
+                        old_loop = self._loop
+                        if old_client is not None:
+                            try:
+                                if old_loop is not None and not old_loop.is_closed():
+                                    old_loop.call_soon_threadsafe(lambda c=old_client: old_loop.create_task(c.close()))
+                                else:
+                                    raw_sess = getattr(old_client, "_client", None)
+                                    conn = getattr(raw_sess, "connector", None) if raw_sess is not None else None
+                                    if conn is not None and not conn.closed:
+                                        conn._close()
+                            except Exception:
+                                pass
                         session = aiohttp.ClientSession(connector=build_connector(proxy_url))
                         self._retry_client = RetryClient(
                             client_session=session,
@@ -289,7 +302,7 @@ async def recognize(src: Path, workdir: Path) -> dict | None:
             wav16 = workdir / "sample_16k.wav"
             wav16_clean = workdir / "sample_16k_gtcrn.wav"
             wav44_clean = workdir / "sample_gtcrn_44k.wav"
-            args16 = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error"]
+            args16 = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(getattr(settings, "ffmpeg_threads", 2))]
             if base_off > 0:
                 args16 += ["-ss", str(base_off)]
             args16 += ["-i", str(src), "-t", "12", "-ac", "1", "-ar", "16000", "-vn", str(wav16)]
@@ -298,7 +311,7 @@ async def recognize(src: Path, workdir: Path) -> dict | None:
                 denoised_ok = await asyncio.to_thread(nc_service.denoise_wav_gtcrn_fast, wav16, wav16_clean)
                 if denoised_ok and wav16_clean.exists() and wav16_clean.stat().st_size > 44:
                     await run_cmd(
-                        [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-i", str(wav16_clean), "-ac", "1", "-ar", "44100", str(wav44_clean)],
+                        [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(getattr(settings, "ffmpeg_threads", 2)), "-i", str(wav16_clean), "-ac", "1", "-ar", "44100", str(wav44_clean)],
                         timeout=30,
                     )
                     if wav44_clean.exists() and wav44_clean.stat().st_size > 44:
@@ -753,6 +766,8 @@ async def discover_platform_links(
         done, pending = await asyncio.wait(tasks, timeout=timeout)
         for p in pending:
             p.cancel()
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
         for t in done:
             try:
                 k, url = t.result()

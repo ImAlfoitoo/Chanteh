@@ -386,10 +386,12 @@ async def _connect() -> AsyncIterator[aiosqlite.Connection | _TursoConnection]:
             yield conn
         return
     async with aiosqlite.connect(_path, timeout=15.0) as conn:
-        await conn.execute("PRAGMA journal_mode=WAL")
         await conn.execute("PRAGMA foreign_keys=ON")
         await conn.execute("PRAGMA busy_timeout=5000")
         await conn.execute("PRAGMA synchronous=NORMAL")
+        await conn.execute("PRAGMA cache_size=-4000")
+        await conn.execute("PRAGMA mmap_size=0")
+        await conn.execute("PRAGMA temp_store=MEMORY")
         yield conn
 
 
@@ -405,6 +407,8 @@ async def init_db() -> None:
     if not is_turso_enabled():
         _path.parent.mkdir(parents=True, exist_ok=True)
     async with _connect() as conn:
+        if not is_turso_enabled():
+            await conn.execute("PRAGMA journal_mode=WAL")
         await conn.executescript(SCHEMA)
         await _ensure_column(conn, "users", "default_signature", "TEXT DEFAULT ''")
         await _ensure_column(conn, "users", "referred_by", "INTEGER DEFAULT 0")

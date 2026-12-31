@@ -53,22 +53,28 @@ async def verify(*, send_backup: bool = False) -> dict:
         finally:
             db._path, db._force_local = original_path, original_force
 
-    # This is a deterministic source-selection check, not proof that these fixture URLs are live.
+    # Deterministic Official Trailers Hub title-matching check (zero legacy download providers).
+    from modules.movies import trailers
+
     start = time.perf_counter()
-    sources = [service.MediaSource(
-        url=f"https://dl.{portal}/test-{quality}.mp4", quality=quality, mirror=portal,
-        censorship=mode, audio_tag=service.AUDIO_DUB,
-    ) for portal, mode, qualities in (
-        ("zarfilm.com", "uncensored", ("720p",)),
-        ("digimoviez.com", "uncensored", ("480p", "720p", "1080p")),
-        ("uptvs.com", "censored", ("720p", "1080p")),
-    ) for quality in qualities]
-    chosen = {}
-    for mode in ("uncensored", "censored"):
-        portal, group, _, count, matched = service.select_best_portal_group(sources, censorship_pref=mode)
-        assert matched and all(source.effective_censorship == mode for source in group)
-        chosen[mode] = {"portal": portal, "visible_portals": 1, "alternatives": count-1, "qualities": [s.quality for s in group]}
-    results["source_selection_fixture"] = {"ms": round((time.perf_counter()-start)*1000, 3), "modes": chosen}
+    sample_item = service.TitleItem(
+        slug="tt0816692",
+        imdb_id="tt0816692",
+        title_en="Interstellar",
+        title_fa="میان‌ستاره‌ای",
+        kind="فیلم",
+        year="2014",
+    )
+    accepted = trailers.matches_trailer(sample_item, "Interstellar Official Trailer")
+    rejected_reaction = trailers.matches_trailer(sample_item, "Interstellar Trailer Reaction")
+    rejected_season = trailers.matches_trailer(sample_item, "Interstellar Season 2 Official Trailer")
+    assert accepted and not rejected_reaction and not rejected_season
+    results["trailers_hub_match_fixture"] = {
+        "ms": round((time.perf_counter() - start) * 1000, 3),
+        "accepted_official": accepted,
+        "rejected_reaction": not rejected_reaction,
+        "rejected_wrong_season": not rejected_season,
+    }
 
     start = time.perf_counter()
     queue = QueueManager(1)

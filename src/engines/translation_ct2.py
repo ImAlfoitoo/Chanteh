@@ -95,11 +95,12 @@ def _get_pair_engine(pair: str) -> tuple[Any, Any] | None:
         if cached is not None:
             model_lifecycle.touch("translate_ct2")
             return cached
+        model_lifecycle.evict_others("translate_ct2")
         import ctranslate2
         import sentencepiece as spm
 
         model_dir, sp_path = paths
-        threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 4)))
+        threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
         translator = ctranslate2.Translator(
             str(model_dir),
             device="cpu",

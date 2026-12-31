@@ -4,10 +4,11 @@ Connected official trailer sources (100% free & keyless — zero cookies, zero p
   1. Cinemeta / IMDb trailer metadata (`v3-cinemeta.strem.io`)
   2. IMDb JSON-LD official trailer video (`www.imdb.com/title/tt.../`)
   3. Apple iTunes Store official direct movie trailer preview (`.m4v`/`.mp4`)
-  4. Jikan / MyAnimeList official anime trailer (`api.jikan.moe`)
-  5. AniList GraphQL official anime trailer (`graphql.anilist.co`)
-  6. Kitsu JSON:API official anime trailer (`kitsu.io/api/edge`)
-  7. Official verified YouTube channel search (`yt-dlp` flat search, strictly title/season/episode matched)
+  4. Wikidata SPARQL official trailer IDs (`wdt:P1651` YouTube / `wdt:P4015` Vimeo via IMDb `wdt:P345`)
+  5. Jikan / MyAnimeList official anime trailer (`api.jikan.moe`)
+  6. AniList GraphQL official anime trailer (`graphql.anilist.co`)
+  7. Kitsu JSON:API official anime trailer (`kitsu.io/api/edge`)
+  8. Official verified YouTube channel search (`yt-dlp` flat search, strictly title/season/episode matched)
 """
 from __future__ import annotations
 
@@ -104,6 +105,66 @@ def matches_trailer(item: service.TitleItem, title: str, season: int = 0, episod
 
 def _youtube_url(value: str) -> str:
     return f"https://www.youtube.com/watch?v={value}" if re.fullmatch(r"[\w-]{11}", value) else ""
+
+
+def _vimeo_url(value: str) -> str:
+    return f"https://vimeo.com/{value}" if re.fullmatch(r"\d{5,15}", value) else ""
+
+
+def parse_wikidata_trailer_rows(payload: object, title: str) -> list[TrailerCandidate]:
+    """Parse Wikidata SPARQL JSON bindings into prioritized YouTube/Vimeo official trailer candidates."""
+    bindings = ((payload or {}).get("results") or {}).get("bindings") if isinstance(payload, dict) else None
+    if not isinstance(bindings, list):
+        return []
+    role_yt: list[TrailerCandidate] = []
+    other_yt: list[TrailerCandidate] = []
+    vimeo_cands: list[TrailerCandidate] = []
+    seen: set[str] = set()
+    for row in bindings:
+        if not isinstance(row, dict):
+            continue
+        yt_val = str((row.get("yt") or {}).get("value") or "").strip()
+        yt_role = str((row.get("role") or {}).get("value") or "").strip()
+        if yt_val:
+            yt_url = _youtube_url(yt_val)
+            if yt_url and yt_url not in seen:
+                seen.add(yt_url)
+                cand = TrailerCandidate(yt_url, title, "Wikidata / YouTube")
+                if yt_role.endswith("/Q622550"):
+                    role_yt.append(cand)
+                else:
+                    other_yt.append(cand)
+        vimeo_val = str((row.get("vimeo") or {}).get("value") or "").strip()
+        if vimeo_val:
+            vimeo_url = _vimeo_url(vimeo_val)
+            if vimeo_url and vimeo_url not in seen:
+                seen.add(vimeo_url)
+                vimeo_cands.append(TrailerCandidate(vimeo_url, title, "Wikidata / Vimeo"))
+    return role_yt + other_yt + vimeo_cands
+
+
+async def _wikidata_trailer(item: service.TitleItem, season: int, episode: int) -> list[TrailerCandidate]:
+    """Optional keyless Wikidata SPARQL lookup for official YouTube (`P1651`) / Vimeo (`P4015`) IDs."""
+    imdb_id = (item.imdb_id or "").strip().lower()
+    if season or episode or not re.fullmatch(r"tt\d{6,10}", imdb_id):
+        return []
+    sparql = (
+        "SELECT DISTINCT ?yt ?role ?vimeo WHERE { "
+        f'?item wdt:P345 "{imdb_id}" . '
+        "OPTIONAL { ?item p:P1651 ?st . ?st ps:P1651 ?yt . OPTIONAL { ?st pq:P3831 ?role . } } "
+        "OPTIONAL { ?item wdt:P4015 ?vimeo . } "
+        "} LIMIT 6"
+    )
+    try:
+        data = await service._fetch_json(
+            "https://query.wikidata.org/sparql",
+            params={"query": sparql, "format": "json"},
+            headers={"User-Agent": service.WIKI_USER_AGENT, "Accept": "application/sparql-results+json"},
+            timeout_s=4.0,
+        )
+    except Exception:
+        return []
+    return parse_wikidata_trailer_rows(data, item.title_en or item.title_fa or imdb_id)
 
 
 async def _cinemeta_trailer(item: service.TitleItem, season: int, episode: int) -> list[TrailerCandidate]:
@@ -337,6 +398,7 @@ async def resolve_trailer_links(item: service.TitleItem, *, season: int = 0, epi
         jobs.append(_itunes_trailer(item, season, episode))
         jobs.append(_cinemeta_trailer(item, season, episode))
         jobs.append(_imdb_trailer(item, season, episode))
+        jobs.append(_wikidata_trailer(item, season, episode))
     if (item.kind == "انیمه" or "انیمه" in item.genres) and not episode:
         jobs.extend((_jikan(item, season), _anime(item, season, "AniList"), _anime(item, season, "Kitsu")))
     if not jobs:

@@ -140,11 +140,10 @@ def test_rapidocr_and_zero_fitz_futurewarning_on_pdf_to_word(tmp_path: Path):
     import pymupdf
 
     pdf_path = tmp_path / "doc.pdf"
-    doc = pymupdf.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), "Chanteh clean pymupdf test")
-    doc.save(str(pdf_path))
-    doc.close()
+    with pymupdf.open() as doc:
+        page = doc.new_page()
+        page.insert_text((72, 72), "Chanteh clean pymupdf test")
+        doc.save(str(pdf_path))
 
     out_docx = tmp_path / "doc.docx"
     with warnings.catch_warnings(record=True) as caught:
