@@ -18,6 +18,7 @@ import cv2
 from PIL import Image, ImageStat
 
 ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT))
 
 try:

@@ -7,13 +7,13 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $output = Join-Path ([IO.Path]::GetTempPath()) ('opencode\pages-' + [guid]::NewGuid())
     New-Item -ItemType Directory -Path $output -Force | Out-Null
-    $projects = [ordered]@{ 'website'=$Site; 'website_prices'=$Market; 'miniapp/static'=$Mini }
+    $projects = [ordered]@{ 'web/site'=$Site; 'web/prices'=$Market; 'src/miniapp/static'=$Mini }
     foreach ($source in $projects.Keys) {
         $project = $projects[$source]
         if ($project -notmatch '^[a-z0-9-]+$') { throw 'Invalid Pages project name' }
         $stage = Join-Path $output $project
         Copy-Item $source $stage -Recurse -ErrorAction Stop
-        if ($project -eq $Mini) { Copy-Item website_prices/_worker.js $stage }
+        if ($project -eq $Mini) { Copy-Item web/prices/_worker.js $stage }
     }
     $files = Get-ChildItem $output -Recurse -File -Include *.html,*.css,sitemap.xml,robots.txt,_redirects
     foreach ($file in $files) {

@@ -623,7 +623,11 @@ def _pdf_to_word(src: Path, out: Path) -> Path:
         except Exception:
             pass
     try:
-        from pdf2docx import Converter
+        import warnings
+
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", category=FutureWarning, message=r".*fitz.*")
+            from pdf2docx import Converter
 
         cv = Converter(str(src))
         try:
@@ -862,17 +866,43 @@ def _preprocess_ocr_image(pil_im):
     return Image.fromarray(arr)
 
 
-def ocr_image_to_text(src: Path) -> str:
-    """Extract cleaned Persian + English text from an image using Tesseract LSTM."""
-    import pytesseract
-    from PIL import Image
+def _alnum_count(text: str) -> int:
+    return sum(1 for ch in (text or "") if ch.isalnum())
 
-    os.environ["TESSDATA_PREFIX"] = str(TESSDATA_DIR)
-    pytesseract.pytesseract.tesseract_cmd = tool("tesseract")
-    with Image.open(src) as im:
-        prep = _preprocess_ocr_image(im)
-        text = pytesseract.image_to_string(prep, lang=ocr_lang(), config="--oem 1 --psm 3", timeout=60)
-    return normalize_persian(text)
+
+def ocr_image_to_text(src: Path) -> str:
+    """Extract cleaned Persian + English text using hybrid Tesseract LSTM + RapidOCR ONNX."""
+    from PIL import Image
+    from engines import ocr_rapid
+
+    tess_text = ""
+    try:
+        import pytesseract
+
+        os.environ["TESSDATA_PREFIX"] = str(TESSDATA_DIR)
+        pytesseract.pytesseract.tesseract_cmd = tool("tesseract")
+        with Image.open(src) as im:
+            prep = _preprocess_ocr_image(im)
+            raw = pytesseract.image_to_string(prep, lang=ocr_lang(), config="--oem 1 --psm 3", timeout=60)
+        tess_text = normalize_persian(raw).strip()
+    except Exception:
+        tess_text = ""
+
+    # RapidOCR ONNX excels at screenshots, Latin/UI text, digits, and rotated layouts;
+    # keep Tesseract primary when Persian/Arabic script is cleanly recognized.
+    has_persian = bool(re.search(r"[\u0600-\u06FF]", tess_text))
+    if (not tess_text or (not has_persian and _alnum_count(tess_text) < 24)) and ocr_rapid.is_available():
+        rapid_text, rapid_conf = ocr_rapid.extract_text(src, min_score=0.55)
+        rapid_clean = normalize_persian(rapid_text).strip()
+        if rapid_clean and (
+            not tess_text
+            or (rapid_conf >= 0.72 and _alnum_count(rapid_clean) > _alnum_count(tess_text))
+        ):
+            return rapid_clean
+
+    if not tess_text and not TOOLS.get("tesseract"):
+        raise ToolMissing("tesseract")
+    return tess_text
 
 
 def _image_to_word(src: Path, out: Path) -> Path:

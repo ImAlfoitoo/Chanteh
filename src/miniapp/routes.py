@@ -1,8 +1,9 @@
-"""Shared static shell and explicit section registration (only market is enabled)."""
+"""Shared static shell and section registration (Market + Interactive Tools & Deploy Hub)."""
 from pathlib import Path
 
 from aiohttp import web
 
+from miniapp.tools_api import register_tools_routes
 from modules.crypto.market import register_market_routes
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -30,3 +31,4 @@ def register_miniapp(app: web.Application) -> None:
     app.router.add_get("/miniapp/", index)
     app.router.add_static("/miniapp/assets/", STATIC_DIR, show_index=False)
     register_market_routes(app)
+    register_tools_routes(app)

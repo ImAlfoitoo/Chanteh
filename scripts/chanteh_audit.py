@@ -17,7 +17,13 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-SCAN_DIRS = (ROOT / "core", ROOT / "utils", ROOT / "modules")
+SCAN_DIRS = (
+    ROOT / "src" / "core",
+    ROOT / "src" / "engines",
+    ROOT / "src" / "utils",
+    ROOT / "src" / "modules",
+    ROOT / "src" / "miniapp",
+)
 
 _PAID_RE = re.compile(
     r"OPENAI_API_KEY|ANTHROPIC_API_KEY|GEMINI_API_KEY|ELEVENLABS|SHAZAM_API_KEY|"
@@ -75,12 +81,12 @@ def main(check_temp: bool = True) -> int:
                 continue
             cname = _call_name(node.func)
             if cname in ("KeyboardButton", "InlineKeyboardButton"):
-                if rel != "core/keyboards.py":
+                if rel != "src/core/keyboards.py":
                     for kw in node.keywords:
                         if kw.arg == "style":
                             if not (isinstance(kw.value, ast.Constant) and kw.value.value is None):
                                 style_violations.append(f"{rel}:{node.lineno}")
-            elif cname == "CopyTextButton" and rel != "utils/bot_ui.py":
+            elif cname == "CopyTextButton" and rel != "src/utils/bot_ui.py":
                 raw_copy_hits.append(f"{rel}:{node.lineno}")
             elif cname == "ReplyKeyboardMarkup":
                 ph_kw = next((kw for kw in node.keywords if kw.arg == "input_field_placeholder"), None)

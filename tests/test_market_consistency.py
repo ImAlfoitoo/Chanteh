@@ -110,7 +110,7 @@ def test_browser_and_python_calculators_agree_on_units_and_required_quote_freshn
     node = shutil.which("node")
     if not node:
         pytest.skip("Node is only used for optional browser arithmetic verification")
-    static = Path(__file__).resolve().parents[1] / "miniapp/static"
+    static = Path(__file__).resolve().parents[1] / "src/miniapp/static"
     # Explicit .mjs works across Node releases without changing frontend packaging.
     (tmp_path / "ui.mjs").write_text((static / "ui.js").read_text(encoding="utf-8"), encoding="utf-8")
     module = tmp_path / "converter.mjs"

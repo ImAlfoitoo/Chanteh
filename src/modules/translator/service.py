@@ -1,4 +1,4 @@
-"""Smart text & document (.txt / .docx / .pdf / .srt / .vtt) translator with auto-detect and 4-tier free fallback chain."""
+"""Smart text & document (.txt / .docx / .pdf / .srt / .vtt) translator with auto-detect and 6-tier zero-paid fallback chain (incl. offline CTranslate2 neural en<->fa & optional local open-weight AI / Cocoon)."""
 from __future__ import annotations
 
 import asyncio
@@ -11,10 +11,12 @@ from utils.cache import TTLCache
 from utils.http import google_translate_via_socks_sync, is_socks_proxy
 
 _TRANSLATE_CACHE: TTLCache[tuple[str, str], str] = TTLCache(ttl_seconds=600.0, max_size=256)
+_LAST_ENGINE_BY_KEY: TTLCache[tuple[str, str], str] = TTLCache(ttl_seconds=600.0, max_size=256)
 
 
 def clear_cache() -> None:
     _TRANSLATE_CACHE.clear()
+    _LAST_ENGINE_BY_KEY.clear()
 
 NAME = "translator"
 
@@ -158,49 +160,96 @@ def _mymemory_translate_sub(sub: str, src_guess: str, tgt: str, proxies: dict[st
     return out
 
 
-def _translate_chunk_blocking(chunk: str, target: str) -> str:
+def _ct2_translate_blocking(chunk: str, target: str) -> str | None:
+    """Offline CTranslate2 INT8 + SentencePiece neural translation for Persian <-> English."""
+    src = detect_source_language(chunk)
+    if (src, target) not in (("en", "fa"), ("fa", "en")):
+        return None
+    from engines import translation_ct2
+
+    return translation_ct2.translate_offline(chunk, src, target)
+
+
+def _translate_chunk_with_engine(chunk: str, target: str) -> tuple[str, str]:
     from deep_translator import GoogleTranslator
+    from engines import translation_ct2
+
+    # Tier 0 (optional): Self-hosted open-weight AI (local Ollama TranslateGemma/HY-MT or Telegram Cocoon proxy)
+    local_ai = translation_ct2.translate_local_open_ai(chunk, target)
+    if local_ai:
+        return local_ai, "Open-Weight AI"
 
     proxies = _proxies()
     # Tier 1: deep-translator GoogleTranslator (proxy -> SOCKS -> direct)
     try:
         out = GoogleTranslator(source="auto", target=target, proxies=proxies).translate(chunk)
         if out is not None and out.strip():
-            return out
+            return out, "Google Neural"
     except Exception as exc:
         if is_socks_proxy(settings.proxy_url) and "socks" in str(exc).lower():
             try:
                 out = google_translate_via_socks_sync(chunk, target, settings.proxy_url)
                 if out:
-                    return out
+                    return out, "Google Neural"
             except Exception:
                 pass
         if proxies is not None:
             try:
                 out = GoogleTranslator(source="auto", target=target, proxies=None).translate(chunk)
                 if out is not None and out.strip():
-                    return out
+                    return out, "Google Neural"
             except Exception:
                 pass
 
     # Tier 2: Direct keyless Google GTX endpoint
     gtx = _gtx_translate_blocking(chunk, target, proxies)
     if gtx:
-        return gtx
+        return gtx, "Google GTX"
 
     # Tier 3: Open-source Lingva public endpoint
     lingva = _lingva_translate_blocking(chunk, target, proxies)
     if lingva:
-        return lingva
+        return lingva, "Lingva"
 
-    # Tier 4: MyMemory (<=450 chars per call, explicit source code; never drop a sentence)
+    # Tier 4: Offline local CTranslate2 INT8 neural NMT (en <-> fa, zero network needed!)
+    ct2 = _ct2_translate_blocking(chunk, target)
+    if ct2:
+        return ct2, "CTranslate2 Offline"
+
+    # Tier 5: MyMemory (<=450 chars per call, explicit source code; never drop a sentence)
     src_guess = "fa-IR" if _ARABIC_SCRIPT_RE.search(chunk) else "en-GB"
     tgt = MYMEMORY_CODES.get(target, target)
     if src_guess == tgt:
         src_guess = "en-GB" if tgt != "en-GB" else "fa-IR"
     sub_chunks = chunk_text(chunk, limit=450)
     parts = [_mymemory_translate_sub(sub, src_guess, tgt, proxies) for sub in sub_chunks]
-    return " ".join(parts).strip()
+    return " ".join(parts).strip(), "MyMemory"
+
+
+def _translate_chunk_blocking(chunk: str, target: str) -> str:
+    translated, engine = _translate_chunk_with_engine(chunk, target)
+    _LAST_ENGINE_BY_KEY.set((target, chunk[:120]), engine)
+    return translated
+
+
+def translate_offline_only(text: str, target: str = AUTO_TARGET) -> tuple[str | None, str]:
+    """Direct offline-only CTranslate2 neural translation (en <-> fa) without touching the network."""
+    clean = (text or "").strip()
+    if not clean:
+        return None, "en"
+    eff = resolve_target_language(clean, target)
+    return _ct2_translate_blocking(clean, eff), eff
+
+
+def last_engine_used(text: str, target: str) -> str:
+    """Return the engine label used for a recent translation (best-effort)."""
+    clean = (text or "").strip()
+    if not clean:
+        return "Multi-Tier"
+    eff = resolve_target_language(clean, target)
+    first_chunk = chunk_text(clean.split("\n\n", 1)[0], limit=4500)
+    key = (eff, (first_chunk[0] if first_chunk else clean)[:120])
+    return _LAST_ENGINE_BY_KEY.get(key) or "Multi-Tier"
 
 
 _BATCH_MARKER_RE = re.compile(r"\s*\[\[\s*CH_SEG_(\d+)\s*\]\]\s*")

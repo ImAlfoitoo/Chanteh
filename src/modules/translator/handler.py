@@ -87,12 +87,20 @@ def _result_inline_kb(uid: int, translated: str, eff_target: str, *, original: s
 
 
 def _lang_panel_text(active: str) -> str:
+    from engines import translation_ct2
+
     lbl = service.AUTO_LABEL if active == service.AUTO_TARGET else service.LANGUAGES.get(active, active)
+    offline_note = (
+        "◈ <b>موتور پشتیبان آفلاین:</b> CTranslate2 عصبی (فارسی ↔ انگلیسی) فعال"
+        if translation_ct2.available_pairs()
+        else "◈ <b>موتور ترجمه:</b> زنجیره چندلایهٔ رایگان و بدون محدودیت"
+    )
     return step_card(
         "⚙️",
         "انتخاب زبان مقصد ترجمه",
         [
             f"◈ <b>حالت فعال:</b> <code>{html.escape(lbl)}</code>",
+            offline_note,
             "◉ در حالت «خودکار»، متن فارسی به انگلیسی و سایر زبان‌ها به فارسی ترجمه می‌شوند.",
         ],
         "زبان دلخواه را بزنید یا همین الان متن / فایل (TXT / DOCX / PDF / SRT) بفرستید:",
@@ -210,7 +218,12 @@ async def _translate_text(message, state, source_text, target_setting, uid, stat
         if state is not None:
             await state.update_data(last_source_text=source_text, last_eff_target=eff_target)
         lang_fa = service.LANGUAGES.get(eff_target, eff_target)
-        body = step_card("🌐", f"ترجمه به {html.escape(lang_fa)}", [html.escape(translated)])
+        engine_used = service.last_engine_used(source_text, eff_target)
+        body = step_card(
+            "🌐",
+            f"ترجمه به {html.escape(lang_fa)}",
+            [html.escape(translated), f"<i>⚡ موتور: {html.escape(engine_used)}</i>"],
+        )
         signed = with_signature(body)
         await status.advance(3)
 

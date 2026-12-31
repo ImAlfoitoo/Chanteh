@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock
 import pytest
 from aiogram.types import Message, Update
 
-from core.config import BASE_DIR
+from core.config import BASE_DIR, SRC_DIR
 from core.middlewares import ErrorMiddleware
 from core.sections import all_module_names
 from database import db
@@ -51,7 +51,7 @@ async def test_1_sqlite_per_connection_pragmas_and_cascade(tmp_path: Path):
 
 
 def test_2_all_20_module_services_strictly_ui_agnostic():
-    modules_root = BASE_DIR / "modules"
+    modules_root = SRC_DIR / "modules"
     names = all_module_names()
     assert len(names) == 20 and {"sticker_maker", "website_host"} <= set(names)
     assert "gift" not in names

@@ -13,7 +13,8 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-BASE_DIR = Path(__file__).resolve().parent.parent
+SRC_DIR = Path(__file__).resolve().parent.parent
+BASE_DIR = SRC_DIR.parent
 load_dotenv(BASE_DIR / ".env")
 
 
@@ -32,7 +33,7 @@ LOG_DIR = _resolve_dir("LOG_DIR", BASE_DIR / "logs")
 TEMP_DIR = _resolve_dir("TEMP_DIR", BASE_DIR / "temp")
 DOCS_DIR = BASE_DIR / "docs"
 TOOLS_DIR = _resolve_dir("TOOLS_DIR", BASE_DIR / "tools")
-EMOJI_FILE = BASE_DIR / "core" / "custom_emojis.json"
+EMOJI_FILE = SRC_DIR / "core" / "custom_emojis.json"
 TESSDATA_DIR = _resolve_dir("TESSDATA_DIR", BASE_DIR / "tessdata")
 CLAMDB_DIR = _resolve_dir("CLAMDB_DIR", BASE_DIR / "clamdb")
 MODELS_DIR = _resolve_dir("MODELS_DIR", BASE_DIR / "models")
@@ -40,6 +41,8 @@ HF_DIR = MODELS_DIR / "hf"
 WHISPER_DIR = MODELS_DIR / "whisper"
 SR_DIR = MODELS_DIR / "sr"
 DENOISE_DIR = MODELS_DIR / "denoise"
+TRANSLATE_DIR = MODELS_DIR / "translate"
+TINYASR_DIR = MODELS_DIR / "tinyasr"
 BOT_SIGNATURE = "📥 @ChantehTools_bot"
 
 _IS_WIN = os.name == "nt"
@@ -196,6 +199,12 @@ class Settings:
     github_token: str = field(default="", repr=False)
     github_username: str = ""
     github_pages_repo: str = ""
+    cloudflare_api_token: str = field(default="", repr=False)
+    cloudflare_account_id: str = ""
+    cloudflare_pages_project: str = ""
+    local_ai_translate_url: str = ""
+    local_ai_translate_model: str = "translategemma:4b"
+    local_ai_translate_token: str = field(default="", repr=False)
     storage_max_temp_mb: int = 2048
     storage_max_disk_percent: float = 80.0
     storage_min_free_gb: float = 10.0
@@ -292,6 +301,12 @@ def load_settings() -> Settings:
         github_token=(os.getenv("GITHUB_TOKEN") or "").strip(),
         github_username=(os.getenv("GITHUB_USERNAME") or "").strip(),
         github_pages_repo=(os.getenv("GITHUB_PAGES_REPO") or "").strip(),
+        cloudflare_api_token=(os.getenv("CLOUDFLARE_API_TOKEN") or "").strip(),
+        cloudflare_account_id=(os.getenv("CLOUDFLARE_ACCOUNT_ID") or "").strip(),
+        cloudflare_pages_project=(os.getenv("CLOUDFLARE_PAGES_PROJECT") or "").strip(),
+        local_ai_translate_url=(os.getenv("LOCAL_AI_TRANSLATE_URL") or "").strip(),
+        local_ai_translate_model=(os.getenv("LOCAL_AI_TRANSLATE_MODEL") or "translategemma:4b").strip(),
+        local_ai_translate_token=(os.getenv("LOCAL_AI_TRANSLATE_TOKEN") or "").strip(),
         storage_max_temp_mb=max(128, min(32768, _int(os.getenv("STORAGE_MAX_TEMP_MB"), 2048))),
         storage_max_disk_percent=max(50.0, min(95.0, float(os.getenv("STORAGE_MAX_DISK_PERCENT") or 80.0))),
         storage_min_free_gb=max(1.0, min(100.0, float(os.getenv("STORAGE_MIN_FREE_GB") or 10.0))),

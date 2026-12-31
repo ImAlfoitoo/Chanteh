@@ -110,9 +110,14 @@ async def test_8gb_ram_offline_models_staged_compact_and_prune_heavy_weights():
     assert vt_s._find_local_whisper_snapshot("small") is not None
     assert vt_s._find_local_whisper_snapshot("base") is not None
 
-    # Total offline models footprint comfortably under 700 MB (60 GB VPS ready)
+    # Offline CTranslate2 neural translation packs (en<->fa) staged compactly without PyTorch
+    from engines import translation_ct2
+
+    assert set(translation_ct2.available_pairs()) >= {"en_fa", "fa_en"}
+
+    # Total offline models footprint comfortably under 1 GB (60 GB VPS ready)
     total_bytes = sum(p.stat().st_size for p in (config.BASE_DIR / "models").rglob("*") if p.is_file())
-    assert total_bytes < 700 * 1024 * 1024
+    assert total_bytes < 1024 * 1024 * 1024
 
 
 async def test_stt_persian_english_prompts_and_ui_preview_mode_guard(tmp_path: Path, monkeypatch):

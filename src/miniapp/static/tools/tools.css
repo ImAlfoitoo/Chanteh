@@ -1,0 +1,38 @@
+.tab-bar{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:20px;padding:6px;background:rgba(14,37,34,.72);border:1px solid var(--line);border-radius:18px}
+.tab-btn{min-height:44px;border-radius:13px;border:1px solid transparent;background:transparent;color:var(--muted);font-size:13px;font-weight:600;transition:background .18s ease,color .18s ease,border-color .18s ease}
+.tab-btn:hover{color:var(--ink);background:rgba(184,238,163,.08)}
+.tab-btn.is-active{color:#062118;background:linear-gradient(135deg,var(--light-green),var(--green));border-color:rgba(255,255,255,.25);box-shadow:0 8px 20px rgba(56,217,150,.22)}
+.tools-stack{display:grid;gap:18px}
+.tools-grid-2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.field-stack{display:grid;gap:10px}
+.field-row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+.field-row > *{flex:1 1 160px}
+.tools-textarea{width:100%;min-height:110px;resize:vertical;color:var(--ink);background:#0e2119;border:1px solid #49604e;border-radius:14px;padding:12px 14px;font:inherit;line-height:1.7}
+.tools-textarea:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.primary-btn{background:linear-gradient(135deg,rgba(56,217,150,.22),rgba(184,238,163,.16));border-color:rgba(184,238,163,.45);color:var(--light-green);font-weight:700}
+.primary-btn:hover{background:linear-gradient(135deg,rgba(56,217,150,.32),rgba(184,238,163,.24))}
+.toggle-pill{display:inline-flex;align-items:center;gap:8px;font-size:12px;color:var(--muted);padding:6px 10px;border:1px solid var(--line);border-radius:12px;background:rgba(255,255,255,.03)}
+.toggle-pill input{width:18px;height:18px;min-height:18px;accent-color:var(--green)}
+.result-box{margin-top:12px;padding:14px;border-radius:14px;background:rgba(7,23,18,.78);border:1px solid var(--line);display:grid;gap:10px}
+.result-text{white-space:pre-wrap;word-break:break-word;font-size:14px;line-height:1.85}
+.meta-row{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;font-size:11px;color:var(--muted)}
+.pill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:999px;font-size:11px;border:1px solid var(--line);background:rgba(255,255,255,.04);color:var(--light-green)}
+.pill-warn{color:var(--gold);border-color:rgba(245,204,69,.35);background:rgba(245,204,69,.08)}
+.qr-preview{display:grid;place-items:center;gap:10px;padding:16px;border-radius:16px;background:rgba(255,255,255,.04);border:1px dashed var(--line)}
+.qr-preview img{width:200px;height:200px;border-radius:14px;background:#fff;padding:8px}
+.catalog-groups{display:grid;gap:16px}
+.catalog-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.tool-card-item{display:grid;gap:6px;padding:14px;border-radius:16px;background:rgba(9,27,23,.65);border:1px solid var(--line);transition:border-color .16s ease,transform .16s ease}
+.tool-card-item:hover{border-color:rgba(184,238,163,.45);transform:translateY(-1px)}
+.tool-card-item strong{font-size:13px;color:var(--ink)}
+.tool-card-item span{font-size:12px;color:var(--muted);line-height:1.65}
+.engine-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:12px}
+.engine-card{padding:14px;border-radius:16px;background:rgba(9,27,23,.7);border:1px solid var(--line);display:grid;gap:6px}
+.engine-card-head{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.engine-card p{font-size:12px;color:var(--muted)}
+.platform-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:14px}
+.platform-card{padding:16px;border-radius:18px;background:rgba(9,27,23,.72);border:1px solid var(--line);display:grid;gap:10px;align-content:start}
+.platform-card p{font-size:12.5px;color:var(--muted);line-height:1.75}
+.perm-list{display:flex;flex-wrap:wrap;gap:6px}
+.cta-link{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:44px;padding:10px 16px;border-radius:14px;background:linear-gradient(135deg,var(--light-green),var(--green));color:#062118;font-weight:700;font-size:13px}
+@media(max-width:720px){.tools-grid-2{grid-template-columns:1fr}.tab-btn{font-size:12px;padding:6px 8px}}

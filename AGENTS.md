@@ -5,7 +5,7 @@ Use `.agent/skills/chanteh-project/SKILL.md` for product details and `.agent/rul
 ## Scope and architecture
 - Change only the files and UI explicitly requested. Respect narrower allowlists. Deploy only with explicit permission.
 - `@ChantehTools_bot` uses Python 3.12, aiogram 3.34.0 and SQLite WAL with optional Turso/Hrana. Use only free, keyless or local open-source backends.
-- Keep Telegram updates, FSM, keyboards and replies in `modules/<name>/handler.py` and reusable logic in `service.py`. Resolve paths from `core/config.py`’s `BASE_DIR`.
+- Keep Telegram updates, FSM, keyboards and replies in `src/modules/<name>/handler.py`, reusable logic in `service.py`, and AI/OCR engine adapters in `src/engines/`. Resolve paths from `src/core/config.py`’s `BASE_DIR` and `SRC_DIR`.
 
 ## Product map
 - `/start` has four sections in a 2×2 grid. Tools has ten top-level entries. Groups use `ch` or `ch <query>`. Crypto quotes and charts require real data.
@@ -26,4 +26,4 @@ Use `.agent/skills/chanteh-project/SKILL.md` for product details and `.agent/rul
 - Never run Windows `venv` Python and Docker `chanteh-bot` concurrently on one token. Never change Windows Wi-Fi or Windscribe settings.
 
 ## Verification
-Before reporting implementation work, run `.\venv\Scripts\python.exe scripts/chanteh_audit.py` and targeted `pytest -q`. Report exact results. Require `hollow=0, style_err=0, paid=0, temp_stray=0` and zero paid-API references in `core/`, `utils/` and `modules/`. The unified skill includes the full suite command.
+Before reporting implementation work, run `.\venv\Scripts\python.exe scripts/chanteh_audit.py` and targeted `pytest -q`. Report exact results. Require `hollow=0, style_err=0, paid=0, temp_stray=0` and zero paid-API references across `src/`. The unified skill includes the full suite command.

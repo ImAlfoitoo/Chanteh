@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#091b17">
+  <title>بازار زنده، مترجم و ابزارهای هوشمند | مینی‌اپ چنته</title>
+  <meta name="google-site-verification" content="UTGBqmJlydfAkB6RQsADZEDVHt4OrmBPnIkXbsAbg2g">
+  <meta name="description" content="در مینی‌اپ تلگرام چنته، نرخ دلار، تتر و طلا را ببینید، متن را آنلاین یا آفلاین ترجمه کنید، کد QR بسازید و وضعیت موتورها و راهنمای دیپلوی کلودفلر را بررسی کنید.">
+  <link rel="canonical" href="https://chanteh-miniapp.pages.dev/">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="fa_IR">
+  <meta property="og:url" content="https://chanteh-miniapp.pages.dev/">
+  <meta property="og:title" content="مینی‌اپ چنته | بازار، ابزارهای هوشمند و دیپلوی">
+  <meta property="og:description" content="نرخ‌های بازار ایران، مترجم عصبی، سازنده QR، کاتالوگ ۲۰ ابزار چنته و راهنمای دیپلوی Cloudflare و GitHub.">
+  <meta name="twitter:card" content="summary">
+  <link rel="icon" href="/miniapp/assets/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="/miniapp/assets/fonts/Vazirmatn.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/miniapp/assets/styles.css">
+  <link rel="stylesheet" href="/miniapp/assets/market/market.css">
+  <link rel="stylesheet" href="/miniapp/assets/tools/tools.css">
+  <meta property="og:image" content="https://chanteh-prices.pages.dev/assets/chanteh-logo.jpg">
+  <script type="application/ld+json">
+  {"@context":"https://schema.org","@type":"WebApplication","name":"مینی‌اپ چنته","url":"https://chanteh-miniapp.pages.dev/","inLanguage":"fa-IR","applicationCategory":"UtilitiesApplication","operatingSystem":"Web","description":"قیمت دلار، تتر، طلا و سکه، مترجم عصبی، سازنده QR و مرکز ابزارهای ربات چنته."}
+  </script>
+  <script src="/miniapp/assets/vendor/chart.umd.js" defer></script>
+  <script src="/miniapp/assets/app.js" type="module"></script>
+</head>
+<body id="top">
+  <div class="app-shell">
+    <header class="app-header">
+      <a class="brand" href="#top" aria-label="مینی‌اپ چنته">
+        <span class="brand-mark" aria-hidden="true">چ</span>
+        <span>چنته <span class="brand-divider">/</span> <span class="muted" id="brand-section">بازار و ابزارها</span></span>
+      </a>
+      <nav aria-label="سایت‌های چنته">
+        <a href="https://chanteh.pages.dev/">خانهٔ چنته</a>
+        <a href="https://chanteh-prices.pages.dev/">همهٔ قیمت‌ها</a>
+      </nav>
+    </header>
+
+    <nav class="tab-bar" role="tablist" aria-label="بخش‌های مینی‌اپ چنته">
+      <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="market">💹 بازار زنده</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="tools">🧰 ابزارهای سریع</button>
+      <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="deploy">☁️ دیپلوی و موتورها</button>
+    </nav>
+
+    <main aria-label="محتوای مینی‌اپ چنته">
+      <section class="tab-pane" id="pane-market" role="tabpanel">
+        <section class="market-intro">
+          <h1>قیمت ارز و طلا و حسابگر تومان</h1>
+          <p>نرخ دلار آزاد، تتر، طلای ۱۸ عیار و سکه امامی را به تومان ببینید، مبلغ را تبدیل کنید یا نمودار رمزارزها را بررسی کنید.</p>
+        </section>
+        <div id="app"><p class="initial-message" role="status">در حال آماده‌سازی بازار…</p></div>
+      </section>
+
+      <section class="tab-pane" id="pane-tools" role="tabpanel" hidden>
+        <div id="tools-root"><p class="initial-message" role="status">در حال آماده‌سازی ابزارهای چنته…</p></div>
+      </section>
+
+      <section class="tab-pane" id="pane-deploy" role="tabpanel" hidden>
+        <div id="deploy-root"><p class="initial-message" role="status">در حال دریافت وضعیت موتورها و راهنمای دیپلوی…</p></div>
+      </section>
+    </main>
+
+    <noscript><p class="notice">برای استفاده از بازار و ابزارهای چنته، اجرای جاوااسکریپت را در مرورگر فعال کنید.</p></noscript>
+    <footer class="app-footer">
+      <details><summary>چطور تتر را به تومان تبدیل کنم؟</summary>
+        <h2>محاسبهٔ ارزش تتر با حسابگر چنته</h2>
+        <p>در حسابگر، مبدأ را تتر و مقصد را تومان بگذارید و مقدار تتر را وارد کنید. برای مقایسه با دلار آزاد، همان مقدار را این بار با مبدأ دلار محاسبه کنید. نرخ خرید و فروش صرافی و کارمزد می‌تواند مبلغ نهایی را تغییر دهد.</p>
+        <a href="https://chanteh-prices.pages.dev/articles/dollar-tether">تفاوت قیمت دلار و تتر</a>
+      </details>
+      قیمت‌ها برای آگاهی شماست. ابزارهای سنگین فایل و ویدیو مستقیماً در ربات <a href="https://t.me/ChantehTools_bot">@ChantehTools_bot</a> پردازش می‌شوند.
+    </footer>
+  </div>
+</body>
+</html>

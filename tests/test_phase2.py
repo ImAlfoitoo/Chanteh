@@ -53,7 +53,7 @@ def test_tools_menu_two_columns_all_tools():
 @pytest.mark.parametrize("name", list(keyboards.TOOL_LABELS) + list(keyboards.EXTRA_MODULE_ROUTERS))
 def test_module_files_and_router(name):
     for f in ("handler.py", "service.py"):
-        assert os.path.exists(os.path.join("modules", name, f))
+        assert os.path.exists(os.path.join("src", "modules", name, f))
     mod = importlib.import_module(f"modules.{name}.handler")
     assert mod.router.name == name
 

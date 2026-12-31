@@ -5,8 +5,13 @@ import asyncio
 import importlib
 import json
 import os
+from pathlib import Path
 import socket
 import sys
+
+_SRC_DIR = str(Path(__file__).resolve().parent / "src")
+if _SRC_DIR not in sys.path:
+    sys.path.insert(0, _SRC_DIR)
 
 if sys.platform != "win32":
     try:
@@ -92,6 +97,7 @@ def build_session() -> AiohttpSession:
 
 
 async def _health_handler(_request: web.Request) -> web.Response:
+    from engines.registry import engine_inventory
     from utils.queue_manager import get_manager
     try:
         async with asyncio.timeout(1.0):
@@ -99,6 +105,7 @@ async def _health_handler(_request: web.Request) -> web.Response:
     except Exception:
         db_ready = False
     queue = get_manager()
+    inv = engine_inventory()
     return web.json_response(
         {
             "status": "ok" if db_ready else "degraded",
@@ -107,6 +114,12 @@ async def _health_handler(_request: web.Request) -> web.Response:
             "ui_preview_mode": settings.ui_preview_mode,
             "uvloop": _UVLOOP_ACTIVE,
             "orjson": _ORJSON_ACTIVE,
+            "engines": {
+                "translate_offline_pairs": inv["translation"]["offline_pairs"],
+                "rapidocr": inv["ocr"]["rapidocr_ready"],
+                "whisper_models": inv["stt"]["staged_models"],
+                "yt_dlp": inv["downloader"]["yt_dlp_version"],
+            },
             "queue": {"active": queue.active_jobs, "waiting": queue.waiting_jobs, "limit": queue.limit},
         }, status=200 if db_ready else 503,
     )

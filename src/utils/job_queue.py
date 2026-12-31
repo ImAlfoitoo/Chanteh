@@ -32,6 +32,7 @@ EDIT_INTERVAL = 1.5
 _STATUS_TIMEOUT = 2.0
 _DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 _STAGES = ("۱/۳ دریافت", "۲/۳ پردازش", "۳/۳ ارسال")
+_STAGE_BARS = ("▰▱▱", "▰▰▱", "▰▰▰")
 _NOTICES = ("درخواست شما دریافت شد.", "در حال پردازش درخواست شما…", "آماده‌سازی و ارسال نتیجه…")
 _current: ContextVar[Job | None] = ContextVar("heavy_job", default=None)
 
@@ -190,7 +191,7 @@ class Job(QueueProgress):
                 return
         self._last_detail = self._loop.time() if detail else -float("inf")
         self._stage = number
-        lines = [f"<b>{_STAGES[number - 1]}</b>", _NOTICES[number - 1]]
+        lines = [f"<b>{_STAGES[number - 1]}</b>  {_STAGE_BARS[number - 1]}", _NOTICES[number - 1]]
         if detail:
             lines.append(detail)
         self._update(step_card("⏳", self.title, lines))

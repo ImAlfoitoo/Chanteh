@@ -3,6 +3,7 @@ FROM python:3.12-slim-bookworm
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONUTF8=1 \
+    PYTHONPATH=/app/src:/app \
     PIP_NO_CACHE_DIR=1 \
     DEBIAN_FRONTEND=noninteractive \
     PORT=7860 \
@@ -53,7 +54,7 @@ COPY . .
 ENV OMP_WAIT_POLICY=PASSIVE \
     KMP_BLOCKTIME=0
 
-RUN mkdir -p logs temp database clamdb models/whisper models/sr models/denoise models/hf
+RUN mkdir -p logs temp database clamdb models/whisper models/sr models/denoise models/translate models/hf
 
 EXPOSE 7860
 

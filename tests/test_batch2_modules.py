@@ -345,6 +345,7 @@ async def test_translator_proxy_and_fallback(monkeypatch):
     monkeypatch.setattr(deep_translator, "GoogleTranslator", BrokenGoogle)
     monkeypatch.setattr(tr_s, "_gtx_translate_blocking", lambda *a, **k: None)
     monkeypatch.setattr(tr_s, "_lingva_translate_blocking", lambda *a, **k: None)
+    monkeypatch.setattr(tr_s, "_ct2_translate_blocking", lambda *a, **k: None)
     assert await tr_s.translate_text("hello", "fa") == "MM:hello"
 
 
