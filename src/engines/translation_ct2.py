@@ -1,6 +1,7 @@
-"""Offline CTranslate2 + SentencePiece neural translation (en<->fa) & optional self-hosted open-weight AI client.
+"""Offline CTranslate2 + SentencePiece neural translation (Argos en<->fa + optional NLLB-200 CT2 INT8)
+& optional self-hosted open-weight AI client.
 
-Zero PyTorch bloat: runs quantized OpenNMT/Argos CTranslate2 models directly on CPU via
+Zero PyTorch bloat: runs quantized OpenNMT/Argos or NLLB-200 distilled CT2 INT8 models directly on CPU via
 ``ctranslate2`` + ``sentencepiece``, plus optional local Ollama / llama.cpp / Telegram Cocoon
 self-hosted proxy endpoints configured by the operator.
 """
@@ -21,10 +22,20 @@ log = logging.getLogger("chanteh.engines.translation")
 
 TRANSLATE_DIR = MODELS_DIR / "translate"
 _SUPPORTED_PAIRS = ("en_fa", "fa_en")
+_FLORES_CODES = {
+    "fa": "pes_Arab",
+    "en": "eng_Latn",
+    "ar": "arb_Arab",
+    "tr": "tur_Latn",
+    "de": "deu_Latn",
+    "fr": "fra_Latn",
+    "ru": "rus_Cyrl",
+    "es": "spa_Latn",
+}
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?؟؛])\s+")
 
 _lock = threading.RLock()
-_loaded: dict[str, tuple[Any, Any]] = {}  # pair -> (ctranslate2.Translator, spm.SentencePieceProcessor)
+_loaded: dict[str, tuple[Any, Any]] = {}  # key ("en_fa" | "fa_en" | "nllb") -> (Translator, SentencePieceProcessor)
 
 _LANG_NAMES_EN = {
     "fa": "Persian (Farsi)",
@@ -36,6 +47,24 @@ _LANG_NAMES_EN = {
     "ru": "Russian",
     "es": "Spanish",
 }
+
+
+def _find_nllb_paths() -> tuple[Path, Path] | None:
+    """Locate optional NLLB-200 CT2 INT8 model (``model.bin`` + ``sentencepiece.bpe.model``)."""
+    roots = (TRANSLATE_DIR / "nllb", TRANSLATE_DIR / "nllb-200", TRANSLATE_DIR)
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for model_bin in root.rglob("model.bin"):
+            model_dir = model_bin.parent
+            for sp_path in (
+                model_dir / "sentencepiece.bpe.model",
+                model_dir.parent / "sentencepiece.bpe.model",
+                root / "sentencepiece.bpe.model",
+            ):
+                if sp_path.is_file():
+                    return model_dir, sp_path
+    return None
 
 
 def _find_pair_paths(pair: str) -> tuple[Path, Path] | None:
@@ -56,11 +85,26 @@ def _find_pair_paths(pair: str) -> tuple[Path, Path] | None:
     return None
 
 
+def _has_ct2_deps() -> bool:
+    return bool(importlib.util.find_spec("ctranslate2") and importlib.util.find_spec("sentencepiece"))
+
+
+def is_nllb_available() -> bool:
+    """Return True when optional NLLB-200 CT2 INT8 (8-language FLORES-200) is staged locally."""
+    return _has_ct2_deps() and _find_nllb_paths() is not None
+
+
 def available_pairs() -> list[str]:
     """Return offline CTranslate2 language pairs currently staged on disk."""
-    if not (importlib.util.find_spec("ctranslate2") and importlib.util.find_spec("sentencepiece")):
+    if not _has_ct2_deps():
         return []
-    return [pair for pair in _SUPPORTED_PAIRS if _find_pair_paths(pair) is not None]
+    pairs = {pair for pair in _SUPPORTED_PAIRS if _find_pair_paths(pair) is not None}
+    if _find_nllb_paths() is not None:
+        for s in _FLORES_CODES:
+            for t in _FLORES_CODES:
+                if s != t:
+                    pairs.add(f"{s}_{t}")
+    return sorted(pairs)
 
 
 def is_available(src: str = "en", dst: str = "fa") -> bool:
@@ -86,32 +130,48 @@ def unload_models() -> bool:
 model_lifecycle.register("translate_ct2", unload_models)
 
 
+def _load_translator(key: str, model_dir: Path, sp_path: Path) -> tuple[Any, Any]:
+    """Load one CT2 translator slot, evicting any idle previous direction/pair first."""
+    cached = _loaded.get(key)
+    if cached is not None:
+        model_lifecycle.touch("translate_ct2")
+        return cached
+    if _loaded:
+        # Keep only 1 resident CT2 model in RAM when switching translation direction or model family.
+        _loaded.clear()
+        gc.collect()
+    model_lifecycle.evict_others("translate_ct2")
+    import ctranslate2
+    import sentencepiece as spm
+
+    threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 4)))
+    translator = ctranslate2.Translator(
+        str(model_dir),
+        device="cpu",
+        compute_type="int8",
+        intra_threads=threads,
+        inter_threads=1,
+    )
+    sp = spm.SentencePieceProcessor(model_file=str(sp_path))
+    _loaded[key] = (translator, sp)
+    model_lifecycle.touch("translate_ct2")
+    return translator, sp
+
+
 def _get_pair_engine(pair: str) -> tuple[Any, Any] | None:
     paths = _find_pair_paths(pair)
     if paths is None:
         return None
     with _lock:
-        cached = _loaded.get(pair)
-        if cached is not None:
-            model_lifecycle.touch("translate_ct2")
-            return cached
-        model_lifecycle.evict_others("translate_ct2")
-        import ctranslate2
-        import sentencepiece as spm
+        return _load_translator(pair, paths[0], paths[1])
 
-        model_dir, sp_path = paths
-        threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
-        translator = ctranslate2.Translator(
-            str(model_dir),
-            device="cpu",
-            compute_type="int8",
-            intra_threads=threads,
-            inter_threads=1,
-        )
-        sp = spm.SentencePieceProcessor(model_file=str(sp_path))
-        _loaded[pair] = (translator, sp)
-        model_lifecycle.touch("translate_ct2")
-        return translator, sp
+
+def _get_nllb_engine() -> tuple[Any, Any] | None:
+    paths = _find_nllb_paths()
+    if paths is None:
+        return None
+    with _lock:
+        return _load_translator("nllb", paths[0], paths[1])
 
 
 def _split_sentences(line: str, max_chars: int = 380) -> list[str]:
@@ -134,38 +194,82 @@ def _split_sentences(line: str, max_chars: int = 380) -> list[str]:
     return out
 
 
+def _translate_nllb(clean: str, src: str, dst: str, *, beam_size: int) -> str | None:
+    src_code = _FLORES_CODES.get(src)
+    tgt_code = _FLORES_CODES.get(dst)
+    if not src_code or not tgt_code or src_code == tgt_code:
+        return None
+    engine = _get_nllb_engine()
+    if engine is None:
+        return None
+    translator, sp = engine
+    out_lines: list[str] = []
+    eff_beam = max(1, min(4, beam_size))
+    for raw_line in clean.splitlines():
+        if not raw_line.strip():
+            out_lines.append("")
+            continue
+        segments = _split_sentences(raw_line)
+        if not segments:
+            continue
+        token_batches = [[src_code, *sp.encode(seg, out_type=str), "</s>"] for seg in segments]
+        results = translator.translate_batch(
+            token_batches,
+            target_prefix=[[tgt_code]] * len(token_batches),
+            beam_size=eff_beam,
+            max_decoding_length=256,
+        )
+        decoded: list[str] = []
+        for res in results:
+            if not res.hypotheses:
+                continue
+            hyp = list(res.hypotheses[0])
+            if hyp and hyp[0] == tgt_code:
+                hyp = hyp[1:]
+            decoded.append(sp.decode(hyp).strip())
+        out_lines.append(" ".join(d for d in decoded if d))
+    model_lifecycle.touch("translate_ct2")
+    joined = "\n".join(out_lines).strip()
+    return joined or None
+
+
 def translate_offline(text: str, src: str, dst: str, *, beam_size: int = 2) -> str | None:
-    """Translate ``text`` offline on CPU using CTranslate2 INT8 + SentencePiece (``en<->fa``)."""
+    """Translate ``text`` offline on CPU via optional NLLB-200 CT2 INT8 or Argos ``en<->fa`` packs."""
     clean = (text or "").strip()
-    if not clean:
+    if not clean or src == dst:
         return None
     pair = f"{src}_{dst}"
-    if pair not in _SUPPORTED_PAIRS:
-        return None
     try:
-        engine = _get_pair_engine(pair)
-        if engine is None:
-            return None
-        translator, sp = engine
-        out_lines: list[str] = []
-        for raw_line in clean.splitlines():
-            if not raw_line.strip():
-                out_lines.append("")
-                continue
-            segments = _split_sentences(raw_line)
-            if not segments:
-                continue
-            token_batches = [sp.encode(seg, out_type=str) for seg in segments]
-            results = translator.translate_batch(
-                token_batches,
-                beam_size=max(1, min(4, beam_size)),
-                max_decoding_length=256,
-            )
-            decoded = [sp.decode(res.hypotheses[0]).strip() for res in results if res.hypotheses]
-            out_lines.append(" ".join(d for d in decoded if d))
-        model_lifecycle.touch("translate_ct2")
-        joined = "\n".join(out_lines).strip()
-        return joined or None
+        with model_lifecycle.use_model("translate_ct2"):
+            if src in _FLORES_CODES and dst in _FLORES_CODES and _find_nllb_paths() is not None:
+                nllb_out = _translate_nllb(clean, src, dst, beam_size=beam_size)
+                if nllb_out:
+                    return nllb_out
+            if pair not in _SUPPORTED_PAIRS:
+                return None
+            engine = _get_pair_engine(pair)
+            if engine is None:
+                return None
+            translator, sp = engine
+            out_lines: list[str] = []
+            for raw_line in clean.splitlines():
+                if not raw_line.strip():
+                    out_lines.append("")
+                    continue
+                segments = _split_sentences(raw_line)
+                if not segments:
+                    continue
+                token_batches = [sp.encode(seg, out_type=str) for seg in segments]
+                results = translator.translate_batch(
+                    token_batches,
+                    beam_size=max(1, min(4, beam_size)),
+                    max_decoding_length=256,
+                )
+                decoded = [sp.decode(res.hypotheses[0]).strip() for res in results if res.hypotheses]
+                out_lines.append(" ".join(d for d in decoded if d))
+            model_lifecycle.touch("translate_ct2")
+            joined = "\n".join(out_lines).strip()
+            return joined or None
     except Exception as exc:
         log.warning("Offline CTranslate2 translation (%s) failed: %s", pair, exc)
         return None

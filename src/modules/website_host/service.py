@@ -85,14 +85,20 @@ def prepare_bundle(path: Path) -> dict[str, bytes]:
                         continue
                     if any(part.startswith(".") for part in normalized.parts) or normalized.suffix.lower() not in STATIC_EXTS:
                         raise HostingError("بسته فقط باید فایل‌های عمومی سایت باشد؛ فایل پنهان، تنظیمات خصوصی یا برنامه سمت سرور را بردارید.")
-                    total += entry.file_size
-                    if entry.file_size > MAX_FILE or total > MAX_TOTAL or len(files) >= MAX_FILES:
+                    if entry.file_size > MAX_FILE or total + entry.file_size > MAX_TOTAL or len(files) >= MAX_FILES:
                         raise HostingError("بسته باید حداکثر ۱۵۰ فایل، هر فایل تا ۱۰ و مجموع تا ۴۰ مگابایت باشد.")
                     if entry.file_size > max(1, entry.compress_size) * 250:
                         raise HostingError("فشرده‌سازی این بسته بیش از حد است؛ فایل‌های نهایی کوچک‌تری بفرستید.")
                     if name.casefold() in {key.casefold() for key in files}:
                         raise HostingError("نام فایل تکراری در بسته وجود دارد.")
-                    files[name] = archive.read(entry)
+                    buf = bytearray()
+                    with archive.open(entry) as stream:
+                        while chunk := stream.read(64 * 1024):
+                            buf.extend(chunk)
+                            if len(buf) > MAX_FILE or (total + len(buf)) > MAX_TOTAL:
+                                raise HostingError("حجم واقعی فایل‌های بسته از سقف مجاز (۱۰ مگابایت هر فایل / ۴۰ مگابایت کل) بیشتر است.")
+                    total += len(buf)
+                    files[name] = bytes(buf)
         except zipfile.BadZipFile as exc:
             raise HostingError("بسته ZIP سالم نیست.") from exc
         if "index.html" not in files:

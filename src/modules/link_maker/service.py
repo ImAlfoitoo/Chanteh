@@ -2,16 +2,18 @@
 from __future__ import annotations
 
 import html
+import os
 import re
 import secrets
 from collections import Counter
 from urllib.parse import urlparse
 
+from core.config import settings
 from database import db
 from utils.http import normalize_public_url
 
 NAME = "link_maker"
-BOT_USERNAME = "ChantehTools_bot"
+BOT_USERNAME = (os.environ.get("BOT_USERNAME") or getattr(settings, "bot_username", "") or "ChantehTools_bot").lstrip("@")
 TOKEN_PREFIX = "lm_"
 MAX_BUNDLE_ITEMS = 20
 MAX_LINKS_PER_USER = 50

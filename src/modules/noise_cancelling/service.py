@@ -123,11 +123,13 @@ def _get_denoiser(model_path: Path, attenuation_limit_db: float):
         return _DENOISER_CACHE[key]
     if not model_path.is_file():
         raise FileNotFoundError(model_path.name)
-    model_lifecycle.evict_others("noise_denoise")
+    # Skip evicting other models for the tiny 535 KB GTCRN pre-cleaner.
+    if model_path.name != GTCRN_NAME:
+        model_lifecycle.evict_others("noise_denoise")
     import sherpa_onnx
 
     _DENOISER_CACHE.clear()
-    threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
+    threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 4)))
     if model_path.name == GTCRN_NAME:
         model = sherpa_onnx.OfflineSpeechDenoiserModelConfig(
             gtcrn=sherpa_onnx.OfflineSpeechDenoiserGtcrnModelConfig(model=str(model_path)),
@@ -164,6 +166,8 @@ def _stream_wav(source: wave.Wave_read, target: wave.Wave_write, dn, dry_blend: 
         raise ValueError("incompatible_denoiser_pcm")
     target.setparams(source.getparams())
     frame = sr // 10
+    total_expected = source.getnframes()
+    written = 0
     before, after = [], []
     pending = np.empty(0, dtype=np.float32)
     while True:
@@ -175,19 +179,27 @@ def _stream_wav(source: wave.Wave_read, target: wave.Wave_write, dn, dry_blend: 
             result = dn.run(samples, sr)
         else:
             result = dn.flush()
-        wet = np.asarray(result.samples, dtype=np.float32)
-        # The streaming model can return fewer or more frames than this read.
-        dry, pending = pending[:wet.size], pending[wet.size:]
-        if dry_blend:
-            wet = wet * (1.0 - dry_blend) + dry * dry_blend
-        n = wet.size // frame * frame
+        wet = np.asarray(result.samples, dtype=np.float32).copy()
+        # Align wet & dry lengths safely to prevent broadcast errors on STFT flush tail padding.
+        common = min(wet.size, pending.size)
+        dry, pending = pending[:common], pending[common:]
+        if dry_blend and common > 0:
+            wet[:common] = wet[:common] * (1.0 - dry_blend) + dry * dry_blend
+        n = (common // frame) * frame
         if n:
-            for signal, levels in ((dry, before), (wet, after)):
+            for signal, levels in ((dry, before), (wet[:common], after)):
                 levels.extend(np.sqrt(np.mean(signal[:n].reshape(-1, frame) ** 2, axis=1) + 1e-10))
-        target.writeframesraw((np.clip(wet, -1, 1) * 32767).astype("<i2").tobytes())
+        if total_expected > 0:
+            remaining = max(0, total_expected - written)
+            out_chunk = wet[:remaining]
+        else:
+            out_chunk = wet
+        if out_chunk.size:
+            target.writeframesraw((np.clip(out_chunk, -1, 1) * 32767).astype("<i2").tobytes())
+            written += int(out_chunk.size)
         if not raw:
             break
-    if not target.getnframes() or target.getnframes() != source.getnframes():
+    if target.getnframes() == 0 or (total_expected > 0 and target.getnframes() < int(total_expected * 0.90)):
         raise RuntimeError("incomplete_denoise")
     if len(before) < 3:
         return 0.0
@@ -203,12 +215,12 @@ def _run_neural_denoise_blocking(in_wav: Path, out_wav: Path, level: str) -> tup
              DPDF_8_NAME: "DPDFNet8 Deep"}[model_name]
     with _DENOISER_LOCK:
         dn = _get_denoiser(DENOISE_DIR / model_name, atten_db)
-        try:
-            with wave.open(str(in_wav), "rb") as source, wave.open(str(out_wav), "wb") as target:
-                return label, _stream_wav(source, target, dn, dry_blend)
-        finally:
-            dn.reset()
-            model_lifecycle.touch("noise_denoise")
+        with model_lifecycle.use_model("noise_denoise"):
+            try:
+                with wave.open(str(in_wav), "rb") as source, wave.open(str(out_wav), "wb") as target:
+                    return label, _stream_wav(source, target, dn, dry_blend)
+            finally:
+                dn.reset()
 
 
 async def cancel_noise(

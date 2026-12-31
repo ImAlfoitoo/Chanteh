@@ -55,8 +55,15 @@ async def test_crypto_entry_keeps_three_actions_and_site(chat_type):
     )
     state = State()
     await handler.open_tool(message, state)
-    assert message.answer.await_count == 1
-    markup = message.answer.await_args.kwargs["reply_markup"]
+    if chat_type == "private":
+        assert message.answer.await_count == 2
+        card_call = message.answer.await_args_list[0]
+        nav_call = message.answer.await_args_list[1]
+        assert nav_call.kwargs["reply_markup"].keyboard
+    else:
+        assert message.answer.await_count == 1
+        card_call = message.answer.await_args_list[0]
+    markup = card_call.kwargs["reply_markup"]
     site = markup.inline_keyboard[0][0]
     if chat_type == "private":
         assert site.web_app.url == "https://chanteh-prices.pages.dev/"
@@ -65,7 +72,7 @@ async def test_crypto_entry_keeps_three_actions_and_site(chat_type):
     texts = [button.text for row in markup.inline_keyboard[1:] for button in row]
     assert texts == [handler.BTN_STATUS, handler.BTN_PRICES, handler.BTN_CALCULATOR]
     assert all(button.style is None for row in markup.inline_keyboard for button in row)
-    assert "ارز دیجیتال" in message.answer.await_args.args[0]
+    assert "ارز دیجیتال" in card_call.args[0]
 
 
 def test_quote_card_exposes_optional_chart_action():

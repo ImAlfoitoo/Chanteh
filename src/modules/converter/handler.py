@@ -254,6 +254,18 @@ async def invalid_target(message: Message, state: FSMContext) -> None:
     if alias in service.TARGETS:
         await _select_target(message, state, alias)
         return
+    if await state.get_state() == ConvertSG.stickers.state:
+        kb = InlineKeyboardMarkup(inline_keyboard=[
+            [InlineKeyboardButton(text="🧩 استیکر ثابت", callback_data="cv:target:sticker")],
+            [InlineKeyboardButton(text="🎭 استیکر ویدیویی", callback_data="cv:target:video_sticker"),
+             InlineKeyboardButton(text="🎞 ساخت گیف", callback_data="cv:target:gif")],
+        ])
+        await message.answer(
+            f"{emoji('error')} لطفاً یکی از سه گزینه «استیکر ثابت»، «استیکر ویدیویی» یا «ساخت گیف» را انتخاب کنید.",
+            reply_markup=kb,
+            parse_mode="HTML",
+        )
+        return
     page = int((await state.get_data()).get("page", 0))
     await message.answer(
         f"{emoji('error')} ابتدا فرمت خروجی را با دکمه‌های زیر انتخاب کنید یا نام آن را بنویسید (مثلاً <code>gif</code>). سپس فایل را بفرستید.",
@@ -459,18 +471,30 @@ async def _run_single_conversion(job: Job, target: str, src: Path) -> None:
                 reply_markup=output_actions_kb(last_ftype, last_name, source="converter", token=ctx_tok),
                 parse_mode="HTML",
             )
-    except service.Unsupported:
-        await message.answer(
-            step_card(
-                emoji("error"),
-                "تبدیل این نوع فایل ممکن نیست",
-                [
-                    f"◈ این فایل به «{html.escape(service.TARGETS[target])}» قابل تبدیل نیست.",
-                    f"◉ <b>ورودی مناسب:</b> {html.escape(service.target_hint(target))}",
-                ],
-            ),
-            parse_mode="HTML",
-        )
+    except service.Unsupported as exc:
+        if "ocr_page_limit" in str(exc):
+            await message.answer(
+                step_card(
+                    emoji("error"),
+                    "PDF قابل پردازش نیست",
+                    [
+                        f"◈ برای ساخت PDF قابل جست‌وجو، فایل نباید رمزدار باشد و باید حداکثر <b>{service.PDF_IMAGE_LIMIT} صفحه</b> داشته باشد.",
+                    ],
+                ),
+                parse_mode="HTML",
+            )
+        else:
+            await message.answer(
+                step_card(
+                    emoji("error"),
+                    "تبدیل این نوع فایل ممکن نیست",
+                    [
+                        f"◈ این فایل به «{html.escape(service.TARGETS[target])}» قابل تبدیل نیست.",
+                        f"◉ <b>ورودی مناسب:</b> {html.escape(service.target_hint(target))}",
+                    ],
+                ),
+                parse_mode="HTML",
+            )
     except UnidentifiedImageError:
         await message.answer(
             step_card(emoji("error"), "تصویر معتبر نیست", ["◈ فایل ارسال‌شده تصویر معتبر یا سالمی نیست."]),

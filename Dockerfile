@@ -1,4 +1,4 @@
-# Chanteh (@ChantehTools_bot) — CPU-only Linux container (4 GB RAM / 2 vCPU AWS Lightsail profile)
+# Chanteh (@ChantehTools_bot) — CPU-only Linux container (GCP e2-custom-4-6144: 4 vCPU / 6 GB RAM)
 FROM rust:1-slim-bookworm AS tinyasr-builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -7,8 +7,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /src
-RUN git clone https://github.com/dkaraush/tinyasr.git \
+RUN git clone --filter=blob:none --no-checkout https://github.com/dkaraush/tinyasr.git \
     && cd tinyasr \
+    && git sparse-checkout init --no-cone \
+    && git sparse-checkout set /Cargo.toml /Cargo.lock /build.rs /src/ /include/ '/LICENSE*' \
     && git checkout c2e03f26 \
     && cargo rustc --lib --release --features c-api --crate-type cdylib
 
@@ -22,16 +24,19 @@ ENV PYTHONUNBUFFERED=1 \
     PORT=7860 \
     HF_HOME=/app/models/hf \
     TESSDATA_DIR=/usr/share/tesseract-ocr/5/tessdata \
-    FFMPEG_THREADS=2 \
-    AI_CPU_THREADS=2 \
-    OMP_NUM_THREADS=2 \
-    OPENBLAS_NUM_THREADS=2 \
-    MKL_NUM_THREADS=2 \
-    NUMEXPR_NUM_THREADS=2 \
+    FFMPEG_THREADS=3 \
+    AI_CPU_THREADS=4 \
+    OMP_NUM_THREADS=4 \
+    OPENBLAS_NUM_THREADS=4 \
+    MKL_NUM_THREADS=4 \
+    NUMEXPR_NUM_THREADS=4 \
+    RAYON_NUM_THREADS=4 \
     MALLOC_ARENA_MAX=2 \
-    WHISPER_MODEL=base \
-    MODEL_IDLE_TIMEOUT_SECONDS=300 \
-    MAX_CONCURRENT_JOBS=1
+    WHISPER_MODEL=small \
+    MODEL_IDLE_TIMEOUT_SECONDS=600 \
+    MAX_CONCURRENT_JOBS=1 \
+    STORAGE_MAX_TEMP_MB=4096 \
+    STORAGE_MIN_FREE_GB=12
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ffmpeg \
@@ -42,6 +47,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         libreoffice \
         clamav \
         fonts-dejavu-core \
+        fonts-noto-core \
+        nodejs \
         curl \
         ca-certificates \
         libgl1 \

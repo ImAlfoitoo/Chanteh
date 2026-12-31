@@ -211,9 +211,16 @@ export async function mountMarket(root) {
       timer = setTimeout(() => { if (!document.hidden) load(); }, 45000);
     }
   }
+  let lastLoadAt = 0;
   refresh.addEventListener('click', load);
   window.addEventListener('online', load);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) load(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && Date.now() - lastLoadAt >= 30000) {
+      lastLoadAt = Date.now();
+      load();
+    }
+  });
   everydayCards([]);
+  lastLoadAt = Date.now();
   await load();
 }

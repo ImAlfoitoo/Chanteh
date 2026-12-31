@@ -2,6 +2,7 @@
 import asyncio
 import html
 import secrets
+import time
 from pathlib import Path
 
 from aiogram import F, Router
@@ -23,6 +24,44 @@ from utils.tg_files import cleanup, new_workdir, save_incoming
 router = Router(name="website_host")
 LABEL = NESTED_LABELS["website_host"]
 _PUBLISH_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
+_EPHEMERAL_CF_TTL_S = 120.0
+_EPHEMERAL_CF_STORE: dict[int, tuple[float, dict]] = {}
+
+
+def _cf_store_put(uid: int, **vals) -> None:
+    now = time.monotonic()
+    for k, (exp, _) in list(_EPHEMERAL_CF_STORE.items()):
+        if now >= exp:
+            _EPHEMERAL_CF_STORE.pop(k, None)
+    cur = dict(_EPHEMERAL_CF_STORE.get(uid, (0.0, {}))[1])
+    cur.update(vals)
+    _EPHEMERAL_CF_STORE[uid] = (now + _EPHEMERAL_CF_TTL_S, cur)
+
+
+def _cf_store_get(uid: int) -> dict:
+    entry = _EPHEMERAL_CF_STORE.get(uid)
+    if not entry:
+        return {}
+    exp, payload = entry
+    if time.monotonic() >= exp:
+        _EPHEMERAL_CF_STORE.pop(uid, None)
+        return {}
+    return dict(payload)
+
+
+def _cf_store_pop(uid: int) -> dict:
+    entry = _EPHEMERAL_CF_STORE.pop(uid, None)
+    if not entry:
+        return {}
+    exp, payload = entry
+    return dict(payload) if time.monotonic() < exp else {}
+
+
+def _is_private_chat(obj) -> bool:
+    chat = getattr(obj, "chat", None)
+    if chat is None:
+        return True  # allow minimal unit-test stubs that omit `chat`
+    return getattr(chat, "type", None) == "private"
 
 
 class HostingSG(StatesGroup):
@@ -186,7 +225,13 @@ async def cb_guide(call: CallbackQuery):
 
 @router.callback_query(F.data == "wh:cf:pages")
 async def cb_cf_pages_start(call: CallbackQuery, state: FSMContext):
+    if call.message and not _is_private_chat(call.message):
+        await call.answer("برای امنیت توکن‌ها، این بخش فقط در گفت‌وگوی خصوصی با ربات فعال است.", show_alert=True)
+        return
     await call.answer()
+    uid = call.from_user.id if call.from_user else 0
+    if uid:
+        _cf_store_pop(uid)
     await state.update_data(**_clear_ephemeral_cf_data(), cf_mode="pages")
     default_cfg = cf.default_cloudflare_config()
     if default_cfg:
@@ -228,6 +273,15 @@ async def cb_cf_pages_start(call: CallbackQuery, state: FSMContext):
 
 @router.message(HostingSG.cf_pages_creds, F.text, ~F.text.in_(MENU_TEXTS))
 async def receive_cf_pages_creds(message: Message, state: FSMContext):
+    if not _is_private_chat(message):
+        await safe_delete(message)
+        await message.answer(
+            step_card("🔒", "فقط در گفت‌وگوی خصوصی", ["برای امنیت توکن کلودفلر، لطفاً این اطلاعات را فقط در پیام خصوصی به ربات ارسال کنید."]),
+            parse_mode="HTML",
+        )
+        return
+    if not message.from_user:
+        return
     raw_lines = [ln.strip() for ln in (message.text or "").splitlines() if ln.strip()]
     await safe_delete(message)
     if len(raw_lines) < 2:
@@ -245,7 +299,7 @@ async def receive_cf_pages_creds(message: Message, state: FSMContext):
     except cf.CloudflareError as exc:
         await message.answer(step_card("⚠️", "خطا در اعتبارسنجی", [html.escape(str(exc))]), parse_mode="HTML")
         return
-    await state.update_data(cf_account_id=acct, cf_api_token=tok, cf_project=proj)
+    _cf_store_put(message.from_user.id, cf_account_id=acct, cf_api_token=tok, cf_project=proj)
     await state.set_state(HostingSG.cf_pages_bundle)
     await message.answer(
         step_card(
@@ -264,31 +318,34 @@ async def receive_cf_pages_creds(message: Message, state: FSMContext):
 
 @router.message(HostingSG.cf_pages_bundle, F.document)
 async def receive_cf_pages_bundle(message: Message, state: FSMContext):
+    if not message.from_user:
+        return
     if not message.document or Path(message.document.file_name or "").suffix.lower() not in (".html", ".htm", ".zip"):
         await message.answer(step_card("☁️", "فرمت نامعتبر", ["فقط فایل <code>.html</code> یا بستهٔ <code>.zip</code> ارسال کنید."]), parse_mode="HTML")
         return
-    data = await state.get_data()
+    uid = message.from_user.id
+    eph = _cf_store_pop(uid)
     cfg = cf.default_cloudflare_config()
-    if data.get("cf_account_id") and data.get("cf_api_token"):
-        cfg = cf.CloudflareConfig(token=data["cf_api_token"], account_id=data["cf_account_id"], pages_project=data.get("cf_project") or "")
+    if eph.get("cf_account_id") and eph.get("cf_api_token"):
+        cfg = cf.CloudflareConfig(token=eph["cf_api_token"], account_id=eph["cf_account_id"], pages_project=eph.get("cf_project") or "")
     await state.update_data(**_clear_ephemeral_cf_data())
     await state.set_state(HostingSG.upload)
     if cfg is None:
         await message.answer(step_card("⚠️", "اطلاعات کلودفلر منقضی شد", ["دوباره دکمه Cloudflare Pages را بزنید."]), reply_markup=deploy_hub_kb(), parse_mode="HTML")
         return
-    workdir = new_workdir(message.from_user.id)
+    workdir = new_workdir(uid)
     try:
-        async with progress(message, message.from_user.id, "انتشار روی Cloudflare Pages") as status:
+        async with progress(message, uid, "انتشار روی Cloudflare Pages") as status:
             src = await save_incoming(message.bot, message, workdir)
-            files = await run_limited(run_blocking, service.prepare_bundle, src, user_id=message.from_user.id)
+            files = await run_limited(run_blocking, service.prepare_bundle, src, user_id=uid)
             deployer = cf.CloudflarePagesDeployer(cfg)
             result = await run_limited(
                 deployer.publish,
-                message.from_user.id,
+                uid,
                 files,
                 project_name=cfg.pages_project,
                 title=src.stem,
-                user_id=message.from_user.id,
+                user_id=uid,
                 status_msg=status,
             )
             await status.advance(3)
@@ -311,12 +368,18 @@ async def receive_cf_pages_bundle(message: Message, state: FSMContext):
     except (FileTooBig, ValueError) as exc:
         await message.answer(step_card("⚠️", "انتشار Cloudflare Pages ناموفق بود", [html.escape(str(exc))]), reply_markup=deploy_hub_kb(), parse_mode="HTML")
     finally:
+        _cf_store_pop(uid)
         cleanup(workdir)
 
 
 @router.callback_query(F.data == "wh:cf:worker")
 async def cb_cf_worker_start(call: CallbackQuery, state: FSMContext):
+    if call.message and not _is_private_chat(call.message):
+        await call.answer("برای امنیت توکن‌ها، این بخش فقط در گفت‌وگوی خصوصی با ربات فعال است.", show_alert=True)
+        return
     await call.answer()
+    if call.from_user:
+        _cf_store_pop(call.from_user.id)
     await state.update_data(**_clear_ephemeral_cf_data(), cf_mode="worker")
     await state.set_state(HostingSG.cf_worker_template)
     if call.message:
@@ -386,9 +449,14 @@ async def cb_cf_worker_template(call: CallbackQuery, state: FSMContext):
 
 @router.message(HostingSG.cf_worker_script, F.document)
 async def receive_cf_worker_script(message: Message, state: FSMContext):
+    if not message.from_user:
+        return
     fname = (message.document.file_name or "").lower() if message.document else ""
     if not fname.endswith((".js", ".mjs")):
         await message.answer(step_card("📄", "فرمت نامعتبر", ["فقط فایل <code>.js</code> یا <code>.mjs</code> ارسال کنید."]), parse_mode="HTML")
+        return
+    if message.document and (message.document.file_size or 0) > cf.MAX_WORKER_SCRIPT_BYTES:
+        await message.answer(step_card("⚠️", "حجم اسکریپت زیاد است", ["اسکریپت Worker نباید بزرگ‌تر از ۱ مگابایت باشد."]), parse_mode="HTML")
         return
     workdir = new_workdir(message.from_user.id)
     try:
@@ -399,7 +467,8 @@ async def receive_cf_worker_script(message: Message, state: FSMContext):
         return
     finally:
         cleanup(workdir)
-    await state.update_data(cf_script_text=script_text, cf_template="custom")
+    _cf_store_put(message.from_user.id, cf_script_text=script_text)
+    await state.update_data(cf_template="custom")
     await state.set_state(HostingSG.cf_worker_creds)
     await message.answer(
         step_card(
@@ -423,14 +492,32 @@ async def receive_cf_worker_script(message: Message, state: FSMContext):
 
 @router.message(HostingSG.cf_worker_creds, F.text, ~F.text.in_(MENU_TEXTS))
 async def receive_cf_worker_creds(message: Message, state: FSMContext):
+    if not _is_private_chat(message):
+        await safe_delete(message)
+        await message.answer(
+            step_card("🔒", "فقط در گفت‌وگوی خصوصی", ["برای امنیت توکن‌ها، لطفاً اطلاعات دیپلوی را فقط در پیام خصوصی به ربات ارسال کنید."]),
+            parse_mode="HTML",
+        )
+        return
+    if not message.from_user:
+        return
+    uid = message.from_user.id
     raw_lines = [ln.strip() for ln in (message.text or "").splitlines() if ln.strip()]
     await safe_delete(message)
     data = await state.get_data()
+    eph = _cf_store_pop(uid)
     tpl = data.get("cf_template") or "welcome"
-    script_text = data.get("cf_script_text") if tpl == "custom" else cf.BOT_TEMPLATES.get(tpl, cf.BOT_TEMPLATES["welcome"])["script"]
+    script_text = eph.get("cf_script_text") or data.get("cf_script_text") if tpl == "custom" else cf.BOT_TEMPLATES.get(tpl, cf.BOT_TEMPLATES["welcome"])["script"]
     await state.update_data(**_clear_ephemeral_cf_data())
     await state.set_state(HostingSG.upload)
 
+    if not script_text:
+        await message.answer(
+            step_card("⚠️", "اسکریپت سفارشی منقضی شد", ["لطفاً فایل اسکریپت Worker خود را دوباره ارسال کنید."]),
+            reply_markup=deploy_hub_kb(),
+            parse_mode="HTML",
+        )
+        return
     if len(raw_lines) < 3:
         await message.answer(
             step_card("⚠️", "اطلاعات ناقص است", [
@@ -444,22 +531,22 @@ async def receive_cf_worker_creds(message: Message, state: FSMContext):
         acct = cf.validate_account_id(raw_lines[0])
         cf_tok = cf.validate_cf_token(raw_lines[1])
         bot_tok = cf.validate_bot_token(raw_lines[2])
-        worker_name = raw_lines[3] if len(raw_lines) >= 4 else f"chanteh-bot-{message.from_user.id}"
+        worker_name = raw_lines[3] if len(raw_lines) >= 4 else f"chanteh-bot-{uid}"
         bot_title = raw_lines[4] if len(raw_lines) >= 5 else worker_name
         cfg = cf.CloudflareConfig(token=cf_tok, account_id=acct)
         deployer = cf.CloudflareWorkerBotDeployer(cfg)
-        extra_vars = {"ADMIN_CHAT_ID": str(message.from_user.id)} if tpl == "support" else {}
-        async with progress(message, message.from_user.id, "دیپلوی ربات ۲۴ ساعته روی Cloudflare Workers") as status:
+        extra_vars = {"ADMIN_CHAT_ID": str(uid)} if tpl == "support" else {}
+        async with progress(message, uid, "دیپلوی ربات ۲۴ ساعته روی Cloudflare Workers") as status:
             res = await run_limited(
                 deployer.deploy_bot,
-                message.from_user.id,
+                uid,
                 worker_name,
                 script_text,
                 bot_tok,
                 bot_title=bot_title,
                 template_id=tpl,
                 extra_vars=extra_vars,
-                user_id=message.from_user.id,
+                user_id=uid,
                 status_msg=status,
             )
             await status.advance(3)
@@ -483,13 +570,15 @@ async def receive_cf_worker_creds(message: Message, state: FSMContext):
         )
     except ValueError as exc:
         await message.answer(step_card("⚠️", "دیپلوی ربات ناموفق بود", [html.escape(str(exc))]), reply_markup=deploy_hub_kb(), parse_mode="HTML")
+    finally:
+        _cf_store_pop(uid)
 
 
-@router.message(HostingSG.cf_pages_creds, ~F.text.in_(MENU_TEXTS))
-@router.message(HostingSG.cf_pages_bundle, ~F.text.in_(MENU_TEXTS))
-@router.message(HostingSG.cf_worker_template, ~F.text.in_(MENU_TEXTS))
-@router.message(HostingSG.cf_worker_script, ~F.text.in_(MENU_TEXTS))
-@router.message(HostingSG.cf_worker_creds, ~F.text.in_(MENU_TEXTS))
+@router.message(HostingSG.cf_pages_creds, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
+@router.message(HostingSG.cf_pages_bundle, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
+@router.message(HostingSG.cf_worker_template, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
+@router.message(HostingSG.cf_worker_script, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
+@router.message(HostingSG.cf_worker_creds, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
 async def invalid_cf_step(message: Message):
     await message.answer(
         step_card("☁️", "ورودی نامعتبر در مرحلهٔ کلودفلر", [
@@ -657,7 +746,7 @@ async def cb_confirm_delete(call: CallbackQuery):
         await hosting_error(call.message, exc)
 
 
-@router.message(HostingSG.upload, ~F.text.in_(MENU_TEXTS))
+@router.message(HostingSG.upload, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
 async def invalid_upload(message: Message):
     await message.answer(step_card("📂", "فایل سایت را بفرستید", [
         "یک فایل HTML یا بستهٔ ZIP شامل index.html را به‌صورت فایل ضمیمه کنید.",
@@ -665,7 +754,7 @@ async def invalid_upload(message: Message):
     ]), parse_mode="HTML")
 
 
-@router.message(HostingSG.ready, ~F.text.in_(MENU_TEXTS))
+@router.message(HostingSG.ready, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
 async def pending_preview(message: Message):
     await message.answer(step_card("📂", "پیش‌نمایش در انتظار تصمیم شماست", [
         "برای انتشار از آخرین کارت استفاده کنید. برای جایگزینی فایل، ابتدا «انصراف از انتشار» را بزنید.",

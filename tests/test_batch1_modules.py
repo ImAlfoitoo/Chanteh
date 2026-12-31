@@ -264,14 +264,20 @@ async def server(aiohttp_unused=None):
     await runner.cleanup()
 
 
-async def test_download_preserves_exact_filename(server, tmp_path):
+async def test_download_preserves_exact_filename(server, tmp_path, monkeypatch):
+    import utils.http as http_u
+    monkeypatch.setattr(http_u, "is_public_http_url", lambda u, **kw: str(u).startswith(server))
     p = await ff.download_file(server + "/f", tmp_path)
     assert p.name == "Exact Name v1.2 (x64).exe" and p.read_bytes() == b"DATA" * 10
     with pytest.raises(ValueError):
         await ff.download_file(server + "/f", tmp_path, max_bytes=5)
 
 
-async def test_plan_file_and_page(server):
+async def test_plan_file_and_page(server, monkeypatch):
+    import utils.http as http_u
+    allow_local = lambda u, **kw: str(u).startswith(server)
+    monkeypatch.setattr(http_u, "is_public_http_url", allow_local)
+    monkeypatch.setattr(ff, "is_public_http_url", allow_local)
     plan = await ff.plan_from_url(server + "/f", "windows")
     assert plan[0]["name"] == "Exact Name v1.2 (x64).exe"
     plan = await ff.plan_from_url(server + "/page", "windows")

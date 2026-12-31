@@ -230,6 +230,86 @@ async def http_session(
     yield _PooledSessionView(sess, headers=headers, timeout=timeout), request_proxy  # type: ignore[misc]
 
 
+class UnsafeURLError(ValueError):
+    """Raised when a URL or any redirect hop fails public SSRF validation."""
+
+
+@asynccontextmanager
+async def fetch_public_url(
+    url: str,
+    *,
+    method: str = "GET",
+    proxy_url: str | None = None,
+    headers: dict[str, str] | None = None,
+    timeout: aiohttp.ClientTimeout | None = None,
+    max_redirects: int = 5,
+    **kwargs,
+) -> AsyncIterator[aiohttp.ClientResponse]:
+    """Fetch a public HTTP(S) URL with bounded manual redirects and per-hop SSRF validation.
+
+    Every hop (initial URL and every `Location` target) is validated with
+    `is_public_http_url(..., require_tld=True, resolve_dns=True)` so metadata endpoints
+    like `169.254.169.254` and loopback services like `127.0.0.1:7860` cannot be reached.
+    """
+    current_url = (url or "").strip()
+    current_method = method.upper()
+    req_headers = dict(headers) if headers else {}
+    req_kwargs = dict(kwargs)
+    req_kwargs.pop("allow_redirects", None)
+    max_hops = max(0, int(max_redirects))
+    resp: aiohttp.ClientResponse | None = None
+
+    try:
+        for hop in range(max_hops + 1):
+            ok = await asyncio.to_thread(is_public_http_url, current_url, require_tld=True, resolve_dns=True)
+            if not ok:
+                raise UnsafeURLError("unsafe_url")
+            eff_proxy = proxy_url.strip() if (proxy_url and proxy_url.strip()) else None
+            async with http_session(current_url, eff_proxy, headers=req_headers or None, timeout=timeout) as (s, req_proxy):
+                resp = await s.request(
+                    current_method,
+                    current_url,
+                    proxy=req_proxy,
+                    allow_redirects=False,
+                    **req_kwargs,
+                )
+            if resp.status in (301, 302, 303, 307, 308):
+                loc = (resp.headers.get("Location") or "").strip()
+                if loc:
+                    next_url = urljoin(current_url, loc)
+                    await resp.release()
+                    resp.close()
+                    resp = None
+                    if hop >= max_hops:
+                        raise UnsafeURLError("too_many_redirects")
+                    old_p, new_p = urlparse(current_url), urlparse(next_url)
+                    if (old_p.scheme.lower(), (old_p.hostname or "").lower(), old_p.port) != (
+                        new_p.scheme.lower(), (new_p.hostname or "").lower(), new_p.port
+                    ):
+                        for hname in list(req_headers):
+                            if hname.lower() in ("authorization", "cookie", "proxy-authorization"):
+                                req_headers.pop(hname, None)
+                    if current_method not in ("GET", "HEAD") and resp.status in (301, 302, 303):
+                        current_method = "GET"
+                        req_kwargs.pop("data", None)
+                        req_kwargs.pop("json", None)
+                    current_url = next_url
+                    continue
+            yield resp
+            return
+        raise UnsafeURLError("too_many_redirects")
+    finally:
+        if resp is not None:
+            try:
+                await resp.release()
+            except Exception:
+                pass
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+
 async def google_translate_via_aiohttp(text: str, target: str, proxy_url: str | None) -> str:
     """Fallback Google Translate request via aiohttp (+ aiohttp-socks when using SOCKS)."""
     endpoint = "https://translate.googleapis.com/translate_a/single"

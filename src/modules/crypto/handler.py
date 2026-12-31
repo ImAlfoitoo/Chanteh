@@ -128,7 +128,7 @@ def _retry_chart_kb(symbol: str, days: int = 7) -> InlineKeyboardMarkup:
     return InlineKeyboardMarkup(
         inline_keyboard=[
             [
-                InlineKeyboardButton(text="🔄 تلاش مجدد", callback_data=f"cr:chart:{symbol}:{days}"),
+                InlineKeyboardButton(text="🔄 تلاش مجدد", callback_data=f"cr:chart:{symbol}:{days}:force"),
                 InlineKeyboardButton(text="🪙 قیمت لحظه‌ای", callback_data=f"cr:ref:{symbol}"),
             ]
         ]
@@ -289,6 +289,8 @@ async def _show_menu(message: Message, state: FSMContext) -> None:
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
         parse_mode="HTML",
     )
+    if private:
+        await message.answer("از دکمه‌های پایین برای بازگشت یا منوی اصلی استفاده کنید.", reply_markup=crypto_main_kb())
 
 
 async def _show_prices(message: Message, state: FSMContext, page: int = 0, unit: str | None = None, *, edit=False) -> None:
@@ -476,7 +478,7 @@ async def pick_prices_menu(message: Message, state: FSMContext) -> None:
     await _show_prices(message, state, page=0)
 
 
-@router.message(CryptoSG.menu, ~F.text.in_(MENU_TEXTS | _MAIN_CRYPTO_BTNS))
+@router.message(CryptoSG.menu, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS | _MAIN_CRYPTO_BTNS))
 async def invalid_crypto_menu(message: Message, state: FSMContext | None = None) -> None:
     raw_txt = (message.text or "").strip()
     if service.parse_conversion_query(raw_txt):
@@ -765,7 +767,7 @@ async def pick_coin(message: Message, state: FSMContext | None = None) -> None:
         await _send_coin_quote_with_image(message, uid, q, status=status, unit=unit)
 
 
-@router.message(CryptoSG.prices, F.text, ~F.text.in_(MENU_TEXTS | _PAGE_BTNS))
+@router.message(CryptoSG.prices, F.text, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS | _PAGE_BTNS))
 async def lookup_custom_symbol(message: Message, state: FSMContext) -> None:
     raw_orig = (message.text or "").strip()
     if service.parse_conversion_query(raw_orig):

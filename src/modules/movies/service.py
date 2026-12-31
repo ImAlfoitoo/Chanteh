@@ -64,14 +64,22 @@ GENRE_FILTER_CODES: tuple[tuple[str, str], ...] = (
 
 _GENRE_CODE_TO_FA: dict[str, str] = dict(GENRE_FILTER_CODES)
 
-_CURRENT_YEAR = datetime.now(timezone.utc).year
-YEAR_FILTER_SPECS: tuple[tuple[str, str], ...] = tuple(
-    (f"e{year}", str(year).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")))
-    for year in range(_CURRENT_YEAR, _CURRENT_YEAR - 8, -1)
-) + tuple(
-    (f"d{year}", "دهه " + str(year).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")))
-    for year in range((_CURRENT_YEAR // 10) * 10, 1959, -10)
-) + (("classic", "پیش از ۲۰۰۰"),)
+def _current_year() -> int:
+    return datetime.now(timezone.utc).year
+
+
+def _build_year_filter_specs(year_now: int | None = None) -> tuple[tuple[str, str], ...]:
+    yr = year_now if year_now is not None else _current_year()
+    return tuple(
+        (f"e{year}", str(year).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")))
+        for year in range(yr, yr - 8, -1)
+    ) + tuple(
+        (f"d{year}", "دهه " + str(year).translate(str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")))
+        for year in range((yr // 10) * 10, 1959, -10)
+    ) + (("classic", "پیش از ۲۰۰۰"),)
+
+
+YEAR_FILTER_SPECS: tuple[tuple[str, str], ...] = _build_year_filter_specs()
 
 _YEAR_SPEC_LABELS: dict[str, str] = {
     **dict(YEAR_FILTER_SPECS),
@@ -1665,14 +1673,20 @@ async def fetch_jikan_anime(query: str) -> list[TitleItem]:
 
 async def fetch_kitsu_anime(query: str = "") -> list[TitleItem]:
     endpoint = "https://kitsu.io/api/edge/anime" if query else "https://kitsu.io/api/edge/trending/anime"
+    if is_host_on_cooldown(endpoint):
+        return []
     params = {"filter[text]": query, "page[limit]": "6"} if query else {"limit": "10"}
     cache_key = f"kitsu:{query.lower()}"
     cached = _ttl_cache_get(cache_key)
     if isinstance(cached, list):
         return list(cached)
-    items = parse_kitsu_anime(
-        await _fetch_json(endpoint, params=params, headers={"Accept": "application/vnd.api+json"}, timeout_s=2.6)
-    )
+    try:
+        items = parse_kitsu_anime(
+            await _fetch_json(endpoint, params=params, headers={"Accept": "application/vnd.api+json"}, timeout_s=2.6)
+        )
+    except Exception as exc:
+        _record_provider_failure(endpoint, f"{type(exc).__name__}: {exc}")
+        return []
     if items:
         _ttl_cache_set(cache_key, items, ttl_s=900)
     return items
@@ -1911,18 +1925,6 @@ def _trigger_background_trending_refresh() -> None:
         pass
 
 
-async def trending_warmer_loop(*, interval_s: float = 900.0) -> None:
-    await asyncio.sleep(10.0)
-    while True:
-        try:
-            await warm_trending_once(race_deadline_s=8.0, background=True)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log.debug("Movies trending warmer hiccup: %s", exc)
-        await asyncio.sleep(max(120.0, float(interval_s)))
-
-
 def _discovery_pool(live: list[TitleItem]) -> list[TitleItem]:
     from .catalog import balanced_titles, curated_titles
 
@@ -2089,11 +2091,10 @@ async def search_titles(query: str, *, limit: int = 6) -> list[TitleItem]:
         return list(cached_hits)[:limit]
 
     core_q = plan.resolved_en or plan.title_query or raw_q
-    local_hits = _local_search_matches(core_q, limit=limit * 3)
-    if local_hits:
-        local_hits = filter_titles(local_hits, kind=plan.kind, genre=plan.genre, year_spec=plan.year_spec)
-        if local_hits:
-            return local_hits[:limit]
+    local_hits = filter_titles(
+        _local_search_matches(core_q, limit=limit * 3),
+        kind=plan.kind, genre=plan.genre, year_spec=plan.year_spec,
+    )
 
     en_query = core_q
     if has_persian(core_q) and re.search(r"[a-zA-Z]{3}", core_q):
@@ -2170,6 +2171,9 @@ async def search_titles(query: str, *, limit: int = 6) -> list[TitleItem]:
 
     if items and (plan.kind or plan.genre or plan.year_spec):
         items = filter_titles(items, kind=plan.kind, genre=plan.genre, year_spec=plan.year_spec)
+
+    if local_hits:
+        items = _merge_trending_pools(items, local_hits, cap=max(limit, len(items) + len(local_hits)))
 
     if not items:
         matches = supplement_title_hits([], core_q)

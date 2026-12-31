@@ -191,8 +191,8 @@ async def send_path(message: Message, path: Path, display_name: str | None = Non
                     caption: str | None = None, kind: str = "document", sign: bool = True,
                     reply_markup=None, allow_split: bool = True,
                     thumbnail: Path | None = None, title: str | None = None,
-                    performer: str | None = None) -> tuple[str, str]:
-    """Send a local file with FloodWait retry, chat action, optional audio metadata/cover thumbnail, and Limit Bypass (>49 MB)."""
+                    performer: str | None = None, duration: int | None = None) -> tuple[str, str]:
+    """Send a local file with FloodWait retry, chat action, optional audio metadata/duration/cover thumbnail, and Limit Bypass (>49 MB)."""
     size = path.stat().st_size
     if size == 0:
         raise ValueError("empty_file")
@@ -244,6 +244,15 @@ async def send_path(message: Message, path: Path, display_name: str | None = Non
             aud_extra["title"] = title[:120]
         if performer:
             aud_extra["performer"] = performer[:120]
+        resolved_dur = duration
+        if resolved_dur is None and path.is_file():
+            from utils.media_probe import probe_media
+
+            minfo = probe_media(path)
+            if minfo and minfo.duration > 0:
+                resolved_dur = int(round(minfo.duration))
+        if resolved_dur is not None and int(round(resolved_dur)) > 0:
+            aud_extra["duration"] = int(round(resolved_dur))
         m = await _with_flood_retry(lambda: message.answer_audio(f, caption=cap, **aud_extra))
         return m.audio.file_id, "audio"
     if kind == "photo" and size <= PHOTO_LIMIT:
@@ -260,16 +269,18 @@ async def send_path(message: Message, path: Path, display_name: str | None = Non
 
 
 async def send_cached(message: Message, file_id: str, file_type: str,
-                      caption: str | None = None, sign: bool = True) -> None:
+                      caption: str | None = None, sign: bool = True,
+                      reply_markup=None) -> None:
     cap = with_signature(caption, max_len=1024) if sign else caption
+    extra: dict = {"reply_markup": reply_markup} if reply_markup is not None else {}
     if file_type == "sticker":
-        await _with_flood_retry(lambda: message.answer_sticker(file_id))
+        await _with_flood_retry(lambda: message.answer_sticker(file_id, **extra))
         return
     if file_type == "animation":
-        await _with_flood_retry(lambda: message.answer_animation(file_id, caption=cap))
+        await _with_flood_retry(lambda: message.answer_animation(file_id, caption=cap, **extra))
         return
     method = {"video": "answer_video", "audio": "answer_audio", "voice": "answer_voice", "photo": "answer_photo"}.get(file_type, "answer_document")
-    await _with_flood_retry(lambda: getattr(message, method)(file_id, caption=cap))
+    await _with_flood_retry(lambda: getattr(message, method)(file_id, caption=cap, **extra))
 
 
 def human_size(n: int) -> str:

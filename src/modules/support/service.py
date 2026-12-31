@@ -1,8 +1,12 @@
 """Support sub-agent service: tickets in SQLite, quota tracking, validation, and FAQ content (100% UI-agnostic)."""
 from __future__ import annotations
 
+import asyncio
+
 from core.config import settings
 from database import db
+
+_SUBMIT_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
 
 NAME = "support"
 MAX_OPEN_TICKETS = 5
@@ -17,8 +21,8 @@ STATUS_LABELS: dict[str, str] = {
 
 FAQ: list[tuple[str, str]] = [
     (
-        "سقف حجم فایل و Limit Bypass چقدر است؟",
-        "فایل‌های ارسالی شما از سمت تلگرام تا ۲۰ مگابایت پشتیبانی می‌شوند. اما فایل‌های خروجی یا دانلودهای مستقیم بزرگ‌تر از ۴۹ مگابایت (تا سقف ۵۰۰ مگابایت) به‌صورت خودکار با موتور Limit Bypass به بخش‌های ۴۵ مگابایتی تقسیم و به‌ترتیب با حذف خودکار ارسال می‌شوند؛ هر بخش را ذخیره کنید تا بخش بعدی تحویل داده شود.",
+        "حداکثر حجم فایل ارسالی و دریافتی چقدر است؟",
+        "فایل‌هایی که شما می‌فرستید تا ۲۰ مگابایت پشتیبانی می‌شوند. اما خروجی‌ها و دانلودهای بزرگ‌تر از ۴۹ مگابایت (تا سقف ۵۰۰ مگابایت) به‌صورت خودکار به بخش‌های کوچک‌تر تقسیم و به‌ترتیب ارسال می‌شوند تا بدون خطا ذخیره کنید.",
     ),
     (
         "چطور از دانلودر خودکار استفاده کنم؟",
@@ -30,7 +34,7 @@ FAQ: list[tuple[str, str]] = [
     ),
     (
         "چرا یک لینک دانلود نشد؟",
-        "پست‌های خصوصی، صفحات نیازمند ورود به حساب، پخش زنده و محتوای دارای قفل DRM قابل دانلود نیستند. لطفاً لینک عمومی و کامل بفرستید؛ برای فایل‌های مستقیم یا لینک‌های ابری (مثل PixelDrain و MediaFire) بخش «📦 دریافت فایل» بهترین انتخاب است.",
+        "پست‌های خصوصی، صفحات نیازمند ورود به حساب، پخش زنده و ویدیوهای دارای قفل حفاظتی قابل دانلود نیستند. لطفاً لینک عمومی و کامل بفرستید؛ برای فایل‌های مستقیم یا لینک‌های ابری بخش «📦 دریافت فایل» بهترین انتخاب است.",
     ),
     (
         "لینک اشتراکی چنته چیست؟",
@@ -137,10 +141,19 @@ async def get_open_count(user_id: int) -> int:
 
 
 async def submit_ticket(user_id: int, username: str | None, text: str) -> tuple[str, int]:
-    """Create a ticket. Returns `('ok', id)` or `('limit', 0)` when the user has too many open tickets."""
-    if await db.ticket_count_open(user_id) >= MAX_OPEN_TICKETS:
-        return "limit", 0
-    return "ok", await db.ticket_create(user_id, username, text)
+    """Create a ticket atomically per user. Returns `('ok', id)` or `('limit', 0)` when open quota is full."""
+    key = (id(asyncio.get_running_loop()), int(user_id))
+    lock = _SUBMIT_LOCKS.get(key)
+    if lock is None:
+        if len(_SUBMIT_LOCKS) > 2000:
+            for stale_k in [k for k, l in _SUBMIT_LOCKS.items() if not l.locked()]:
+                _SUBMIT_LOCKS.pop(stale_k, None)
+        lock = asyncio.Lock()
+        _SUBMIT_LOCKS[key] = lock
+    async with lock:
+        if await db.ticket_count_open(user_id) >= MAX_OPEN_TICKETS:
+            return "limit", 0
+        return "ok", await db.ticket_create(user_id, username, text)
 
 
 def support_contact() -> str:

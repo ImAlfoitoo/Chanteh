@@ -373,8 +373,8 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
         )
         return
 
-    ticket = await db.ticket_answer(int(tid_raw), reply_text)
-    if not ticket:
+    ticket = await db.ticket_get(int(tid_raw))
+    if not ticket or ticket.get("status") != "open":
         await message.answer(
             step_card(emoji("error"), "پاسخ ثبت نشد", [f"تیکت <code>#{tid_raw}</code> پیدا نشد یا قبلاً پاسخ گرفته است."]),
             parse_mode="HTML",
@@ -412,6 +412,7 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
                     reply_markup=user_kb if idx == sent_parts else None,
                     parse_mode="HTML",
                 )
+        await db.ticket_answer(int(tid_raw), reply_text)
         extra = f" (در {sent_parts} بخش متوالی)" if sent_parts > 1 else ""
         await message.answer(
             step_card(
@@ -427,8 +428,7 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
                 emoji("error"),
                 "کاربر ربات را مسدود کرده است",
                 [
-                    f"◈ پاسخ درخواست <code>#{ticket['id']}</code> در سیستم ذخیره شد، اما کاربر ربات را مسدود (Block) کرده یا دسترسی پیام بسته است.",
-                    "◉ پس از رفع مسدودیت، کاربر می‌تواند پاسخ را از بخش «درخواست‌های من» بخواند.",
+                    f"◈ تیکت <code>#{ticket['id']}</code> باز باقی ماند؛ کاربر ربات را مسدود (Block) کرده یا دسترسی پیام بسته است.",
                 ],
             ),
             parse_mode="HTML",
@@ -445,7 +445,7 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
             step_card(
                 emoji("error"),
                 "ارسال به کاربر ممکن نشد",
-                [f"◈ پاسخ درخواست <code>#{ticket['id']}</code> ذخیره شد، اما تحویل ناموفق بود: {reason}"],
+                [f"◈ تیکت <code>#{ticket['id']}</code> باز باقی ماند؛ تحویل ناموفق بود: {reason}"],
             ),
             parse_mode="HTML",
         )
@@ -454,7 +454,7 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
         if "blocked" in low or "forbidden" in low:
             title = "کاربر ربات را مسدود کرده است"
             detail = (
-                f"◈ پاسخ درخواست <code>#{ticket['id']}</code> در سیستم ذخیره شد، اما کاربر ربات را مسدود (Block) کرده است."
+                f"◈ پاسخ درخواست <code>#{ticket['id']}</code> باز باقی ماند؛ کاربر ربات را مسدود (Block) کرده است."
             )
         elif "deactivated" in low:
             title = "حساب کاربر غیرفعال است"
@@ -465,7 +465,7 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
         else:
             title = "ارسال به کاربر ممکن نشد"
             detail = (
-                f"◈ پاسخ در سیستم ذخیره شد اما پیام به کاربر نرسید: "
+                f"◈ تیکت باز باقی ماند؛ پیام به کاربر نرسید: "
                 f"<code>{html.escape(str(exc)[:140])}</code>"
             )
         await message.answer(step_card(emoji("error"), title, [detail]), parse_mode="HTML")
@@ -474,9 +474,12 @@ async def admin_reply(message: Message, command: CommandObject) -> None:
 @router.callback_query(F.data == "sp:home")
 async def cb_home(call: CallbackQuery, state: FSMContext | None = None) -> None:
     await call.answer()
+    prev_state = await state.get_state() if state is not None else None
     await _set_state_safe(state, SupportSG.home)
     open_count = await service.get_open_count(_uid_from(call))
     if call.message:
+        if prev_state == SupportSG.compose.state:
+            await call.message.answer("↩️ منوی اصلی بازیابی شد.", reply_markup=main_menu())
         await safe_edit_text(
             call.message,
             _home_text(open_count),

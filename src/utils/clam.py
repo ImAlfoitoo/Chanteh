@@ -77,25 +77,31 @@ async def ensure_db(db_dir: Path = CLAMDB_DIR) -> bool:
 
 
 async def scan_file(path: Path, db_dir: Path = CLAMDB_DIR) -> tuple[str, str]:
-    """Returns (status, detail); status in clean | infected | unavailable | error."""
+    """Returns (status, detail); status in clean | infected | unavailable | skipped | error."""
     exe = TOOLS.get("clamscan")
     if not exe:
         return "unavailable", "clamscan not installed"
     if not await ensure_db(db_dir):
         return "unavailable", "virus database missing"
+    max_scan_bytes = 100 * 1024 * 1024
+    try:
+        if path.stat().st_size > max_scan_bytes:
+            return "skipped", "file exceeds 100 MB ClamAV scan ceiling"
+    except OSError:
+        pass
     async with _get_scan_lock():
         await asyncio.to_thread(model_lifecycle.unload_all)
         try:
             code, out, _ = await run_cmd([exe, f"--database={db_dir}", "--no-summary",
                                           "--max-filesize=100M", "--max-scansize=250M",
-                                          "--alert-exceeds-max=yes", str(path)],
+                                          "--alert-exceeds-max=no", str(path)],
                                          timeout=600, ok_codes=(0, 1))
         except CommandError as exc:
             return "error", str(exc)
     for line in out.strip().splitlines():
         if "FOUND" in line:
             if "Heuristics.Limits.Exceeded" in line:
-                return "error", line.split(":", 1)[-1].strip()
+                return "skipped", line.split(":", 1)[-1].strip()
             return "infected", line.split(":", 1)[-1].strip()
     if code == 1:
         return "infected", "threat detected"

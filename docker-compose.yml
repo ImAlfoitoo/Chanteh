@@ -6,10 +6,10 @@ services:
     container_name: chanteh-bot
     restart: unless-stopped
 
-    # Hard container-level compute limits (CPU-only, 4 GB RAM / 2 vCPU AWS Lightsail profile)
-    cpus: "2.0"
-    mem_limit: 3328m
-    memswap_limit: 5g
+    # Hard container-level compute limits (CPU-only, GCP e2-custom-4-6144: 4 vCPU / 6 GB RAM)
+    cpus: "4.0"
+    mem_limit: 4864m
+    memswap_limit: 6912m
 
     # Load BOT_TOKEN and optional PROXY_URL / HTTP_PROXY / HTTPS_PROXY from .env (no hardcoded secrets)
     env_file:
@@ -17,24 +17,26 @@ services:
     environment:
       UI_PREVIEW_MODE: "0"
       MAX_CONCURRENT_JOBS: "1"
-      WHISPER_MODEL: "base"
-      MODEL_IDLE_TIMEOUT_SECONDS: "300"
-      FFMPEG_THREADS: "2"
-      AI_CPU_THREADS: "2"
-      OMP_NUM_THREADS: "2"
-      OPENBLAS_NUM_THREADS: "2"
-      MKL_NUM_THREADS: "2"
-      NUMEXPR_NUM_THREADS: "2"
+      WHISPER_MODEL: "small"
+      MODEL_IDLE_TIMEOUT_SECONDS: "600"
+      FFMPEG_THREADS: "3"
+      AI_CPU_THREADS: "4"
+      OMP_NUM_THREADS: "4"
+      OPENBLAS_NUM_THREADS: "4"
+      MKL_NUM_THREADS: "4"
+      NUMEXPR_NUM_THREADS: "4"
+      RAYON_NUM_THREADS: "4"
       MALLOC_ARENA_MAX: "2"
       OMP_WAIT_POLICY: "PASSIVE"
       KMP_BLOCKTIME: "0"
       PORT: "7860"
+      PYTHONPATH: "/app/src:/app"
       TESSDATA_DIR: "/usr/share/tesseract-ocr/5/tessdata"
-      # Smart SSD auto-expiration & watermark protection
+      # Smart SSD auto-expiration & watermark protection (60-80 GB SSD)
       TEMP_MAX_AGE_SECONDS: "900"
-      STORAGE_MAX_TEMP_MB: "1024"
+      STORAGE_MAX_TEMP_MB: "4096"
       STORAGE_MAX_DISK_PERCENT: "80"
-      STORAGE_MIN_FREE_GB: "8"
+      STORAGE_MIN_FREE_GB: "12"
       FILE_CACHE_TTL_DAYS: "30"
       # Local persistent SQLite WAL (database/chanteh.db); disable legacy remote Turso
       TURSO_DATABASE_URL: ""

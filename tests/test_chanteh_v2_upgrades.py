@@ -228,7 +228,7 @@ async def test_expanded_miniapp_tools_api_and_strict_csp(tmp_path: Path, monkeyp
             ) as r:
                 tr_data = await r.json()
                 assert r.status == 200 and tr_data["ok"] is True
-                assert tr_data["engine"] == "CTranslate2 Offline"
+                assert tr_data["engine"] == "مترجم آفلاین"
                 assert any("\u0600" <= ch <= "\u06FF" for ch in tr_data["translated"])
 
             async with session.post(f"{base}/api/tools/qr", json={"text": "https://chanteh.pages.dev"}) as r:
@@ -261,16 +261,40 @@ async def test_cloudflare_pages_and_worker_bot_deployers_and_token_hygiene(tmp_p
     bot_token = "123456789:AABBCCDDEEFFGGHHIIJJKKLLMMNNOOPPqq"
     assert cf_token not in repr(cf.CloudflareConfig(token=cf_token, account_id=acct_id))
 
-    events: dict = {"pages_created": False, "worker_meta": None, "subdomain_enabled": False, "webhook": None}
+    upload_jwt = "cf_upload_jwt_ephemeral_token"
+    events: dict = {
+        "pages_created": False,
+        "pages_upload_token": False,
+        "pages_assets_uploaded": [],
+        "pages_hashes_upserted": [],
+        "worker_meta": None,
+        "subdomain_enabled": False,
+        "webhook": None,
+    }
 
     async def cf_api(request: web.Request):
-        assert request.headers.get("Authorization") == f"Bearer {cf_token}"
         p = request.path
+        if p in ("/pages/assets/upload", "/pages/assets/upsert-hashes"):
+            assert request.headers.get("Authorization") == f"Bearer {upload_jwt}"
+            if p == "/pages/assets/upload" and request.method == "POST":
+                payload = await request.json()
+                assert isinstance(payload, list) and payload and payload[0]["base64"] is True
+                assert payload[0]["metadata"]["contentType"] == "text/html"
+                events["pages_assets_uploaded"] = payload
+                return web.json_response({"success": True, "result": {}})
+            if p == "/pages/assets/upsert-hashes" and request.method == "POST":
+                payload = await request.json()
+                events["pages_hashes_upserted"] = payload.get("hashes") or []
+                return web.json_response({"success": True, "result": {}})
+        assert request.headers.get("Authorization") == f"Bearer {cf_token}"
         if p == f"/accounts/{acct_id}/pages/projects/demo-site" and request.method == "GET":
             return web.json_response({"success": False, "errors": [{"message": "not found"}]}, status=404)
         if p == f"/accounts/{acct_id}/pages/projects" and request.method == "POST":
             events["pages_created"] = True
             return web.json_response({"success": True, "result": {"name": "demo-site"}}, status=201)
+        if p == f"/accounts/{acct_id}/pages/projects/demo-site/upload-token" and request.method == "GET":
+            events["pages_upload_token"] = True
+            return web.json_response({"success": True, "result": {"jwt": upload_jwt}})
         if p == f"/accounts/{acct_id}/pages/projects/demo-site/deployments" and request.method == "POST":
             reader = await request.multipart()
             fields = {}
@@ -319,6 +343,9 @@ async def test_cloudflare_pages_and_worker_bot_deployers_and_token_hygiene(tmp_p
         pages.api_origin = origin
         p_res = await pages.publish(77, {"index.html": b"<h1>Hi</h1>"}, project_name="demo-site", title="Demo")
         assert events["pages_created"] is True
+        assert events["pages_upload_token"] is True
+        assert len(events["pages_assets_uploaded"]) == 1
+        assert events["pages_hashes_upserted"] == [events["pages_assets_uploaded"][0]["key"]]
         assert p_res.live_url == "https://demo-site.pages.dev"
 
         # 2. Cloudflare Workers 24/7 Telegram Bot deploy + automatic webhook setup

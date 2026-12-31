@@ -1,18 +1,19 @@
-"""Centralized idle-timeout & memory-pressure AI model lifecycle manager for 4 GB RAM CPU-only Linux VPS.
+"""Centralized idle-timeout & memory-pressure AI model lifecycle manager for 6 GB RAM CPU-only Linux VPS.
 
-Tracks last-used timestamps for Whisper, TinyASR, ONNX Super-Resolution, RapidOCR, CTranslate2,
-and sherpa-onnx Noise Cancelling sessions so models are mutually excluded and evicted under
-idle timeouts or memory pressure with gc.collect() + glibc malloc_trim(0).
+Tracks last-used timestamps and active-inference refcounts for Whisper, TinyASR, ONNX Super-Resolution,
+RapidOCR, CTranslate2, and sherpa-onnx Noise Cancelling sessions so models are mutually excluded when idle
+and never evicted mid-inference under idle timeouts or memory pressure (gc.collect + glibc malloc_trim).
 """
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import gc
 import logging
 import sys
 import threading
 import time
-from typing import Callable
+from typing import Callable, Iterator
 
 log = logging.getLogger("chanteh.model_lifecycle")
 
@@ -43,6 +44,7 @@ class ModelLifecycleManager:
         self._lock = threading.Lock()
         self._unloaders: dict[str, Callable[[], bool | None]] = {}
         self._last_used: dict[str, float] = {}
+        self._in_use: dict[str, int] = {}
 
     def register(self, name: str, unloader: Callable[[], bool | None]) -> None:
         with self._lock:
@@ -57,7 +59,32 @@ class ModelLifecycleManager:
         with self._lock:
             self._last_used.pop(name, None)
 
+    @contextlib.contextmanager
+    def use_model(self, name: str) -> Iterator[None]:
+        """Hold an active-inference refcount so eviction & unload_all defer this model until done."""
+        with self._lock:
+            self._in_use[name] = self._in_use.get(name, 0) + 1
+            self._last_used[name] = time.monotonic()
+        try:
+            yield
+        finally:
+            with self._lock:
+                remaining = self._in_use.get(name, 1) - 1
+                if remaining <= 0:
+                    self._in_use.pop(name, None)
+                else:
+                    self._in_use[name] = remaining
+                if name in self._last_used:
+                    self._last_used[name] = time.monotonic()
+
+    def is_in_use(self, name: str) -> bool:
+        with self._lock:
+            return self._in_use.get(name, 0) > 0
+
     def _run_unloader(self, name: str, unloader: Callable[[], bool | None]) -> bool:
+        if self.is_in_use(name):
+            log.debug("Deferring unload for busy model %s", name)
+            return False
         try:
             res = unloader()
             return res is not False
@@ -65,12 +92,17 @@ class ModelLifecycleManager:
             log.warning("Unload failed for model %s: %s", name, exc)
             return False
         finally:
-            self.mark_unloaded(name)
+            if not self.is_in_use(name):
+                self.mark_unloaded(name)
 
     def evict_others(self, keep: str) -> int:
-        """Unload all other registered models except `keep`, reclaiming heap memory."""
+        """Unload all other idle registered models except `keep` (and any currently executing inference)."""
         with self._lock:
-            candidates = [(name, unloader) for name, unloader in self._unloaders.items() if name != keep]
+            candidates = [
+                (name, unloader)
+                for name, unloader in self._unloaders.items()
+                if name != keep and self._in_use.get(name, 0) <= 0
+            ]
 
         evicted: list[str] = []
         for name, unloader in candidates:
@@ -84,10 +116,10 @@ class ModelLifecycleManager:
 
     def evict_if_memory_pressure(
         self,
-        rss_mb_limit: float = 1400.0,
+        rss_mb_limit: float = 2800.0,
         sys_pct_limit: float = 80.0,
     ) -> int:
-        """Evict oldest-used loaded models until process RSS & system RAM % drop below thresholds."""
+        """Evict oldest-used idle loaded models until process RSS & system RAM % drop below thresholds."""
         try:
             rss_mb, sys_pct = _read_memory_usage()
         except Exception as exc:
@@ -103,7 +135,7 @@ class ModelLifecycleManager:
                 loaded = [
                     (ts, name, self._unloaders[name])
                     for name, ts in self._last_used.items()
-                    if name in self._unloaders
+                    if name in self._unloaders and self._in_use.get(name, 0) <= 0
                 ]
             if not loaded:
                 break
@@ -128,18 +160,18 @@ class ModelLifecycleManager:
         return len(evicted)
 
     def unload_idle(self, max_idle_seconds: float | None = None, *, now: float | None = None) -> list[str]:
-        """Unload any registered model that has been idle longer than `max_idle_seconds`."""
+        """Unload any registered idle model that has been inactive longer than `max_idle_seconds`."""
         if max_idle_seconds is None:
             from core.config import settings
 
-            max_idle_seconds = float(getattr(settings, "model_idle_timeout_seconds", 300))
+            max_idle_seconds = float(getattr(settings, "model_idle_timeout_seconds", 600))
         cutoff = max(1.0, float(max_idle_seconds))
         cur = time.monotonic() if now is None else float(now)
 
         candidates: list[tuple[str, Callable[[], bool | None]]] = []
         with self._lock:
             for name, last_ts in list(self._last_used.items()):
-                if (cur - last_ts) >= cutoff and name in self._unloaders:
+                if (cur - last_ts) >= cutoff and name in self._unloaders and self._in_use.get(name, 0) <= 0:
                     candidates.append((name, self._unloaders[name]))
 
         evicted: list[str] = []
@@ -153,10 +185,13 @@ class ModelLifecycleManager:
         return evicted
 
     def unload_all(self) -> list[str]:
-        """Force-unload all registered models cleanly (shutdown / memory pressure / clamscan)."""
+        """Force-unload all idle registered models cleanly (skipping any actively executing inference)."""
         with self._lock:
-            items = list(self._unloaders.items())
-            self._last_used.clear()
+            items = [
+                (name, unloader)
+                for name, unloader in self._unloaders.items()
+                if self._in_use.get(name, 0) <= 0
+            ]
         evicted: list[str] = []
         for name, unloader in items:
             try:
@@ -165,6 +200,9 @@ class ModelLifecycleManager:
                     evicted.append(name)
             except Exception as exc:
                 log.warning("Unload failed for model %s: %s", name, exc)
+            finally:
+                if not self.is_in_use(name):
+                    self.mark_unloaded(name)
         if evicted:
             _trim_process_memory()
         return evicted

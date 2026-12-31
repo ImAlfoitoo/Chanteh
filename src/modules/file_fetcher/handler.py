@@ -503,6 +503,7 @@ def _scan_text(name: str, status: str, detail: str) -> str:
     line = {
         "clean": "✅ در این بررسی بدافزاری شناسایی نشد؛ نتیجه تضمین بی‌خطر بودن فایل نیست.",
         "infected": f"🚨 آلوده شناسایی شد: <b>{html.escape(detail)}</b>",
+        "skipped": "ℹ️ حجم این فایل از سقف ۱۰۰ مگابایت بررسی خودکار ویروس بیشتر است؛ با تکیه بر اطلاعات منبع ارسال می‌شود.",
         "unavailable": f"⚠️ موتور ویروس‌یاب در دسترس نیست ({html.escape(detail)}).",
     }.get(status, f"⚠️ خطا در اسکن: {html.escape(detail[-150:])}")
     return with_signature(step_card(emoji("scan"), "نتیجه ویروس‌یابی", [f"◈ <b>فایل:</b> {n}", f"◉ {line}"]))
@@ -539,40 +540,6 @@ async def _clear_markup(call: CallbackQuery) -> None:
     await safe_clear_markup(call)
 
 
-@router.callback_query(F.data.startswith("ff:r:"))
-async def pick_result(call: CallbackQuery, state: FSMContext) -> None:
-    data = await state.get_data()
-    results = data.get("results") or []
-    try:
-        i = int(call.data.split(":")[2])
-    except (IndexError, ValueError):
-        await call.answer("دکمه نامعتبر است.")
-        return
-    await call.answer()
-    if not call.message:
-        return
-    if i < 0 or i >= len(results):
-        await call.message.answer(
-            step_card(emoji("error"), "فهرست منقضی شد", ["◈ لطفاً دوباره جست‌وجو کنید."]),
-            parse_mode="HTML",
-        )
-        return
-    try:
-        async with progress(call.message, call.from_user.id, "بررسی صفحهٔ دانلود") as status:
-            await status.advance(2)
-            plan = await service.plan_from_url(results[i]["href"], data.get("os", "windows"))
-            if plan:
-                await status.advance(3)
-            await _show_plan(call.message, state, plan)
-    except Exception as exc:
-        hint = _friendly_fetch_error(exc)
-        if hint:
-            await call.message.answer(step_card(emoji("error"), "بررسی صفحه ناموفق بود", [f"◈ {hint}"]), parse_mode="HTML")
-        else:
-            await call.message.answer(format_error_reply(emoji("error"), "بررسی صفحه ناموفق بود", exc), parse_mode="HTML")
-        return
-
-
 @router.callback_query(F.data == "ff:no")
 async def cancel(call: CallbackQuery, state: FSMContext) -> None:
     data = await state.get_data()
@@ -588,11 +555,14 @@ def _grouped_scan_report(scan_results: list[tuple[str, str, str]]) -> str:
     """Build one clean grouped ClamAV summary card instead of spamming one message per file."""
     clean_cnt = sum(1 for _, st, _ in scan_results if st == "clean")
     infected = [(name, det) for name, st, det in scan_results if st == "infected"]
+    skipped_cnt = sum(1 for _, st, _ in scan_results if st == "skipped")
     unavail = sum(1 for _, st, _ in scan_results if st == "unavailable")
-    err_cnt = sum(1 for _, st, _ in scan_results if st not in ("clean", "infected", "unavailable"))
+    err_cnt = sum(1 for _, st, _ in scan_results if st not in ("clean", "infected", "skipped", "unavailable"))
     lines = [f"◈ <b>مجموع فایل‌های اسکن‌شده:</b> {len(scan_results)} مورد"]
     if clean_cnt:
         lines.append(f"✅ <b>پاک:</b> {clean_cnt} فایل")
+    if skipped_cnt:
+        lines.append(f"ℹ️ <b>بزرگ‌تر از سقف اسکن (۱۰۰MB):</b> {skipped_cnt} فایل")
     if infected:
         lines.append(f"🚨 <b>آلوده (مسدود و حذف‌شده):</b> {len(infected)} فایل")
         for name, det in infected[:8]:
@@ -652,7 +622,7 @@ async def _download_plan(msg, uid, status, plan, scan):
                     await msg.answer(_scan_text(path.name, scan_status, detail), parse_mode="HTML")
                 if scan_status == "infected":
                     return False
-                if mandatory_scan and scan_status != "clean":
+                if mandatory_scan and scan_status not in ("clean", "skipped"):
                     raise ValueError(f"scan_unavailable:{scan_status}:{detail}")
             return True
 

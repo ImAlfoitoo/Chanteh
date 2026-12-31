@@ -66,11 +66,14 @@ def engine_inventory() -> dict[str, dict[str, Any]]:
             "rapidocr_ready": ocr_rapid.is_available(),
         },
         "stt": {
-            "engine": "faster-whisper INT8 + Silero VAD",
+            "engine": "TinyASR (dual-pack) + faster-whisper INT8 + Silero VAD",
             "version": _pkg_version("faster-whisper"),
             "staged_models": whisper_snaps,
-            "ready": bool(whisper_snaps),
+            "ready": bool(whisper_snaps) or bool(tinyasr_status["ready"]),
             "tinyasr_onnx_ready": bool(tinyasr_status["ready"]),
+            "tinyasr_models": list(tinyasr_status.get("models_available") or []),
+            "tinyasr_fa_pack": bool(tinyasr_status.get("fa_pack_ready")),
+            "tinyasr_en_fa_pack": bool(tinyasr_status.get("en_fa_pack_ready")),
         },
         "tinyasr": tinyasr_status,
         "denoise": {
@@ -102,9 +105,11 @@ def format_engine_summary_fa() -> list[str]:
     stt = inv["stt"]
     dl = inv["downloader"]
     pairs_lbl = "، ".join(p.replace("_", "→") for p in tr["offline_pairs"]) or "آفلاین نصب نشده"
+    tiny_models = stt.get("tinyasr_models") or []
+    tiny_lbl = f" + TinyASR ({', '.join(tiny_models)})" if stt.get("tinyasr_onnx_ready") and tiny_models else ""
     return [
         f"◈ <b>موتور ترجمه:</b> CTranslate2 INT8 ({pairs_lbl}) + زنجیره آزاد آنلاین",
         f"◈ <b>OCR ترکیبی:</b> Tesseract ({'+'.join(ocr['tesseract_langs']) or '—'}) + RapidOCR ONNX ({'فعال' if ocr['rapidocr_ready'] else 'غیرفعال'})",
-        f"◈ <b>گفتار به متن:</b> faster-whisper INT8 ({', '.join(stt['staged_models']) or '—'})",
+        f"◈ <b>گفتار به متن:</b> faster-whisper INT8 ({', '.join(stt['staged_models']) or '—'}){tiny_lbl}",
         f"◈ <b>دانلودر و سرعت:</b> yt-dlp {dl['yt_dlp_version'] or '—'} · orjson {'فعال' if inv['json']['ready'] else 'غیرفعال'}",
     ]

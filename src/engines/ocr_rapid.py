@@ -47,7 +47,7 @@ def _get_engine():
             from rapidocr_onnxruntime import RapidOCR
             from core.config import settings
 
-            threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
+            threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 4)))
             _engine = RapidOCR(intra_op_num_threads=threads, inter_op_num_threads=1)
         model_lifecycle.touch("rapidocr")
         return _engine
@@ -69,9 +69,10 @@ def extract_text(image_or_path: Path | str | Any, *, min_score: float = 0.5) -> 
         else:
             arr = image_or_path
 
-        engine = _get_engine()
-        result, _elapse = engine(arr)
-        model_lifecycle.touch("rapidocr")
+        with model_lifecycle.use_model("rapidocr"):
+            engine = _get_engine()
+            result, _elapse = engine(arr)
+            model_lifecycle.touch("rapidocr")
         if not result:
             return "", 0.0
         lines: list[str] = []

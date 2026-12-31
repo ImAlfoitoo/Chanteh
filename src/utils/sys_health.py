@@ -25,6 +25,8 @@ class HealthSnapshot:
     tools_total: int
     sr_models: int
     whisper_loaded: bool
+    tinyasr_ready: bool = False
+    tinyasr_models: tuple[str, ...] = ()
 
 
 def _dir_usage(directory: Path) -> tuple[int, int]:
@@ -77,6 +79,17 @@ def collect_health() -> HealthSnapshot:
     except Exception:
         pass
 
+    tinyasr_ready = False
+    tinyasr_models: tuple[str, ...] = ()
+    try:
+        from engines import stt_tinyasr
+
+        ta_status = stt_tinyasr.get_status()
+        tinyasr_ready = bool(ta_status.get("ready"))
+        tinyasr_models = tuple(ta_status.get("models_available") or ())
+    except Exception:
+        pass
+
     return HealthSnapshot(
         cpu_percent=round(cpu_pct, 1),
         process_ram_mb=round(proc_ram_mb, 1),
@@ -91,6 +104,8 @@ def collect_health() -> HealthSnapshot:
         tools_total=len(TOOLS),
         sr_models=sr_models,
         whisper_loaded=whisper_loaded,
+        tinyasr_ready=tinyasr_ready,
+        tinyasr_models=tinyasr_models,
     )
 
 
@@ -98,11 +113,12 @@ def format_health_html(snap: HealthSnapshot | None = None) -> str:
     s = snap or collect_health()
     temp_kb = round(s.temp_bytes / 1024, 1)
     whisper_txt = "بارگذاری‌شده" if s.whisper_loaded else "آماده (در حالت انتظار)"
+    tiny_txt = f"آماده ({', '.join(s.tinyasr_models)})" if s.tinyasr_ready and s.tinyasr_models else ("آماده" if s.tinyasr_ready else "غیرفعال")
     return (
         f"⚙️ <b>وضعیت سیستم:</b>\n"
         f"• CPU: <code>{s.cpu_percent}%</code> | سقف FFmpeg: <code>{settings.ffmpeg_threads} رشته</code>\n"
         f"• RAM ربات: <code>{s.process_ram_mb} MB</code> (کل سیستم: <code>{s.system_ram_percent}%</code>)\n"
         f"• فضای آزاد دیسک: <code>{s.disk_free_gb} GB</code> | پوشه temp: <code>{temp_kb} KB</code> ({s.temp_items} فایل)\n"
         f"• صف پردازش: <code>{s.active_jobs}/{s.job_limit}</code> فعال | <code>{s.waiting_jobs}</code> در انتظار\n"
-        f"• ابزارهای محلی: <code>{s.tools_ready}/{s.tools_total}</code> | مدل‌های AI تصویر: <code>{s.sr_models}</code> | Whisper: {whisper_txt}"
+        f"• ابزارهای محلی: <code>{s.tools_ready}/{s.tools_total}</code> | مدل‌های AI تصویر: <code>{s.sr_models}</code> | TinyASR: {tiny_txt} | Whisper: {whisper_txt}"
     )

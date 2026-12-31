@@ -35,7 +35,9 @@ from utils.bot_ui import (
     step_card,
     tool_card,
 )
+from utils.http import is_public_http_url
 from utils.job_queue import Job, cache_sent, checkpoint, deliver_files, progress, run_job, send_path
+from utils.proc import CommandError
 from utils.tg_files import FileTooBig, cleanup, human_size
 
 log = logging.getLogger("chanteh.downloader")
@@ -210,6 +212,12 @@ async def handle_link(message: Message, state: FSMContext) -> None:
     if not url:
         await message.answer(
             step_card(emoji("error"), "لینک معتبر پیدا نشد", ["◈ لطفاً لینک کامل (شروع‌شده با https://) را ارسال کنید."]),
+            parse_mode="HTML",
+        )
+        return
+    if not is_public_http_url(url, require_tld=True):
+        await message.answer(
+            step_card(emoji("error"), "لینک مجاز نیست", ["◈ آدرس‌های داخلی یا خصوصی پشتیبانی نمی‌شوند؛ لطفاً یک لینک عمومی معتبر بفرستید."]),
             parse_mode="HTML",
         )
         return
@@ -515,10 +523,24 @@ async def _direct_file(job: DownloaderJob, info: resolver.LinkInfo, key: str) ->
         await cache_sent(key, fid, ftype)
         await _suggest(message, uid, fid, ftype, path.name)
     except ValueError as exc:
-        await message.answer(
-            step_card(emoji("error"), "حجم فایل زیاد است", ["کیفیت پایین‌تر یا فایل کوچک‌تری را انتخاب کنید و دوباره لینک را بفرستید."]),
-            parse_mode="HTML",
-        )
+        low = str(exc).lower()
+        if "html_download" in low:
+            await message.answer(
+                step_card(emoji("error"), "فایل مستقیم پیدا نشد", ["◈ این آدرس به‌جای فایل، یک صفحه وب برگرداند. لینک مستقیم فایل را ارسال کنید."]),
+                parse_mode="HTML",
+            )
+        elif "too_big" in low:
+            await message.answer(
+                step_card(emoji("error"), "حجم فایل زیاد است", ["کیفیت پایین‌تر یا فایل کوچک‌تری را انتخاب کنید و دوباره لینک را بفرستید."]),
+                parse_mode="HTML",
+            )
+        elif "unsafe_url" in low or "too_many_redirects" in low:
+            await message.answer(
+                step_card(emoji("error"), "لینک مجاز نیست", ["◈ آدرس یا تغییرمسیر آن به مقصد غیرمجاز اشاره می‌کند."]),
+                parse_mode="HTML",
+            )
+        else:
+            await message.answer(format_error_reply(emoji("error"), "دانلود ناموفق بود", exc, context="download"), parse_mode="HTML")
     except FileTooBig as exc:
         await message.answer(
             step_card(emoji("error"), "حجم فایل بیش از سقف مجاز است", [f"◈ حجم فایل ({human_size(exc.args[0])}) بیش از سقف مجاز است."]),
@@ -706,6 +728,23 @@ async def _download(job: DownloaderJob, state: FSMContext, url: str, platform: s
                     )
         if last_name:
             await _suggest(message, uid, last_fid if len(files) == 1 else "", last_ftype, last_name)
+    except CommandError as exc:
+        if exc.code == -1 and "timeout" in (exc.err or "").lower():
+            await message.answer(
+                step_card(
+                    emoji("error"),
+                    "زمان دانلود به پایان رسید",
+                    ["◈ لطفاً کیفیت پایین‌تر (مثل 480p) یا لینک کوتاه‌تری امتحان کنید."],
+                ),
+                parse_mode="HTML",
+            )
+        else:
+            log.warning("download failed %s: %s", url, exc)
+            hint = service.friendly_error(exc)
+            if hint:
+                await message.answer(step_card(emoji("error"), "دانلود ناموفق بود", [f"◈ {hint}"]), parse_mode="HTML")
+            else:
+                await message.answer(format_error_reply(emoji("error"), "دانلود ناموفق بود", exc, context="download"), parse_mode="HTML")
     except asyncio.TimeoutError:
         await message.answer(
             step_card(

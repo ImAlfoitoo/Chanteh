@@ -70,7 +70,7 @@ async def _show_modes(message: Message, state: FSMContext) -> None:
             "ساخت و خواندن کد QR",
             "متن یا لینک را به تصویر مربع‌شکل قابل اسکن تبدیل کنید؛ با فرستادن عکس چنین کدی، محتوای آن را بخوانید.",
             [
-                "<b>تبدیل عکس یا فایل به QR Code:</b> ذخیره امن <code>file_id</code> در چنته بدون اشغال دیسک + لینک اختصاصی چنته",
+                "<b>تبدیل عکس یا فایل به QR Code:</b> ساخت کد اختصاصی برای عکس یا فایل تا هر زمان دوباره دریافت شود",
                 "<b>ساخت QR متنی، Wi-Fi و vCard:</b> تولید تصویر PNG خوانا با میان‌بر سریع <code>wifi: نام / رمز</code> و <code>vcard: نام / تلفن / ایمیل</code>",
                 "<b>اسکن هوشمند QR:</b> بازیابی مستقیم عکس/فایل چنته، خروجی آماده <code>.vcf</code> برای مخاطب، کپی یک‌لمسی رمز Wi-Fi و تشخیص خودکار لینک/ویدیو",
             ],
@@ -476,6 +476,18 @@ async def _read_qr(message, uid, status):
                         f"{emoji('error')} حجم این ویدیو بیشتر از سقف مجاز است؛ از لینک بالا مشاهده کنید.",
                         parse_mode="HTML",
                     )
+                except ValueError as exc:
+                    if str(exc).startswith("too_big:"):
+                        await message.answer(
+                            f"{emoji('error')} حجم این ویدیو بیشتر از سقف مجاز است؛ از لینک بالا مشاهده کنید.",
+                            parse_mode="HTML",
+                        )
+                    else:
+                        log.info("qr video auto-fetch fallback (%s): %s", url, exc)
+                        await message.answer(
+                            "ℹ️ دریافت مستقیم ویدیو ممکن نشد (ممکن است خصوصی یا محدود باشد)؛ لینک مستقیم بالا آماده استفاده است.",
+                            parse_mode="HTML",
+                        )
                 except Exception as exc:
                     log.info("qr video auto-fetch fallback (%s): %s", url, exc)
                     await message.answer(

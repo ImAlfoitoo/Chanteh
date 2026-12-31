@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import asyncio
 import re
+import time
 from pathlib import Path
 from urllib.parse import quote
 
 from core.config import settings
 from utils.cache import TTLCache
 from utils.http import google_translate_via_socks_sync, is_socks_proxy
+from utils.job_queue import checkpoint
 
 _TRANSLATE_CACHE: TTLCache[tuple[str, str], str] = TTLCache(ttl_seconds=600.0, max_size=256)
 _LAST_ENGINE_BY_KEY: TTLCache[tuple[str, str], str] = TTLCache(ttl_seconds=600.0, max_size=256)
@@ -41,9 +43,13 @@ RTL_TARGETS = {"fa", "ar"}
 SUPPORTED_DOC_EXTS = (".txt", ".docx", ".pdf", ".srt", ".vtt")
 
 _PERSIAN_SPECIFIC_RE = re.compile(r"[پچژگکی]")
+_ARABIC_SPECIFIC_RE = re.compile(r"[ةؤإأىكي]")
 _ARABIC_SCRIPT_RE = re.compile(r"[\u0600-\u06FF]")
 _CYRILLIC_RE = re.compile(r"[\u0400-\u04FF]")
+_LATIN_NON_EN_HINT_RE = re.compile(r"[éèêëàâçôùûüäößñ¿¡ğışİĞŞ]", re.I)
 _LINGVA_HOSTS = ("https://lingva.ml", "https://lingva.lunar.icu")
+_LINGVA_COOLDOWN: dict[str, float] = {}
+_LINGVA_COOLDOWN_SECONDS = 120.0
 
 
 def detect_source_language(text: str) -> str:
@@ -51,7 +57,13 @@ def detect_source_language(text: str) -> str:
     sample = (text or "")[:1200]
     ar_hits = len(_ARABIC_SCRIPT_RE.findall(sample))
     if ar_hits >= 2:
-        return "fa" if _PERSIAN_SPECIFIC_RE.search(sample) or ar_hits >= 3 else "ar"
+        fa_hits = len(_PERSIAN_SPECIFIC_RE.findall(sample))
+        ar_spec_hits = len(_ARABIC_SPECIFIC_RE.findall(sample))
+        if ar_spec_hits > fa_hits:
+            return "ar"
+        if fa_hits > 0:
+            return "fa"
+        return "fa"
     if len(_CYRILLIC_RE.findall(sample)) >= 3:
         return "ru"
     return "en"
@@ -123,26 +135,33 @@ def _gtx_translate_blocking(chunk: str, target: str, proxies: dict[str, str] | N
 
 
 def _lingva_translate_blocking(chunk: str, target: str, proxies: dict[str, str] | None) -> str | None:
-    """Free open-source Lingva Translate public JSON API fallback."""
+    """Free open-source Lingva Translate public JSON API fallback with dead-host cooldown."""
     import requests
 
     if len(chunk) > 1800:
         return None
     enc = quote(chunk, safe="")
     headers = {"User-Agent": "Mozilla/5.0"}
+    now = time.monotonic()
     for host in _LINGVA_HOSTS:
+        if _LINGVA_COOLDOWN.get(host, 0.0) > now:
+            continue
         url = f"{host}/api/v1/auto/{target}/{enc}"
+        host_ok = False
         for prx in ((proxies, None) if proxies else (None,)):
             try:
-                r = requests.get(url, headers=headers, proxies=prx, timeout=10)
+                r = requests.get(url, headers=headers, proxies=prx, timeout=8)
                 if r.status_code != 200:
                     continue
                 data = r.json()
                 tr = (data.get("translation") or "").strip()
                 if tr:
+                    _LINGVA_COOLDOWN.pop(host, None)
                     return tr
             except Exception:
                 continue
+        if not host_ok:
+            _LINGVA_COOLDOWN[host] = now + _LINGVA_COOLDOWN_SECONDS
     return None
 
 
@@ -161,12 +180,26 @@ def _mymemory_translate_sub(sub: str, src_guess: str, tgt: str, proxies: dict[st
 
 
 def _ct2_translate_blocking(chunk: str, target: str) -> str | None:
-    """Offline CTranslate2 INT8 + SentencePiece neural translation for Persian <-> English."""
-    src = detect_source_language(chunk)
-    if (src, target) not in (("en", "fa"), ("fa", "en")):
-        return None
+    """Offline CTranslate2 INT8 + SentencePiece neural translation.
+
+    When optional NLLB-200 CT2 INT8 is staged, supports all 8 Chanteh languages.
+    Otherwise gates Argos ``en<->fa`` strictly to confirmed English/Persian inputs.
+    """
     from engines import translation_ct2
 
+    src = detect_source_language(chunk)
+    if translation_ct2.is_nllb_available():
+        if src not in LANGUAGES or target not in LANGUAGES or src == target:
+            return None
+        return translation_ct2.translate_offline(chunk, src, target)
+
+    if (src, target) not in (("en", "fa"), ("fa", "en")):
+        return None
+    if src == "en":
+        # Avoid routing accented European languages (fr/de/es/tr) into English->Persian Argos model.
+        sample = chunk[:400]
+        if len(_LATIN_NON_EN_HINT_RE.findall(sample)) >= 2:
+            return None
     return translation_ct2.translate_offline(chunk, src, target)
 
 
@@ -265,6 +298,7 @@ def _translate_items_batched(items: list[str], target: str, max_batch_chars: int
     results: list[str] = [""] * len(items)
     idx = 0
     while idx < len(items):
+        checkpoint()
         batch_indices: list[int] = []
         batch_parts: list[str] = []
         cur_len = 0
@@ -320,7 +354,11 @@ def _translate_text_single(text: str, target: str, *, use_cache: bool = False) -
         if cached is not None:
             return cached
     chunks = chunk_text(text, limit=4500)
-    out = (" " if "\n" not in text else "\n").join(_translate_chunk_blocking(c, target) for c in chunks)
+    translated_chunks: list[str] = []
+    for c in chunks:
+        checkpoint()
+        translated_chunks.append(_translate_chunk_blocking(c, target))
+    out = (" " if "\n" not in text else "\n").join(translated_chunks)
     if use_cache and out and len(text) <= 800:
         _TRANSLATE_CACHE.set((target, text), out)
     return out

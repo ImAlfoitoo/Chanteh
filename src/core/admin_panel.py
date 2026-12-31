@@ -1583,7 +1583,7 @@ async def cb_admin_abort(call: CallbackQuery, state: FSMContext) -> None:
 async def cb_admin_clean_temp(call: CallbackQuery, state: FSMContext | None = None) -> None:
     if not await _guard_callback(call):
         return
-    max_age = max(3600, getattr(settings, 'temp_max_age_seconds', 900))
+    max_age = max(60, int(getattr(settings, 'temp_max_age_seconds', 900) or 900))
     prompt = step_card('🧹', 'پاک‌سازی فایل‌های موقت', [
         f'فایل‌های موقت بدون تغییر در {max_age // 60} دقیقهٔ اخیر و موارد قدیمی حافظهٔ پنهان پاک می‌شوند.',
     ], 'پاک‌سازی انجام شود؟')

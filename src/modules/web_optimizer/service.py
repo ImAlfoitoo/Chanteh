@@ -99,37 +99,97 @@ def build_responsive_img_snippet(filename: str, width: int, height: int) -> str:
 # ---------- Safe Web Code Minifiers (CSS / HTML / SVG / JS / JSON / XML) ----------
 
 def _minify_css(raw: str) -> str:
-    # Preserve calc() spaces around +/- while collapsing everything else cleanly
-    s = re.sub(r"/\*.*?\*/", "", raw, flags=re.S)
-    s = re.sub(r"\s+", " ", s)
+    """String- and calc()-safe CSS minifier (strips comments and dead whitespace outside quotes/urls)."""
+    out: list[str] = []
+    i, n = 0, len(raw)
+    in_str: str | None = None
+    in_url = False
+    while i < n:
+        ch = raw[i]
+        nxt = raw[i + 1] if i + 1 < n else ""
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(nxt)
+                i += 2
+                continue
+            if ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if in_url:
+            out.append(ch)
+            if ch == ")":
+                in_url = False
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            in_str = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch == "/" and nxt == "*":
+            end = raw.find("*/", i + 2)
+            if end == -1:
+                break
+            i = end + 2
+            continue
+        if raw[i : i + 4].lower() == "url(" and (i == 0 or not raw[i - 1].isalnum()):
+            in_url = True
+            out.append(raw[i : i + 4])
+            i += 4
+            continue
+        if ch.isspace():
+            prev = out[-1] if out else ""
+            if prev and not prev.isspace():
+                out.append(" ")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    # Collapse spaces around structural CSS delimiters only (leaves calc(a + b) intact!)
+    s = "".join(out)
+    # Protect quoted strings & url(...) during delimiter tightening
+    saved: list[str] = []
+
+    def _stash(m: re.Match) -> str:
+        saved.append(m.group(0))
+        return f"__CSS_S_{len(saved) - 1}__"
+
+    s = re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|url\([^)]*\)", _stash, s, flags=re.I)
     s = re.sub(r"\s*([{:;,>~}])\s*", r"\1", s)
     s = re.sub(r";}", "}", s)
+    for idx, tok in enumerate(saved):
+        s = s.replace(f"__CSS_S_{idx}__", tok)
     return s.strip()
 
 
 def _minify_html(raw: str) -> str:
-    """Minify HTML while protecting <pre>, <code>, <textarea>, <script>, and <style> contents."""
+    """Minify HTML while protecting <pre>, <code>, <textarea>, <script>, <style> attrs, and inline spacing."""
     protected: list[str] = []
 
     def _stash(match: re.Match) -> str:
         idx = len(protected)
-        tag = match.group(1).lower()
-        body = match.group(0)
-        if tag == "style":
-            inner = match.group(2)
-            body = f"<style>{_minify_css(inner)}</style>"
+        open_tag = match.group(1)
+        tag = match.group(2).lower()
+        inner = match.group(3)
+        close_tag = match.group(4)
+        body = f"{open_tag}{_minify_css(inner)}{close_tag}" if tag == "style" else match.group(0)
         protected.append(body)
         return f"__CHANTEH_PROTECT_{idx}__"
 
     s = re.sub(
-        r"<(pre|code|textarea|script|style)\b[^>]*>(.*?)</\1>",
+        r"(<(pre|code|textarea|script|style)\b[^>]*>)(.*?)(</\2\s*>)",
         _stash,
         raw,
         flags=re.I | re.S,
     )
     # Remove standard HTML comments but keep IE conditional comments <!--[if ...]>
     s = re.sub(r"<!--(?!\[if).*?-->", "", s, flags=re.S)
-    s = re.sub(r">\s+<", "><", s)
+    # Collapse inter-tag whitespace only around block-level tags so inline `<a>x</a> <b>y</b>` keeps its space!
+    _blocks = r"html|head|body|title|meta|link|script|style|div|section|article|header|footer|nav|main|aside|ul|ol|li|table|thead|tbody|tfoot|tr|td|th|form|fieldset|p|h[1-6]|hr|br"
+    s = re.sub(rf"(</?(?:{_blocks})\b[^>]*>)\s+(<)", r"\1\2", s, flags=re.I)
+    s = re.sub(rf"(>)\s+(</?(?:{_blocks})\b)", r"\1\2", s, flags=re.I)
     s = re.sub(r"[ \t]{2,}", " ", s)
     s = "\n".join(ln.strip() for ln in s.splitlines() if ln.strip())
     for idx, original in enumerate(protected):
@@ -147,8 +207,31 @@ def _minify_svg(raw: str) -> str:
     return "\n".join(ln.strip() for ln in s.splitlines() if ln.strip()).strip()
 
 
+_JS_REGEX_PREFIX_KW = frozenset({
+    "return", "throw", "case", "in", "of", "delete", "void", "typeof", "new", "yield", "await", "else", "do",
+})
+
+
+def _can_start_js_regex(out: list[str]) -> bool:
+    j = len(out) - 1
+    while j >= 0 and out[j].isspace():
+        j -= 1
+    if j < 0:
+        return True
+    last = out[j]
+    if last in "([{,;:!?=&|+-*%^~<>":
+        return True
+    if last.isalnum() or last in ("_", "$"):
+        k = j
+        while k >= 0 and (out[k].isalnum() or out[k] in ("_", "$")):
+            k -= 1
+        word = "".join(out[k + 1 : j + 1])
+        return word in _JS_REGEX_PREFIX_KW
+    return False
+
+
 def _minify_js(raw: str) -> str:
-    """String-aware safe JS minifier: strips block/line comments and dead whitespace without corrupting URLs or literals."""
+    """String- and regex-aware safe JS minifier: strips comments and dead whitespace without corrupting URLs or regexes."""
     out: list[str] = []
     i = 0
     n = len(raw)
@@ -179,12 +262,38 @@ def _minify_js(raw: str) -> str:
             i = end + 2
             out.append(" ")
             continue
-        # Line comment // ... (safe because strings including https:// are handled above)
+        # Line comment // ...
         if ch == "/" and nxt == "/":
             nl = raw.find("\n", i + 2)
             if nl == -1:
                 break
             i = nl
+            continue
+        # Regex literal /.../flags
+        if ch == "/" and _can_start_js_regex(out):
+            out.append(ch)
+            i += 1
+            in_class = False
+            while i < n:
+                rc = raw[i]
+                out.append(rc)
+                if rc == "\\" and i + 1 < n:
+                    i += 1
+                    out.append(raw[i])
+                elif rc == "[":
+                    in_class = True
+                elif rc == "]":
+                    in_class = False
+                elif rc == "/" and not in_class:
+                    i += 1
+                    while i < n and raw[i].isalpha():
+                        out.append(raw[i])
+                        i += 1
+                    break
+                elif rc == "\n":
+                    i += 1
+                    break
+                i += 1
             continue
         out.append(ch)
         i += 1
@@ -209,16 +318,16 @@ def _minify_web_code_blocking(src: Path, out: Path) -> tuple[Path, str]:
             pass
     if ext == ".css":
         out.write_text(_minify_css(raw), encoding="utf-8")
-        return out, "فشرده‌سازی CSS (حذف کامنت‌ها و فضاهای اضافی برای Core Web Vitals)"
+        return out, "فشرده‌سازی CSS (حذف توضیحات و فضاهای اضافه)"
     if ext in (".html", ".htm"):
         out.write_text(_minify_html(raw), encoding="utf-8")
-        return out, "فشرده‌سازی HTML (بهینه‌سازی تگ‌ها و استایل‌های داخلی بدون آسیب به کد)"
+        return out, "فشرده‌سازی HTML بدون آسیب به کدهای داخلی"
     if ext == ".svg":
         out.write_text(_minify_svg(raw), encoding="utf-8")
-        return out, "بهینه‌سازی برداری SVG (حذف متادیتای ویرایشگر با حفظ دقیق viewBox)"
+        return out, "بهینه‌سازی تصویر برداری SVG با حفظ ابعاد دقیق"
     if ext == ".js":
         out.write_text(_minify_js(raw), encoding="utf-8")
-        return out, "فشرده‌سازی امن JavaScript (حذف کامنت‌ها و خطوط خالی با حفظ رشته‌ها)"
+        return out, "فشرده‌سازی امن JavaScript (حذف توضیحات و خطوط خالی)"
     # XML or fallback
     s = re.sub(r"<!--.*?-->", "", raw, flags=re.S)
     s = re.sub(r">\s+<", "><", s)
@@ -290,7 +399,7 @@ def _optimize_image_blocking(
                 rgb_or_rgba = im.convert("RGBA" if has_alpha else "RGB")
                 rgb_or_rgba.save(out, "AVIF", quality=q)
                 if out.exists() and out.stat().st_size > 0:
-                    return out, f"فرمت فوق‌سبک AVIF (کیفیت {q}% + حذف EXIF)", orig_dims, new_dims, "avif"
+                    return out, f"فرمت سبک AVIF (کیفیت {q}٪ و حذف اطلاعات اضافی)", orig_dims, new_dims, "avif"
             except Exception:
                 fmt = "webp"
 
@@ -299,7 +408,7 @@ def _optimize_image_blocking(
             q = quality if quality is not None else 80
             rgb_or_rgba = im.convert("RGBA" if has_alpha else "RGB")
             rgb_or_rgba.save(out, "WEBP", quality=q, method=6)
-            return out, f"فرمت WebP بهینه‌شده برای وب (کیفیت {q}% + حذف EXIF)", orig_dims, new_dims, "webp"
+            return out, f"فرمت WebP بهینه‌شده برای وب (کیفیت {q}٪ و حذف اطلاعات اضافی)", orig_dims, new_dims, "webp"
 
         if fmt == "png":
             out = outdir / f"{src.stem}_web.png"
@@ -318,7 +427,7 @@ def _optimize_image_blocking(
             best_bytes = q_bytes if len(q_bytes) <= len(l_bytes) else l_bytes
             best_bytes = _optimize_png_bytes(best_bytes)
             out.write_bytes(best_bytes)
-            return out, "PNG بهینه‌شده (oxipng) با حفظ شفافیت و حذف متادیتا", orig_dims, new_dims, "png"
+            return out, "PNG بهینه‌شده با حفظ شفافیت و حذف اطلاعات اضافی", orig_dims, new_dims, "png"
 
         # Progressive web JPEG
         out = outdir / f"{src.stem}_web.jpg"
@@ -333,7 +442,7 @@ def _optimize_image_blocking(
         jpg_buf = io.BytesIO()
         rgb.save(jpg_buf, "JPEG", quality=q, optimize=True, progressive=True)
         out.write_bytes(_optimize_jpeg_bytes(jpg_buf.getvalue()))
-        return out, f"JPEG پیشرونده وب (MozJPEG {q}% + حذف EXIF)", orig_dims, new_dims, "jpeg"
+        return out, f"JPEG بهینه‌شده برای وب (کیفیت {q}٪ و حذف اطلاعات اضافی)", orig_dims, new_dims, "jpeg"
 
 
 def _zip_single_blocking(src: Path, out: Path) -> Path:
@@ -387,7 +496,7 @@ async def optimize_single(
             ],
             timeout=900,
         )
-        note = "ویدیو MP4 با FastStart (پخش فوری در مرورگر و حجم بهینه)"
+        note = "ویدیو MP4 بهینه برای پخش سریع در مرورگر"
         eff_fmt = "mp4"
     elif ext in AUDIO_EXTS:
         out = outdir / f"{src.stem}_web.mp3"
@@ -438,7 +547,10 @@ def _pack_bundle_blocking(results: list[WebOptResult], bundle_path: Path) -> Pat
                 arc = name
             zf.write(res.out_path, arcname=arc)
             if res.html_snippet:
-                snippets.append(res.html_snippet)
+                if res.new_dims:
+                    snippets.append(build_responsive_img_snippet(arc, res.new_dims[0], res.new_dims[1]))
+                else:
+                    snippets.append(res.html_snippet)
         if snippets:
             manifest = (
                 "<!-- Chanteh Web Optimizer — CLS-Safe Lazy Image Snippets -->\n"

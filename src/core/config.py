@@ -162,12 +162,45 @@ def tool(name: str) -> str:
     return path
 
 
+def _resolve_tessdata_dir() -> Path:
+    """Resolve effective TESSDATA_DIR, falling back to system Ubuntu/Debian tessdata if local dir is empty."""
+    def _has_traineddata(directory: Path) -> bool:
+        try:
+            return directory.is_dir() and any(directory.glob("*.traineddata"))
+        except OSError:
+            return False
+
+    if _has_traineddata(TESSDATA_DIR):
+        return TESSDATA_DIR
+    for sys_candidate in (
+        Path("/usr/share/tesseract-ocr/5/tessdata"),
+        Path("/usr/share/tesseract-ocr/4.00/tessdata"),
+    ):
+        if _has_traineddata(sys_candidate):
+            return sys_candidate
+    return TESSDATA_DIR
+
+
 def apply_environment() -> None:
-    """Expose tool dirs + TESSDATA_PREFIX + portable local model cache to this process and its children."""
-    os.environ["TESSDATA_PREFIX"] = str(TESSDATA_DIR)
+    """Expose tool dirs, PYTHONPATH, TESSDATA_PREFIX, and portable local model cache to child processes."""
+    effective_tess = _resolve_tessdata_dir()
+    os.environ["TESSDATA_PREFIX"] = str(effective_tess)
     os.environ.setdefault("HF_HOME", str(HF_DIR))
     os.environ.setdefault("HUGGINGFACE_HUB_CACHE", str(HF_DIR / "hub"))
-    ai_threads = str(getattr(globals().get("settings"), "ai_cpu_threads", max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), 2)))))
+
+    # Ensure subprocess workers (`python -m modules.downloader.service`) resolve src/ & repo root outside Docker.
+    src_pair = [str(SRC_DIR), str(BASE_DIR)]
+    existing_pp = [p for p in (os.environ.get("PYTHONPATH") or "").split(os.pathsep) if p]
+    merged_pp = src_pair + [p for p in existing_pp if p not in src_pair]
+    os.environ["PYTHONPATH"] = os.pathsep.join(merged_pp)
+
+    ai_threads = str(
+        getattr(
+            globals().get("settings"),
+            "ai_cpu_threads",
+            max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), _default_ai_cpu_threads()))),
+        )
+    )
     os.environ.setdefault("OMP_NUM_THREADS", ai_threads)
     os.environ.setdefault("OPENBLAS_NUM_THREADS", ai_threads)
     os.environ.setdefault("MKL_NUM_THREADS", ai_threads)
@@ -189,11 +222,11 @@ class Settings:
     admin_ids: tuple[int, ...] = ()
     max_concurrent_jobs: int = 1
     temp_max_age_seconds: int = 900
-    model_idle_timeout_seconds: int = 300
-    ffmpeg_threads: int = 2
-    ai_cpu_threads: int = 2
+    model_idle_timeout_seconds: int = 600
+    ffmpeg_threads: int = 3
+    ai_cpu_threads: int = 4
     proxy_url: str = ""
-    whisper_model: str = "base"
+    whisper_model: str = "small"
     cookies_file: str = ""
     ui_preview_mode: bool = False
     limit_bypass_ttl_seconds: int = 45
@@ -213,9 +246,9 @@ class Settings:
     local_ai_translate_url: str = ""
     local_ai_translate_model: str = "translategemma:4b"
     local_ai_translate_token: str = field(default="", repr=False)
-    storage_max_temp_mb: int = 2048
+    storage_max_temp_mb: int = 4096
     storage_max_disk_percent: float = 80.0
-    storage_min_free_gb: float = 10.0
+    storage_min_free_gb: float = 12.0
     file_cache_ttl_days: int = 30
     file_cache_max_rows: int = 20000
     groq_api_key: str = field(default="", repr=False)
@@ -242,11 +275,16 @@ def _bool(value: str | None, default: bool = False) -> bool:
 
 
 def _default_ffmpeg_threads() -> int:
-    return min(4, max(2, (os.cpu_count() or 4) // 2))
+    # Reserve ~1 vCPU for the asyncio event loop & aiohttp on 4 vCPU hosts (3 threads on 4 vCPU).
+    cpus = os.cpu_count() or 4
+    if cpus >= 4:
+        return 3
+    return max(1, min(3, cpus))
 
 
 def _default_ai_cpu_threads() -> int:
-    return min(4, max(2, os.cpu_count() or 2))
+    # Use up to 4 threads on 4+ vCPU hosts (GCP e2-custom-4-6144 default).
+    return min(4, max(2, os.cpu_count() or 4))
 
 
 def _detect_cookies_file() -> str:
@@ -297,11 +335,11 @@ def load_settings() -> Settings:
         support_username=support,
         max_concurrent_jobs=max(1, _int(os.getenv("MAX_CONCURRENT_JOBS"), 1)),
         temp_max_age_seconds=max(120, _int(os.getenv("TEMP_MAX_AGE_SECONDS"), 900)),
-        model_idle_timeout_seconds=max(60, min(7200, _int(os.getenv("MODEL_IDLE_TIMEOUT_SECONDS"), 300))),
+        model_idle_timeout_seconds=max(60, min(7200, _int(os.getenv("MODEL_IDLE_TIMEOUT_SECONDS"), 600))),
         ffmpeg_threads=max(1, min(8, _int(os.getenv("FFMPEG_THREADS"), _default_ffmpeg_threads()))),
-        ai_cpu_threads=max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), 2))),
+        ai_cpu_threads=max(1, min(6, _int(os.getenv("AI_CPU_THREADS"), _default_ai_cpu_threads()))),
         proxy_url=(os.getenv("PROXY_URL") or "").strip(),
-        whisper_model=(os.getenv("WHISPER_MODEL") or "base").strip(),
+        whisper_model=(os.getenv("WHISPER_MODEL") or "small").strip(),
         groq_api_key=(os.getenv("GROQ_API_KEY") or "").strip(),
         cookies_file=_detect_cookies_file(),
         ui_preview_mode=_bool(os.getenv("UI_PREVIEW_MODE"), False),
@@ -322,9 +360,9 @@ def load_settings() -> Settings:
         local_ai_translate_url=(os.getenv("LOCAL_AI_TRANSLATE_URL") or "").strip(),
         local_ai_translate_model=(os.getenv("LOCAL_AI_TRANSLATE_MODEL") or "translategemma:4b").strip(),
         local_ai_translate_token=(os.getenv("LOCAL_AI_TRANSLATE_TOKEN") or "").strip(),
-        storage_max_temp_mb=max(128, min(32768, _int(os.getenv("STORAGE_MAX_TEMP_MB"), 2048))),
+        storage_max_temp_mb=max(128, min(32768, _int(os.getenv("STORAGE_MAX_TEMP_MB"), 4096))),
         storage_max_disk_percent=max(50.0, min(95.0, _float(os.getenv("STORAGE_MAX_DISK_PERCENT"), 80.0))),
-        storage_min_free_gb=max(1.0, min(100.0, _float(os.getenv("STORAGE_MIN_FREE_GB"), 10.0))),
+        storage_min_free_gb=max(1.0, min(100.0, _float(os.getenv("STORAGE_MIN_FREE_GB"), 12.0))),
         file_cache_ttl_days=max(1, min(365, _int(os.getenv("FILE_CACHE_TTL_DAYS"), 30))),
         file_cache_max_rows=max(500, min(200000, _int(os.getenv("FILE_CACHE_MAX_ROWS"), 20000))),
     )

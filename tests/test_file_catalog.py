@@ -69,15 +69,19 @@ async def test_metadata_reads_all_network_chunks(publisher):
     assert await catalog._json(url + "/metadata") == {"assets": [{"name": "tool.zip"}]}
 
 
-async def test_ad_page_rejected_and_no_partial_file_remains(publisher, tmp_path):
+async def test_ad_page_rejected_and_no_partial_file_remains(publisher, tmp_path, monkeypatch):
+    import utils.http as http_u
     url, _ = publisher
+    monkeypatch.setattr(http_u, "is_public_http_url", lambda u, **kw: str(u).startswith(url))
     with pytest.raises(ValueError, match="html_download"):
         await service.download_file(url + "/trap", tmp_path)
     assert not list(tmp_path.iterdir())
 
 
-async def test_download_checks_actual_size_and_publisher_hash(publisher, tmp_path):
+async def test_download_checks_actual_size_and_publisher_hash(publisher, tmp_path, monkeypatch):
+    import utils.http as http_u
     url, payload = publisher
+    monkeypatch.setattr(http_u, "is_public_http_url", lambda u, **kw: str(u).startswith(url))
     path = await service.download_file(url + "/binary", tmp_path)
     item = {"verified": True, "size": len(payload), "sha256": hashlib.sha256(payload).hexdigest()}
     assert await service.verify_download(path, item) == item["sha256"]
@@ -157,16 +161,13 @@ async def test_github_partial_stream_is_deleted_before_retry(tmp_path, monkeypat
                 raise aiohttp.ClientPayloadError("connection dropped mid-file")
             yield payload
     @asynccontextmanager
-    async def get(*args, **kwargs):
+    async def fetch(*args, **kwargs):
         attempts.append(1)
         assert not list(tmp_path.glob("*.exe"))
         yield SimpleNamespace(url="https://release-assets.githubusercontent.com/app.exe", status=200,
                               headers={"Content-Length": str(len(payload)), "Content-Type": "application/octet-stream"},
                               raise_for_status=lambda: None, content=Content())
-    @asynccontextmanager
-    async def session(*args, **kwargs):
-        yield SimpleNamespace(get=get), None
-    monkeypatch.setattr(service, "http_session", session)
+    monkeypatch.setattr(service, "fetch_public_url", fetch)
     monkeypatch.setattr(service.asyncio, "sleep", AsyncMock())
     path = await service.download_file("https://github.com/publisher/app/releases/download/v1/app.exe", tmp_path)
     assert len(attempts) == 2 and path.read_bytes() == payload
@@ -181,16 +182,13 @@ async def test_github_truncated_stream_without_transport_exception_retries_clean
         async def iter_chunked(self, size):
             yield payload[:20] if len(attempts) == 1 else payload
     @asynccontextmanager
-    async def get(*args, **kwargs):
+    async def fetch(*args, **kwargs):
         assert not list(tmp_path.glob("*.exe"))
         attempts.append(1)
         yield SimpleNamespace(url="https://release-assets.githubusercontent.com/app.exe",
                               headers={"Content-Length": str(len(payload)), "Content-Type": "application/octet-stream"},
                               raise_for_status=lambda: None, content=Content())
-    @asynccontextmanager
-    async def session(*args, **kwargs):
-        yield SimpleNamespace(get=get), None
-    monkeypatch.setattr(service, "http_session", session)
+    monkeypatch.setattr(service, "fetch_public_url", fetch)
     monkeypatch.setattr(service.asyncio, "sleep", AsyncMock())
     path = await service.download_file("https://github.com/publisher/app/releases/download/v1/app.exe", tmp_path)
     assert len(attempts) == 2 and path.read_bytes() == payload

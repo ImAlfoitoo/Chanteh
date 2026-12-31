@@ -144,8 +144,11 @@ class MarketFeed:
 
     async def cached(self, key: str, load: Callable[[], Awaitable[dict]], ttl: int) -> dict:
         cached = self.cache.get(key)
-        if cached and time.monotonic() - cached[0] < ttl:
-            return self.decorate(cached[1], time.monotonic() - cached[0])
+        if cached:
+            age = time.monotonic() - cached[0]
+            eff_ttl = min(ttl, 6) if self._is_negative(cached[1]) else ttl
+            if age < eff_ttl:
+                return self.decorate(cached[1], age)
         task = self.inflight.get(key)
         if task is None:
             async def refresh() -> dict:
@@ -159,6 +162,20 @@ class MarketFeed:
             self.inflight[key] = task
         # A disconnected browser must not cancel the shared refresh for everyone else.
         return self.decorate(await asyncio.shield(task), 0)
+
+    @staticmethod
+    def _is_negative(payload: dict) -> bool:
+        if not isinstance(payload, dict):
+            return True
+        if "coins" in payload and not payload.get("coins"):
+            return True
+        if "points" in payload and not payload.get("points"):
+            return True
+        if "quote" in payload and payload.get("quote") is None:
+            return True
+        if "value" in payload and payload.get("value") is None:
+            return True
+        return False
 
     @staticmethod
     def decorate(payload: dict, age: float) -> dict:
@@ -282,7 +299,21 @@ class MarketFeed:
         rows = await self.crypto()
         source = rows[0]["source"] if rows else ""
         async def load():
-            values = await trader.quotes(request_json, {symbol: (symbol, "", ""), "USDT": ("تتر", "tether", "")}, source) if source else []
+            if not source:
+                return {"quote": None}
+            coin_id = ""
+            if source == "CoinGecko":
+                try:
+                    sr = await request_json("https://api.coingecko.com/api/v3/search", {"query": symbol})
+                    for c in (sr.get("coins") or []) if isinstance(sr, dict) else []:
+                        if str(c.get("symbol") or "").upper() == symbol.upper() and c.get("id"):
+                            coin_id = str(c["id"])
+                            break
+                except Exception:
+                    coin_id = ""
+                if not coin_id:
+                    return {"quote": None}
+            values = await trader.quotes(request_json, {symbol: (symbol, coin_id, ""), "USDT": ("تتر", "tether", "")}, source)
             return {"quote": next((row for row in values if row["code"] == symbol), None)}
         return (await self.cached(f"custom:{source}:{symbol}", load, TTL))["quote"]
 

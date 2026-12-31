@@ -23,7 +23,7 @@ import sys
 
 import aiohttp
 
-from core.config import TOOLS, settings
+from core.config import settings, tool
 from modules.movies import service
 from utils.http import http_session
 from utils.job_queue import run_blocking, run_cmd
@@ -41,7 +41,7 @@ _OFFICIAL_CHANNELS = {
     "lionsgate movies", "a24", "focus features", "crunchyroll", "aniplex usa",
     "toho animation", "kadokawaanime", "kadokawa anime", "bbc", "amc", "fx networks", "showtime",
     "hbo max uk", "warner bros uk ireland", "paramount movies", "funimation", "netflix anime",
-    "crunchyroll dubs", "imdb", "rotten tomatoes trailers", "peacock", "hulu", "disney plus",
+    "crunchyroll dubs", "imdb", "rotten tomatoes trailers", "rotten tomatoes tv", "peacock", "hulu", "disney plus",
     "star wars", "dc", "universal pictures uk", "sony pictures classics", "neon", "mubi",
     "mgm", "amazon mgm studios", "studiocanaluk", "muse asia", "ani one asia", "vizmedia",
     "shonen jump",
@@ -87,7 +87,13 @@ def matches_trailer(item: service.TitleItem, title: str, season: int = 0, episod
     title = _PAIR.sub(lambda m: f"Season {m[1] or m[3]} Episode {m[2] or m[4]}", title)
     seasons = {int(next(group for group in match.groups() if group)) for match in _SEASON.finditer(title)}
     episodes = {int(m[1]) for m in _EPISODE.finditer(title)}
-    if seasons != ({season} if season else set()) or episodes != ({episode} if episode else set()):
+    if episode:
+        if seasons != ({season} if season else set()) or episodes != {episode}:
+            return False
+    elif season == 1:
+        if seasons not in ({1}, set()) or episodes:
+            return False
+    elif seasons != ({season} if season else set()) or episodes:
         return False
     prefix = _TRAILER.split(title, maxsplit=1)[0]
     prefix = _EPISODE.sub(" ", _SEASON.sub(" ", prefix))
@@ -251,7 +257,7 @@ async def _itunes_trailer(item: service.TitleItem, season: int, episode: int) ->
 
 
 async def _jikan(item: service.TitleItem, season: int) -> list[TrailerCandidate]:
-    if (item.kind != "انیمه" and "انیمه" not in item.genres) or season:
+    if (item.kind != "انیمه" and "انیمه" not in item.genres) or season > 1:
         return []
     mal = re.fullmatch(r"mal_(\d+)", item.slug)
     if mal:
@@ -355,14 +361,15 @@ async def _youtube_search(item: service.TitleItem, season: int, episode: int = 0
 
 
 async def _youtube_query(item: service.TitleItem, season: int, query: str, episode: int = 0) -> list[TrailerCandidate]:
-    _, output, _ = await run_cmd(
-        [
-            sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir", "--no-colors",
-            "--dump-single-json", "--flat-playlist", "--skip-download", "--no-warnings",
-            "--socket-timeout", "8", "--retries", "1", "--extractor-retries", "1", query,
-        ],
-        timeout=15,
-    )
+    cmd = [
+        sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir", "--no-colors",
+        "--dump-single-json", "--flat-playlist", "--skip-download", "--no-warnings",
+        "--socket-timeout", "8", "--retries", "1", "--extractor-retries", "1",
+    ]
+    if settings.proxy_url:
+        cmd.extend(["--proxy", settings.proxy_url])
+    cmd.append(query)
+    _, output, _ = await run_cmd(cmd, timeout=15)
     rows = json.loads(output).get("entries") or []
     candidates = []
     for row in rows[:8]:
@@ -374,10 +381,11 @@ async def _youtube_query(item: service.TitleItem, season: int, query: str, episo
         name = str(row.get("title") or "")
         years = service._YEAR_RE.findall(name)
         titles = service._title_forms(item.title_en) | service._title_forms(item.title_fa)
-        title_channel = row.get("channel_is_verified") is True and any(
+        verified = row.get("channel_is_verified")
+        title_channel = verified is True and any(
             a.replace(" ", "") == b.replace(" ", "") for a in service._title_forms(channel) for b in titles
         )
-        official = row.get("channel_is_verified") is True and channel in _OFFICIAL_CHANNELS
+        official = verified in (True, None) and channel in _OFFICIAL_CHANNELS
         if not (official or title_channel) or not matches_trailer(item, name, season, episode):
             continue
         if item.is_movie and item.year[:4].isdigit() and years and item.year[:4] not in years:
@@ -444,18 +452,19 @@ async def _download_direct(candidate: TrailerCandidate, dest: Path) -> Path:
 async def _download(candidate: TrailerCandidate, dest: Path) -> Path:
     if candidate.direct_url:
         return await _download_direct(candidate, dest)
-    await run_cmd(
-        [
-            sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir", "--no-colors",
-            "--no-playlist", "--no-warnings", "--no-progress", "--socket-timeout", "10", "--retries", "1",
-            "--fragment-retries", "1", "--extractor-retries", "1", "--concurrent-fragments", "1",
-            "--max-filesize", str(MAX_SOURCE_BYTES),
-            "--match-filters", f"!is_live & !is_drm & duration >= 8 & duration <= {MAX_DURATION}",
-            "--format", "bv[height<=720][height>=480][ext=mp4]+ba[ext=m4a]/b[height<=720][height>=480][ext=mp4]/bv[height<=720][height>=480]+ba",
-            "--merge-output-format", "mp4", "--output", str(dest / "source.%(ext)s"), candidate.url,
-        ],
-        timeout=45,
-    )
+    cmd = [
+        sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-cache-dir", "--no-colors",
+        "--no-playlist", "--no-warnings", "--no-progress", "--socket-timeout", "10", "--retries", "1",
+        "--fragment-retries", "1", "--extractor-retries", "1", "--concurrent-fragments", "1",
+        "--max-filesize", str(MAX_SOURCE_BYTES),
+        "--match-filters", f"!is_live & !is_drm & duration >= 8 & duration <= {MAX_DURATION}",
+        "--format", "bv[height<=720][height>=480][ext=mp4]+ba[ext=m4a]/b[height<=720][height>=480][ext=mp4]/bv[height<=720][height>=480]+ba/b[height<=720]/b",
+        "--merge-output-format", "mp4", "--output", str(dest / "source.%(ext)s"),
+    ]
+    if settings.proxy_url:
+        cmd.extend(["--proxy", settings.proxy_url])
+    cmd.append(candidate.url)
+    await run_cmd(cmd, timeout=45)
     files = [p for p in dest.iterdir() if p.suffix.lower() in (".mp4", ".mkv", ".webm", ".mov")]
     if len(files) != 1 or not 0 < files[0].stat().st_size <= MAX_SOURCE_BYTES:
         raise TrailerUnavailable("Trailer download did not produce one bounded video file")
@@ -466,7 +475,7 @@ async def _telegram_mp4(source: Path, output: Path) -> TrailerFile:
     info = await run_blocking(probe_media, source)
     if not info or not info.has_video or not info.has_audio or not 8 <= info.duration <= MAX_DURATION:
         raise TrailerUnavailable("Trailer has no usable audio/video or its duration exceeds the trailer limit")
-    ffmpeg = str(TOOLS["ffmpeg"])
+    ffmpeg = tool("ffmpeg")
     common = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", str(source), "-map", "0:v:0", "-map", "0:a:0"]
     compatible = info.video_codec == "h264" and info.audio_codec == "aac" and info.height <= 720 and info.width <= 1280
     if compatible and source.stat().st_size < MAX_TRAILER_BYTES:
@@ -560,6 +569,8 @@ async def _fetch(item, dest, season, episode, on_processing):
                 failures.append(str(exc))
                 (dest / "trailer.mp4").unlink(missing_ok=True)
                 if "sign in to confirm" in str(exc).lower():
-                    raise TrailerUnavailable("YouTube requires sign-in", candidate.url) from exc
+                    watch_url = watch_url or candidate.url
+                    log.warning("YouTube bot-check on %s; trying remaining candidates", candidate.provider)
+                    continue
                 log.warning("Public trailer unavailable (%s): %s", candidate.provider, exc)
     raise TrailerUnavailable("; ".join(failures)[-1400:] or "No matching public trailer found", watch_url)

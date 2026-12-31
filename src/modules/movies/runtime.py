@@ -14,13 +14,13 @@ _ENRICHING: dict[str, asyncio.Task] = {}
 _ENRICHED_AT: dict[str, float] = {}
 
 
-def start_enrichment(item: service.TitleItem, _legacy: str = "") -> asyncio.Task | None:
+def start_enrichment(item: service.TitleItem, _legacy: str = "", *, force: bool = False) -> asyncio.Task | None:
     del _legacy
     key = item.slug
     active = _ENRICHING.get(key)
     if active is not None and not active.done():
         return active
-    if time.monotonic() - _ENRICHED_AT.get(key, 0.0) < 45:
+    if not force and time.monotonic() - _ENRICHED_AT.get(key, 0.0) < 45:
         return None
     if len(_ENRICHING) >= 12:
         return None
@@ -57,7 +57,8 @@ async def restore_trending() -> int:
         items = [service.TitleItem.from_cache_dict(row) for row in snapshot["items"][:240]]
     except (ValueError, TypeError, KeyError):
         return 0
-    service._TRENDING_SWR_POOL.update(items=items, updated_at=0.0)
+    restored_age = max(0.0, time.time() - float(snapshot["saved_at"]))
+    service._TRENDING_SWR_POOL.update(items=items, updated_at=max(0.0, time.monotonic() - restored_age))
     service._remember_titles(items)
     return len(items)
 

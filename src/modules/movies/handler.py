@@ -588,7 +588,7 @@ def _entry_card_html() -> str:
                 "<b>مثال:</b> بریکینگ بد یا <code>Interstellar</code>",
                 "<b>خروجی:</b> کارت مشخصات، پوستر، خلاصه فارسی و ویدیوی تریلر رسمی قابل پخش در تلگرام",
                 "<b>محدودیت:</b> فقط تریلرهای رسمی و عمومی (تا ۴۸ مگابایت، کیفیت مناسب تلگرام)",
-                "<b>منابع:</b> IMDb، Apple iTunes، TVMaze، Jikan، AniList، Kitsu و کانال‌های رسمی یوتیوب",
+                "<b>منبع داده:</b> فهرست رسمی فیلم، سریال و انیمه همراه با تریلرهای تأییدشده",
             ],
             "برای شروع نام فیلم، سریال یا انیمه را بفرستید:",
         )
@@ -870,13 +870,17 @@ async def _perform_search(status: Message, uid: int, query: str, *, state: FSMCo
     result_kb = _search_results_kb(enriched_rows)
     suggestion_kb = _suggestion_kb(query)
     if suggestion_kb:
-        result_kb.inline_keyboard = suggestion_kb.inline_keyboard + result_kb.inline_keyboard
+        result_kb.inline_keyboard = (
+            result_kb.inline_keyboard[:-1]
+            + suggestion_kb.inline_keyboard
+            + result_kb.inline_keyboard[-1:]
+        )
 
     text = with_signature(step_card("🔎", f"نتایج جستجو برای «{html.escape(query[:50])}»", [
         f"◈ <code>{len(enriched_rows)}</code> نتیجه پیدا شد — روی اثر دلخواه بزنید تا مشخصات و تریلر رسمی آن باز شود:",
     ]))
     if state is not None and _current_view():
-        await state.update_data(movie_return_search=(text, result_kb), movie_return_page=None)
+        await state.update_data(movie_return_search=(text, result_kb.model_dump(exclude_none=True)), movie_return_page=None)
     await _edit_card_or_send(status, text, reply_markup=result_kb)
 
 
@@ -886,7 +890,7 @@ async def _begin_search(message: Message, uid: int, query: str, state: FSMContex
     status = message
     if new_message:
         status = await message.answer(
-            step_card("🔎", "در حال جستجو…", [f"◈ جستجوی «{html.escape(query[:60])}» در پایگاه‌های IMDb، TVMaze و انیمه…"]),
+            step_card("🔎", "در حال جستجو…", [f"◈ در حال جستجوی «{html.escape(query[:60])}»…"]),
             parse_mode="HTML",
         )
     await _perform_search(status, uid, query, state=state)
@@ -1087,7 +1091,11 @@ async def _render_trending_list(
         state_data = await state.get_data() if state is not None else {}
         snapshot = state_data.get("movie_snapshot") or {}
         if snapshot.get("filters") == filters:
-            pool = [service.TitleItem.from_cache_dict(it) for it in snapshot["items"]]
+            if "slugs" in snapshot:
+                loaded = await asyncio.gather(*(_load_title(s) for s in snapshot["slugs"]))
+                pool = [it for it in loaded if it is not None]
+            else:
+                pool = [service.TitleItem.from_cache_dict(it) for it in snapshot.get("items", [])]
         elif title:
             await db.movie_search_save(uid, title)
             try:
@@ -1096,12 +1104,14 @@ async def _render_trending_list(
                 hits = []
             hits = service.supplement_title_hits(hits, title)
             pool = service.filter_titles(hits, **criteria, include_unknown_versions=True)
+            service._remember_titles(pool)
             if state is not None:
-                await state.update_data(movie_snapshot={"filters": filters, "items": [it.to_cache_dict() for it in pool]})
+                await state.update_data(movie_snapshot={"filters": filters, "slugs": [it.slug for it in pool]})
         else:
             pool, _ = await service.fetch_trending_page(**criteria, page=1, per_page=240)
+            service._remember_titles(pool)
             if state is not None:
-                await state.update_data(movie_snapshot={"filters": filters, "items": [it.to_cache_dict() for it in pool]})
+                await state.update_data(movie_snapshot={"filters": filters, "slugs": [it.slug for it in pool]})
     except Exception as exc:
         await _edit_card_or_send(msg, format_error_reply("⚠️", "خطا در دریافت نتیجه‌ها", exc), reply_markup=_filter_menu_kb(filters))
         return
@@ -1237,7 +1247,8 @@ async def cb_return_results(call: CallbackQuery, state: FSMContext) -> None:
     if data.get("movie_return_page") and data.get("movie_snapshot"):
         await _render_trending_list(call.message, uid, **data["movie_snapshot"]["filters"], page=data["movie_return_page"], state=state)
     elif data.get("movie_return_search"):
-        text, kb = data["movie_return_search"]
+        text, raw_kb = data["movie_return_search"]
+        kb = InlineKeyboardMarkup.model_validate(raw_kb) if isinstance(raw_kb, dict) else raw_kb
         await _edit_card_or_send(call.message, text, reply_markup=kb)
     else:
         await _edit_card_or_send(call.message, _entry_card_html(), reply_markup=_search_discover_kb())
@@ -1366,16 +1377,24 @@ async def cb_title_detail(call: CallbackQuery) -> None:
         return
     if not item.plot_fa or (item.kind in ("سریال", "انیمه") and not item.seasons) or not item.trailer_yt_id:
         runtime.start_enrichment(item)
-    await _render_title_card(call.message, _uid_from(call), item)
+    await _render_title_card(call.message, _uid_from(call), item, send_poster_if_new=True)
 
 
 @router.callback_query(F.data.startswith("mv:reload:"))
 async def cb_reload_title(call: CallbackQuery) -> None:
-    await call.answer("اطلاعات موجود باز می‌شود؛ داده‌های تازه در پس‌زمینه بررسی می‌شوند.")
-    item = await _load_title((call.data or "").split(":", 2)[2])
+    await call.answer("در حال به‌روزرسانی اطلاعات…")
+    slug = (call.data or "").split(":", 2)[2]
+    item = await _load_title(slug)
     if item:
-        runtime.start_enrichment(item)
-        await _render_title_card(call.message, _uid_from(call), item)
+        task = runtime.start_enrichment(item, force=True)
+        if task is not None:
+            try:
+                refreshed = await asyncio.wait_for(asyncio.shield(task), timeout=4.5)
+                if refreshed is not None:
+                    item = refreshed
+            except Exception:
+                pass
+        await _render_title_card(call.message, _uid_from(call), item, send_poster_if_new=True)
 
 
 @router.callback_query(F.data.startswith("mv:lk:"))
@@ -1522,8 +1541,7 @@ async def cb_trailer(call: CallbackQuery) -> None:
             on_processing=lambda: job.stage(2),
             episode=episode,
         )
-        prov = getattr(result, "provider", "")
-        caption = base_caption + (f"\n<i>منبع: {html.escape(prov)}</i>" if prov else "")
+        caption = base_caption
         await job.advance(3)
         fid, kind = await send_path(
             job.message,

@@ -17,6 +17,14 @@ async function read(url) {
   return JSON.parse((await response.text()).trim());
 }
 
+function parseChange(q) {
+  const raw = q?.dp;
+  if (raw === undefined || raw === null || String(raw).trim() === '') return null;
+  const val = Number(raw);
+  if (!Number.isFinite(val)) return null;
+  return q.dt === 'low' ? -Math.abs(val) : val;
+}
+
 async function snapshot() {
   const [local, tickers] = await Promise.all([
     Promise.any([1, 2].map(async n => {
@@ -36,7 +44,7 @@ async function snapshot() {
       const age = Date.now() - Date.parse(updated_at);
       if (!Number.isFinite(age) || age > 3 * 86400000) continue;
       result.push({ code, name, updated_at, source: 'TGJU', stale: age > 86400000,
-        change_24h: Number(q.dp) * (q.dt === 'low' ? -1 : 1),
+        change_24h: parseChange(q),
         ...(domestic ? { price: price / 10 } : { price_usd: price }) });
     }
     return result;
@@ -53,7 +61,10 @@ async function snapshot() {
     if (!coins.some(q => q.code === code)) coins.push(...quotes({[code]: [`crypto-${slug}`, pairs[code]?.[1] || 'بایننس کوین']}, false));
   }
   const everyday = quotes(iran, true), global = quotes(metals, false);
-  const complete = everyday.some(q => q.code === 'USD') && global.length && coins.length;
+  if (!everyday.length && !global.length && !coins.length) {
+    return { everyday: [], coins: [], metals: [], fetched_at: new Date().toISOString(), status: 'unavailable' };
+  }
+  const complete = everyday.some(q => q.code === 'USD') && global.length > 0 && coins.length > 0;
   return { everyday, coins, metals: global, fetched_at: new Date().toISOString(), status: complete ? 'ok' : 'partial' };
 }
 

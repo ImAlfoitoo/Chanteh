@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import glob
 import html as html_lib
 import io
 import os
@@ -808,11 +809,23 @@ def ocr_lang() -> str:
 
 
 def _searchable_pdf(src: Path, out: Path) -> Path:
-    """Render one bounded RGB page at a time and add Tesseract's invisible text layer."""
+    """Render one bounded RGB page at a time (or load images via Pillow w/ EXIF transpose) and add Tesseract's invisible text layer."""
     import pymupdf
+    from PIL import Image
     from utils.job_queue import checkpoint
 
     language = ocr_lang()
+    if kind_of(src) == "image":
+        checkpoint()
+        with Image.open(src) as im:
+            rgb = _to_rgb_white_bg(im)
+        if max(rgb.size) > 3200:
+            rgb.thumbnail((3200, 3200), Image.Resampling.LANCZOS)
+        pix = pymupdf.Pixmap(pymupdf.csRGB, rgb.width, rgb.height, rgb.tobytes(), False)
+        data = pix.pdfocr_tobytes(language=language, tessdata=str(TESSDATA_DIR))
+        with pymupdf.open(stream=data, filetype="pdf") as layer:
+            layer.save(out, garbage=3, deflate=True)
+        return out
     with pymupdf.open(src) as document, pymupdf.open() as result:
         if document.needs_pass or not 1 <= document.page_count <= PDF_IMAGE_LIMIT:
             raise Unsupported('ocr_page_limit')
@@ -931,23 +944,26 @@ def _image_to_txt(src: Path, out: Path) -> Path:
 _soffice_lock: asyncio.Lock | None = None
 
 
-async def _soffice(src: Path, outdir: Path, fmt: str) -> Path:
+async def _soffice(src: Path, outdir: Path, fmt: str, *, infilter: str | None = None) -> Path:
     """LibreOffice headless convert (single instance, private profile inside ./temp)."""
     global _soffice_lock
     if _soffice_lock is None:
         _soffice_lock = asyncio.Lock()
     profile = (outdir / "_lo_profile").resolve()
+    cmd = [tool("soffice"), f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore"]
+    if infilter:
+        cmd.append(f"--infilter={infilter}")
+    cmd.extend(["--convert-to", fmt, "--outdir", str(outdir), str(src)])
     try:
         async with _soffice_lock:
-            await run_cmd([tool("soffice"), f"-env:UserInstallation={profile.as_uri()}", "--headless", "--norestore",
-                           "--convert-to", fmt, "--outdir", str(outdir), str(src)], timeout=300)
+            await run_cmd(cmd, timeout=300)
     finally:
         shutil.rmtree(profile, ignore_errors=True)
     ext = fmt.split(":")[0]
     out = outdir / f"{src.stem}.{ext}"
     if not out.exists():
-        # LibreOffice sometimes picks .htm or slightly adjusted case
-        matches = list(outdir.glob(f"{src.stem}.*"))
+        # LibreOffice sometimes picks .htm or slightly adjusted case; escape [] in stem
+        matches = list(outdir.glob(f"{glob.escape(src.stem)}.*"))
         if matches:
             return matches[0]
         raise RuntimeError("LibreOffice produced no output")
@@ -1188,7 +1204,7 @@ async def convert(target: str, src: Path, outdir: Path, subfmt: str | None = Non
         if kind == "slides":
             return [await _soffice(src, outdir, "pptx")]
         if kind == "pdf":
-            return [await _soffice(src, outdir, "pptx")]
+            return [await _soffice(src, outdir, "pptx", infilter="impress_pdf_import")]
 
     # 7. Individual Image targets (+ legacy 'image_auto')
     elif eff == "image_auto" or eff in IMAGE_TARGETS:

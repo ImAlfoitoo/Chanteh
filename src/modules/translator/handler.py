@@ -91,9 +91,9 @@ def _lang_panel_text(active: str) -> str:
 
     lbl = service.AUTO_LABEL if active == service.AUTO_TARGET else service.LANGUAGES.get(active, active)
     offline_note = (
-        "◈ <b>موتور پشتیبان آفلاین:</b> CTranslate2 عصبی (فارسی ↔ انگلیسی) فعال"
+        "◈ <b>پشتیبان آفلاین:</b> ترجمهٔ داخلی فارسی ↔ انگلیسی فعال"
         if translation_ct2.available_pairs()
-        else "◈ <b>موتور ترجمه:</b> زنجیره چندلایهٔ رایگان و بدون محدودیت"
+        else "◈ <b>حالت ترجمه:</b> سریع و رایگان"
     )
     return step_card(
         "⚙️",
@@ -196,6 +196,17 @@ async def _deliver_text_translation(
         await _translate_text(message, state, source_text, target_setting, uid, status)
 
 
+_ENGINE_LABELS_FA = {
+    "Open-Weight AI": "ترجمه هوشمند",
+    "Google Neural": "ترجمه آنلاین",
+    "Google GTX": "ترجمه آنلاین",
+    "Lingva": "ترجمه آنلاین",
+    "CTranslate2 Offline": "ترجمه آفلاین",
+    "MyMemory": "ترجمه جایگزین",
+    "Multi-Tier": "ترجمه هوشمند",
+}
+
+
 async def _translate_text(message, state, source_text, target_setting, uid, status):
     workdir = new_workdir(uid)
     try:
@@ -219,10 +230,11 @@ async def _translate_text(message, state, source_text, target_setting, uid, stat
             await state.update_data(last_source_text=source_text, last_eff_target=eff_target)
         lang_fa = service.LANGUAGES.get(eff_target, eff_target)
         engine_used = service.last_engine_used(source_text, eff_target)
+        engine_fa = _ENGINE_LABELS_FA.get(engine_used, "ترجمه هوشمند")
         body = step_card(
             "🌐",
             f"ترجمه به {html.escape(lang_fa)}",
-            [html.escape(translated), f"<i>⚡ موتور: {html.escape(engine_used)}</i>"],
+            [html.escape(translated), f"<i>⚡ روش: {html.escape(engine_fa)}</i>"],
         )
         signed = with_signature(body)
         await status.advance(3)
@@ -318,6 +330,11 @@ async def translate_user_doc(message: Message, state: FSMContext) -> None:
 
 
 async def _translate_document(message, target, uid, status):
+    # Check UI_PREVIEW_MODE before downloading up to 20 MB of document bytes.
+    if service.settings.ui_preview_mode:
+        from utils.queue_manager import PreviewModeIdle
+
+        raise PreviewModeIdle("ui_preview_mode_active")
     workdir = new_workdir(uid)
     try:
         src = await save_incoming(message.bot, message, workdir / "in")

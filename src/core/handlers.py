@@ -435,14 +435,15 @@ async def cb_group_text_action(call: CallbackQuery, state: FSMContext, dispatche
     await dispatcher.feed_update(bot, Update(update_id=-abs(hash((call.id, token))), message=synthetic))
 
 
-@router.message(Command("tools", "movie", "movies", "crypto", "convert", "converter", "sticker", "gif", "file", "file_fetcher", "download", "voice", "transcribe", "translate", "host", "sites"))
+@router.message(Command("tools", "movie", "movies", "crypto", "convert", "converter", "sticker", "gif", "file", "file_fetcher", "download", "voice", "transcribe", "translate", "host", "sites", "music", "song", "آهنگ"))
 async def cmd_feature(message: Message, state: FSMContext, command: CommandObject) -> None:
     from core.group_support import payload_message
     name, args = command.command.lower(), (command.args or "").strip()
     key = {"movie": "movies", "movies": "movies", "crypto": "crypto", "convert": "converter", "converter": "converter",
            "sticker": "sticker_maker", "gif": "converter", "file": "file_fetcher", "file_fetcher": "file_fetcher",
            "download": "downloader", "voice": "voice_to_text", "transcribe": "voice_to_text", "translate": "translator",
-           "host": "website_host", "sites": "website_host"}.get(name)
+           "host": "website_host", "sites": "website_host",
+           "music": "music_finder", "song": "music_finder", "آهنگ": "music_finder"}.get(name)
     if name == "tools":
         await tools(message, state)
         return
@@ -486,6 +487,12 @@ async def cmd_feature(message: Message, state: FSMContext, command: CommandObjec
                 await mod.translate_user_doc(content, state)
             elif content.text:
                 await mod.translate_user_text(content, state)
+        elif key == "music_finder":
+            has_media = any(getattr(content, attr, None) for attr in ("voice", "audio", "video", "video_note", "photo", "document"))
+            if has_media:
+                await mod.handle_media(content, state)
+            elif content.text:
+                await mod.handle_text_or_link(content, state)
 
 
 _QUICK_ALIASES: dict[str, str] = {
@@ -553,6 +560,7 @@ _QUICK_ALIASES: dict[str, str] = {
     "بهبود عکس، صدا و ویدیو": "quality",
     "music": "music_finder",
     "music_finder": "music_finder",
+    "song": "music_finder",
     "آهنگ": "music_finder",
     "پیدا کردن آهنگ": "music_finder",
     "qr": "qrcode_tool",
@@ -634,6 +642,7 @@ def _quick_action_markup(query: str, user_id: int) -> InlineKeyboardMarkup:
     token = _QUICK_ACTIONS.register(user_id, query)
     return InlineKeyboardMarkup(inline_keyboard=[
         [InlineKeyboardButton(text="🎬 جستجوی فیلم و سریال", callback_data=f"ch:act:{token}:movie")],
+        [InlineKeyboardButton(text="🎧 جستجوی آهنگ", callback_data=f"ch:act:{token}:music")],
         [InlineKeyboardButton(text="💎 جستجوی بازار", callback_data=f"ch:act:{token}:crypto")],
         [InlineKeyboardButton(text="🧰 باز کردن ابزارها", callback_data=f"ch:act:{token}:tools")],
     ])
@@ -653,6 +662,8 @@ async def cb_quick_action(call: CallbackQuery, state: FSMContext) -> None:
     message = call.message.model_copy(update={"from_user": call.from_user}).as_(call.bot)
     if action == "movie":
         await cmd_feature(message, state, CommandObject(command="movies", args=query))
+    elif action == "music":
+        await cmd_feature(message, state, CommandObject(command="music", args=query))
     elif action == "crypto":
         await cmd_feature(message, state, CommandObject(command="crypto", args=query))
     elif action == "tools":
@@ -675,8 +686,9 @@ async def _run_quick_query(message: Message, state: FSMContext, raw_query: str) 
         mod = importlib.import_module("modules.support.handler")
         await mod.open_tool(message, state)
         return
-    if target in {"tools", "movie", "movies", "crypto", "convert", "converter", "sticker", "gif", "file", "download", "voice", "translate", "host", "sites"}:
-        await cmd_feature(message, state, CommandObject(command=target, args=args))
+    if target in {"tools", "movie", "movies", "crypto", "convert", "converter", "sticker", "gif", "file", "download", "voice", "translate", "host", "sites", "music", "music_finder", "song", "آهنگ"}:
+        cmd_name = "music" if target in {"music_finder", "song", "آهنگ"} else target
+        await cmd_feature(message, state, CommandObject(command=cmd_name, args=args))
         return
     if target in set(TOOL_LABELS) | set(EXTRA_MODULE_ROUTERS):
         await clear_state(state)
@@ -767,7 +779,7 @@ async def cmd_help(message: Message, state: FSMContext) -> None:
             [
                 "◈ <b>۱. دسترسی سریع:</b> با <code>ch</code> یا <code>/ch</code> منوی چهار بخش را باز کنید؛ مثلاً <code>ch crypto BTC</code> یا <code>ch movie Interstellar</code>.",
                 "◈ <b>۲. دانلود سریع لینک‌ها:</b> هر لینک اینستاگرام، یوتیوب، تیک‌تاک یا لینک مستقیم فایل دارید، بدون رفتن به هیچ منویی مستقیم همین‌جا بفرستید!",
-                "◈ <b>۳. فیلم، سریال و انیمه:</b> نام اثر را جست‌وجو کنید. برای سریال ابتدا فصل، نسخه و قسمت را انتخاب کنید و سپس «دریافت از بهترین منبع» را بزنید.",
+                "◈ <b>۳. فیلم، سریال و انیمه:</b> نام اثر را جست‌وجو کنید تا مشخصات کامل، امتیاز، عوامل و تریلر رسمی (و برای سریال‌ها، تریلر هر فصل) را ببینید.",
                 "◈ <b>۴. ابزارهای روزمره:</b> از دکمه «🧰 ابزارها» می‌توانید ویس را به متن تبدیل کنید، نویز صدا را بگیرید، کیفیت عکس و ویدیو را بالا ببرید، فایل‌ها را به PDF تبدیل کنید یا آهنگ ناشناس را پیدا کنید.",
                 "◈ <b>۵. دعوت دوستان:</b> با دستور /invite لینک دعوت مخصوص خودتان را بگیرید و برای دوستانتان بفرستید.",
                 "◈ <b>۶. بازگشت و لغو:</b> هر جا منصرف شدید دکمه آبی «بازگشت»، دکمه قرمز «منوی اصلی» یا دستور /cancel را بزنید.",
@@ -841,7 +853,16 @@ async def cb_ctx_goto_tool(call: CallbackQuery, state: FSMContext) -> None:
         return
     await call.answer()
     mod = importlib.import_module(f"modules.{tool_key}.handler")
-    await mod.open_tool(call.message, state)
+    target_msg = call.message
+    if (
+        target_msg is not None
+        and getattr(getattr(target_msg, "chat", None), "type", None) == "private"
+        and hasattr(target_msg, "model_copy")
+    ):
+        target_msg = target_msg.model_copy(update={"from_user": call.from_user})
+        if getattr(call, "bot", None) is not None and hasattr(target_msg, "as_"):
+            target_msg = target_msg.as_(call.bot)
+    await mod.open_tool(target_msg, state)
 
 
 @router.callback_query(F.data.startswith("ctx:tr:"))

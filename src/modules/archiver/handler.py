@@ -547,6 +547,9 @@ async def receive_file(message: Message, state: FSMContext) -> None:
                 "compress_level": level,
             },
         )
+        old_wd = data.get("workdir")
+        if old_wd and Path(old_wd) != workdir:
+            cleanup(Path(old_wd))
         await state.update_data(workdir=str(workdir))
         action_fa = {
             "extract": "استخراج آرشیو",
@@ -677,6 +680,7 @@ async def handle_archiver_pending(call: CallbackQuery, state: FSMContext) -> Non
         return
     workdir = Path(job["workdir"])
     if (await state.get_data()).get('workdir') != str(workdir):
+        cleanup(workdir)
         await call.answer('این عملیات منقضی شده است.')
         return
     if choice == "no":

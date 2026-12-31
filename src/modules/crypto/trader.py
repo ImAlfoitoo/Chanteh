@@ -10,7 +10,7 @@ import time
 from typing import Awaitable, Callable
 
 Request = Callable[..., Awaitable[object]]
-SOURCES = ("OKX", "KuCoin", "Bybit", "Kraken", "CoinGecko", "Bitstamp")
+SOURCES = ("OKX", "Kraken", "Bitstamp", "CoinGecko", "KuCoin", "Bybit")
 
 
 def number(value, *, positive=False):
@@ -187,4 +187,71 @@ async def history(request: Request, symbol: str, coin_id: str, days: int, source
     if source == "CoinGecko":
         data = await request(f"https://api.coingecko.com/api/v3/coins/{coin_id}/market_chart", {"vs_currency": "usd", "days": str(days)})
         return (data.get("prices") or []) if isinstance(data, dict) else []
+    if source == "KuCoin":
+        ktype = {1: "15min", 7: "1hour", 30: "1day", 365: "1week"}.get(days)
+        if not ktype or not symbol.isascii() or not symbol.isalnum():
+            return []
+        start_at = now - days * 86400
+        pair = "USDT-USDC" if symbol == "USDT" else f"{symbol}-USDC"
+        payload = await request("https://api.kucoin.com/api/v1/market/candles", {
+            "type": ktype, "symbol": pair, "startAt": str(start_at), "endAt": str(now),
+        })
+        rows = payload.get("data") if isinstance(payload, dict) else None
+        if not isinstance(rows, list) or not rows:
+            if symbol != "USDT":
+                native_p = await request("https://api.kucoin.com/api/v1/market/candles", {
+                    "type": ktype, "symbol": f"{symbol}-USDT", "startAt": str(start_at), "endAt": str(now),
+                })
+                peg_p = await request("https://api.kucoin.com/api/v1/market/candles", {
+                    "type": ktype, "symbol": "USDT-USDC", "startAt": str(start_at), "endAt": str(now),
+                })
+                n_rows = native_p.get("data") if isinstance(native_p, dict) else None
+                p_rows = peg_p.get("data") if isinstance(peg_p, dict) else None
+                if isinstance(n_rows, list) and isinstance(p_rows, list):
+                    peg_map = {int(st): cl for r in p_rows if isinstance(r, list) and len(r) > 2
+                               and (st := number(r[0], positive=True)) and (cl := number(r[2], positive=True))}
+                    pts = [[int(st) * 1000, cl * peg_map[int(st)]] for r in n_rows if isinstance(r, list) and len(r) > 2
+                           and (st := number(r[0], positive=True)) and (cl := number(r[2], positive=True)) and int(st) in peg_map]
+                    pts.sort(key=lambda x: x[0])
+                    return pts
+            return []
+        pts = [[int(st) * 1000, cl] for r in rows if isinstance(r, list) and len(r) > 2
+               and (st := number(r[0], positive=True)) and (cl := number(r[2], positive=True))]
+        pts.sort(key=lambda x: x[0])
+        return pts
+    if source == "Bybit":
+        interval = {1: "15", 7: "60", 30: "D", 365: "W"}.get(days)
+        if not interval or not symbol.isascii() or not symbol.isalnum():
+            return []
+        start_ms = (now - days * 86400) * 1000
+        end_ms = now * 1000
+        pair = "USDTUSDC" if symbol == "USDT" else f"{symbol}USDC"
+        payload = await request("https://api.bybit.com/v5/market/kline", {
+            "category": "spot", "symbol": pair, "interval": interval,
+            "start": str(start_ms), "end": str(end_ms), "limit": "200",
+        })
+        rows = ((payload.get("result") or {}).get("list") or []) if isinstance(payload, dict) else []
+        if not rows and symbol != "USDT":
+            n_p, p_p = await asyncio.gather(
+                request("https://api.bybit.com/v5/market/kline", {
+                    "category": "spot", "symbol": f"{symbol}USDT", "interval": interval,
+                    "start": str(start_ms), "end": str(end_ms), "limit": "200",
+                }),
+                request("https://api.bybit.com/v5/market/kline", {
+                    "category": "spot", "symbol": "USDTUSDC", "interval": interval,
+                    "start": str(start_ms), "end": str(end_ms), "limit": "200",
+                }),
+            )
+            n_rows = ((n_p.get("result") or {}).get("list") or []) if isinstance(n_p, dict) else []
+            p_rows = ((p_p.get("result") or {}).get("list") or []) if isinstance(p_p, dict) else []
+            peg_map = {int(st): cl for r in p_rows if isinstance(r, list) and len(r) > 4
+                       and (st := number(r[0], positive=True)) and (cl := number(r[4], positive=True))}
+            pts = [[int(st), cl * peg_map[int(st)]] for r in n_rows if isinstance(r, list) and len(r) > 4
+                   and (st := number(r[0], positive=True)) and (cl := number(r[4], positive=True)) and int(st) in peg_map]
+            pts.sort(key=lambda x: x[0])
+            return pts
+        pts = [[int(st), cl] for r in rows if isinstance(r, list) and len(r) > 4
+               and (st := number(r[0], positive=True)) and (cl := number(r[4], positive=True))]
+        pts.sort(key=lambda x: x[0])
+        return pts
     return []

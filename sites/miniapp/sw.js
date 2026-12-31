@@ -1,13 +1,50 @@
 // Only public shell assets are cached. Never cache Telegram launch URLs or private data.
-const version = 'chanteh-market-v2';
-const shell = ['/', '/styles.css', '/market/market.css', '/tools/tools.css', '/fonts/Vazirmatn.woff2', '/icon.svg',
-  '/vendor/chart.umd.js', '/app.js', '/api.js', '/ui.js', '/market/index.js', '/market/chart.js', '/market/converter.js',
-  '/tools/index.js'];
-self.addEventListener('install', event => event.waitUntil(caches.open(version).then(cache => cache.addAll(shell))));
-self.addEventListener('activate', event => event.waitUntil(self.clients.claim()));
+const version = 'chanteh-market-v3';
+const relativeShell = [
+  '/',
+  '/styles.css',
+  '/market/market.css',
+  '/tools/tools.css',
+  '/fonts/Vazirmatn.woff2',
+  '/icon.svg',
+  '/vendor/chart.umd.js',
+  '/app.js',
+  '/api.js',
+  '/ui.js',
+  '/market/index.js',
+  '/market/chart.js',
+  '/market/converter.js',
+  '/tools/index.js',
+];
+
+const scopePath = new URL(self.registration.scope).pathname.replace(/\/+$/, '');
+const shell = relativeShell.map(p => (p === '/' ? (scopePath || '/') : `${scopePath}${p}`));
+const shellSet = new Set([
+  ...shell,
+  ...relativeShell.map(p => (p === '/' ? '/miniapp/' : `/miniapp/assets${p}`)),
+]);
+
+self.addEventListener('install', event =>
+  event.waitUntil(
+    caches.open(version).then(cache =>
+      Promise.allSettled(shell.map(url => cache.add(url))),
+    ),
+  ),
+);
+
+self.addEventListener('activate', event =>
+  event.waitUntil(
+    caches.keys()
+      .then(keys => Promise.all(keys.filter(k => k !== version).map(k => caches.delete(k))))
+      .then(() => self.clients.claim()),
+  ),
+);
+
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
-  if (event.request.method !== 'GET' || url.origin !== location.origin || !shell.includes(url.pathname)) return;
+  if (event.request.method !== 'GET' || url.origin !== location.origin) return;
+  const isAsset = shellSet.has(url.pathname) || url.pathname.startsWith('/miniapp/assets/');
+  if (!isAsset) return;
   event.respondWith((async () => {
     const cache = await caches.open(version);
     try {

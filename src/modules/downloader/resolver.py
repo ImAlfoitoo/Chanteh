@@ -22,7 +22,7 @@ from bs4 import BeautifulSoup
 
 from core.config import settings
 from modules.downloader import service
-from utils.http import http_session
+from utils.http import fetch_public_url, http_session
 
 # ---------- actions ----------
 
@@ -167,14 +167,13 @@ async def _get_json(url: str, params: dict | None = None) -> dict | None:
 
 
 async def _get_text(url: str, limit: int = 600_000) -> tuple[str, str]:
-    """Return `(final_url, html_text)`; empty html on failure."""
+    """Return `(final_url, html_text)`; empty html on failure. Validates every redirect hop for SSRF."""
     try:
-        async with http_session(url, settings.proxy_url, headers=_BROWSER_HEADERS, timeout=_timeout(15)) as (s, req_proxy):
-            async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
-                if r.status != 200:
-                    return str(r.url), ""
-                raw = await r.content.read(limit)
-                return str(r.url), raw.decode("utf-8", errors="replace")
+        async with fetch_public_url(url, proxy_url=settings.proxy_url, headers=_BROWSER_HEADERS, timeout=_timeout(15)) as r:
+            if r.status != 200:
+                return str(r.url), ""
+            raw = await r.content.read(limit)
+            return str(r.url), raw.decode("utf-8", errors="replace")
     except Exception:
         return url, ""
 
@@ -301,13 +300,32 @@ async def probe_apple_music(url: str) -> LinkInfo:
 
 async def probe_spotify(url: str) -> LinkInfo:
     data = await _get_json("https://open.spotify.com/oembed", {"url": url})
-    if not data:
+    title = ((data or {}).get("title") or "").strip()
+    author = ((data or {}).get("author_name") or "").strip()
+    thumb = ((data or {}).get("thumbnail_url") or "").strip()
+    if not title or not author:
+        _, page_html = await _get_text(url, limit=350_000)
+        if page_html:
+            soup = BeautifulSoup(page_html, "html.parser")
+            og_title = _og(soup, "og:title") or (soup.title.get_text(strip=True) if soup.title else "")
+            og_desc = _og(soup, "og:description")
+            if not title:
+                title = re.sub(r"\s*-\s*song(?:\s+and\s+lyrics)?\s+by.*$", "", og_title, flags=re.I)
+                title = re.sub(r"\s*\|\s*Spotify$", "", title, flags=re.I).strip()
+            if not author:
+                if "·" in og_desc:
+                    parts = [p.strip() for p in og_desc.split("·") if p.strip()]
+                    if parts:
+                        author = parts[0]
+                if not author:
+                    m_by = re.search(r"song(?:\s+and\s+lyrics)?\s+by\s+([^|\-]+)", og_title, flags=re.I)
+                    if m_by:
+                        author = m_by.group(1).strip()
+            if not thumb:
+                thumb = _og(soup, "og:image")
+    if not title:
         return LinkInfo(url, "spotify", "track", note="metadata_unavailable")
-    return LinkInfo(
-        url, "spotify", "track",
-        title=(data.get("title") or "").strip(), author=(data.get("author_name") or "").strip(),
-        thumb=data.get("thumbnail_url") or "",
-    )
+    return LinkInfo(url, "spotify", "track", title=title, author=author, thumb=thumb)
 
 
 async def probe_soundcloud(url: str) -> LinkInfo:
@@ -441,17 +459,16 @@ async def download_binary(url: str, dest: Path, *, max_bytes: int | None = None)
         max_bytes = get_max_bypass_bytes()
     dest.parent.mkdir(parents=True, exist_ok=True)
     total = 0
-    async with http_session(url, settings.proxy_url, headers=_BROWSER_HEADERS, timeout=_timeout(120)) as (s, req_proxy):
-        async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
-            r.raise_for_status()
-            with open(dest, "wb") as fh:
-                async for chunk in r.content.iter_chunked(262144):
-                    total += len(chunk)
-                    if total > max_bytes:
-                        fh.close()
-                        dest.unlink(missing_ok=True)
-                        raise ValueError(f"too_big:{total}")
-                    fh.write(chunk)
+    async with fetch_public_url(url, proxy_url=settings.proxy_url, headers=_BROWSER_HEADERS, timeout=_timeout(120)) as r:
+        r.raise_for_status()
+        with open(dest, "wb") as fh:
+            async for chunk in r.content.iter_chunked(262144):
+                total += len(chunk)
+                if total > max_bytes:
+                    fh.close()
+                    dest.unlink(missing_ok=True)
+                    raise ValueError(f"too_big:{total}")
+                fh.write(chunk)
     if total == 0:
         dest.unlink(missing_ok=True)
         raise RuntimeError("empty download")

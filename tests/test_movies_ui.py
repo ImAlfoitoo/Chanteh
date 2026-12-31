@@ -210,7 +210,8 @@ async def test_trailer_button_sends_video_without_changing_watched_history(isola
     call = SimpleNamespace(data=f"mv:tr:{item.slug}:0", from_user=SimpleNamespace(id=55), message=sim_msg(uid=55), answer=AsyncMock())
     await mv_h.cb_trailer(call)
     send.assert_awaited_once()
-    assert "Apple iTunes Official" in send.await_args.kwargs["caption"]
+    assert "تلقین" in send.await_args.kwargs["caption"]
+    assert "تریلر رسمی" in send.await_args.kwargs["caption"]
     assert await db.movie_watched_set(55, item.slug) == set()
 
 

@@ -34,16 +34,18 @@ from utils.tg_files import FileTooBig, MEDIA_FILTER, cleanup, human_size, new_wo
 log = logging.getLogger("chanteh.web_optimizer")
 router = Router(name="web_optimizer")
 MAX_BATCH_FILES = 20
-_BATCH_LOCKS: dict[int, asyncio.Lock] = {}
+_BATCH_LOCKS: dict[tuple[int, int], asyncio.Lock] = {}
 
 
 def _batch_lock(uid: int) -> asyncio.Lock:
-    lock = _BATCH_LOCKS.get(uid)
+    key = (id(asyncio.get_running_loop()), int(uid))
+    lock = _BATCH_LOCKS.get(key)
     if lock is None:
         if len(_BATCH_LOCKS) > 2000:
-            _BATCH_LOCKS.clear()
+            for stale_k in [k for k, l in _BATCH_LOCKS.items() if not l.locked()]:
+                _BATCH_LOCKS.pop(stale_k, None)
         lock = asyncio.Lock()
-        _BATCH_LOCKS[uid] = lock
+        _BATCH_LOCKS[key] = lock
     return lock
 
 
@@ -109,8 +111,8 @@ def _dashboard_text(preset: str, max_width: int, batch_mode: bool, batch_count: 
         "بهینه‌سازی وب و سایت",
         "حجم عکس و فایل‌های سایت را کمتر کنید تا صفحه سریع‌تر باز شود؛ تنظیمات پیش‌فرض برای شروع آماده‌اند.",
         [
-            "<b>تصاویر مدرن:</b> تبدیل تکی یا دسته‌ای به <code>WebP / AVIF / Progressive JPEG / PNG</code> با حذف EXIF و تگ <code>&lt;img loading=\"lazy\"&gt;</code>",
-            "<b>کدهای وب و رسانه:</b> مینیفای امن <code>HTML / CSS / JS / SVG / JSON / XML</code> + PDF و ویدیو با <code>FastStart</code> و گزارش سرعت 4G و 3G",
+            "<b>تصاویر سبک‌تر:</b> تبدیل تکی یا دسته‌ای به WebP، AVIF، JPEG یا PNG مناسب سایت",
+            "<b>فایل‌های سایت و رسانه:</b> سبک‌سازی HTML، CSS، JS، SVG، JSON، PDF و ویدیو با گزارش سرعت بارگذاری",
         ],
         "سقف هر فایل ورودی ۲۰MB (حالت دسته‌ای تا ۲۰ فایل در یک بسته ZIP همراه با تگ‌های HTML؛ بسته‌های بزرگ‌تر از ۴۹MB تا ۵۰۰MB خودکار بخش‌بندی می‌شوند).",
         "در صورت نیاز، ابتدا اندازه و نوع خروجی را انتخاب کنید.",
@@ -209,23 +211,27 @@ async def cb_set_width(call: CallbackQuery, state: FSMContext) -> None:
 
 @router.callback_query(F.data == "wo:batch:toggle")
 async def cb_toggle_batch(call: CallbackQuery, state: FSMContext) -> None:
-    data = await state.get_data()
-    new_mode = not bool(data.get("wo_batch", False))
+    uid = call.from_user.id if call.from_user else 0
+    async with _batch_lock(uid):
+        data = await state.get_data()
+        new_mode = not bool(data.get("wo_batch", False))
+        if not new_mode:
+            await cleanup_state_workdir(state)
+            await state.update_data(wo_batch=False, wo_files=[], workdir=None)
+        else:
+            await state.update_data(wo_batch=True)
+        await state.set_state(WebOptSG.ready)
     await call.answer("حالت دسته‌ای روشن شد 📦" if new_mode else "حالت پردازش تکی فوری فعال شد ⚡")
-    if not new_mode:
-        await cleanup_state_workdir(state)
-        await state.update_data(wo_batch=False, wo_files=[], workdir=None)
-    else:
-        await state.update_data(wo_batch=True)
-    await state.set_state(WebOptSG.ready)
     await _refresh_dashboard(call, state)
 
 
 @router.callback_query(F.data == "wo:batch:clear")
 async def cb_clear_batch(call: CallbackQuery, state: FSMContext) -> None:
+    uid = call.from_user.id if call.from_user else 0
+    async with _batch_lock(uid):
+        await cleanup_state_workdir(state)
+        await state.update_data(wo_files=[], workdir=None)
     await call.answer("صف فایل‌ها پاک شد 🗑")
-    await cleanup_state_workdir(state)
-    await state.update_data(wo_files=[], workdir=None)
     await _refresh_dashboard(call, state)
 
 
@@ -279,7 +285,7 @@ async def _run_batch(call, uid, status, files, workdir, preset, max_w):
         summary_lines = [
             f"📦 <b>مجموع حجم:</b> {ltr(human_size(orig_sz))} ← {ltr(human_size(new_sz))} (<b>{pct:.1f}%</b> صرفه‌جویی)",
             f"⚡ <b>سرعت لود 4G:</b> {ltr(service.format_ms(int(metrics['load_4g_before_ms'])))} ← {ltr(service.format_ms(int(metrics['load_4g_after_ms'])))}",
-            f"📶 <b>سرعت لود 3G:</b> {ltr(service.format_ms(int(metrics['load_3g_before_ms'])))} ← {ltr(service.format_ms(int(metrics['load_3g_after_ms'])))} ({metrics['speedup_x']}x سریع‌تر)",
+            f"📶 <b>سرعت لود 3G:</b> {ltr(service.format_ms(int(metrics['load_3g_before_ms'])))} ← {ltr(service.format_ms(int(metrics['load_3g_after_ms'])))}" + (f" ({metrics['speedup_x']}x سریع‌تر)" if float(metrics['speedup_x']) > 1.0 else ""),
             "📄 فایل <code>img_snippets.html</code> با تگ‌های آماده <code>&lt;img loading=\"lazy\"&gt;</code> داخل بسته قرار دارد.",
         ]
         await call.message.answer(
@@ -406,7 +412,7 @@ async def _run_single(message, uid, status, preset, max_w):
             f"🚀 <b>سرعت لود 4G:</b> {ltr(service.format_ms(res.load_4g_before_ms))} ← {ltr(service.format_ms(res.load_4g_after_ms))}"
         )
         report_lines.append(
-            f"📶 <b>سرعت لود 3G:</b> {ltr(service.format_ms(res.load_3g_before_ms))} ← {ltr(service.format_ms(res.load_3g_after_ms))} ({res.speedup_x}x سریع‌تر)"
+            f"📶 <b>سرعت لود 3G:</b> {ltr(service.format_ms(res.load_3g_before_ms))} ← {ltr(service.format_ms(res.load_3g_after_ms))}" + (f" ({res.speedup_x}x سریع‌تر)" if res.speedup_x > 1.0 else "")
         )
         if res.html_snippet:
             report_lines.append(f"🧩 <b>کد آماده:</b> <code>{html.escape(res.html_snippet)}</code>")
@@ -438,7 +444,7 @@ async def _run_single(message, uid, status, preset, max_w):
         cleanup(workdir)
 
 
-@router.message(WebOptSG.ready, ~F.text.in_(MENU_TEXTS))
+@router.message(WebOptSG.ready, ~F.text.startswith("/"), ~F.text.in_(MENU_TEXTS))
 async def invalid_web_input(message: Message, state: FSMContext) -> None:
     data = await state.get_data()
     await message.answer(

@@ -154,13 +154,24 @@ def test_5_staged_linux_vps_deploy_bundle_verified():
     assert svc.is_file() and sh.is_file() and chk.is_file()
 
     svc_txt = svc.read_text(encoding="utf-8")
-    for expected in ("UI_PREVIEW_MODE=0", "WHISPER_MODEL=base", "MAX_CONCURRENT_JOBS=1", "MemoryMax=3400M", "Restart=always"):
+    for expected in (
+        "UI_PREVIEW_MODE=0",
+        "WHISPER_MODEL=small",
+        "MAX_CONCURRENT_JOBS=1",
+        "MemoryHigh=4200M",
+        "MemoryMax=4900M",
+        "CPUQuota=360%",
+        "PORT=7860",
+        "PYTHONPATH=/opt/chanteh/src:/opt/chanteh",
+        "TESSDATA_DIR=/usr/share/tesseract-ocr/5/tessdata",
+        "Restart=always",
+    ):
         assert expected in svc_txt, expected
 
     sh_raw = sh.read_bytes()
     assert b"\r\n" not in sh_raw, "setup_vps.sh must use Unix LF line endings!"
     sh_txt = sh_raw.decode("utf-8")
-    for pkg in ("ffmpeg", "p7zip-full", "libreoffice", "tesseract-ocr", "clamav"):
+    for pkg in ("ffmpeg", "7zip", "libreoffice", "tesseract-ocr", "clamav", "nodejs", "fonts-noto-core", "build_tinyasr.py"):
         assert pkg in sh_txt, pkg
 
 

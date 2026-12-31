@@ -611,7 +611,7 @@ def test_qr_wifi_formatting_and_translator_friendly_errors():
 
 def test_downloader_speed_options_and_early_size_abort():
     opts = dl_s._ydl_options(Path("x"), "720")
-    assert opts["concurrent_fragment_downloads"] == 2
+    assert opts["concurrent_fragment_downloads"] == 4
     assert opts["socket_timeout"] <= 20
     assert opts["retries"] <= 2
     assert opts["max_filesize"] == dl_s.MAX_VIDEO_BYTES

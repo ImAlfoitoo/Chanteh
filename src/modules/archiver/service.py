@@ -10,10 +10,12 @@ import zipfile
 from pathlib import Path, PureWindowsPath
 
 from core.config import settings, tool
-from utils.media_probe import parse_7z_slt
-from utils.proc import CommandError, run_cmd
+from utils.job_queue import checkpoint, run_blocking, run_cmd
+from utils.media_probe import parse_7z_slt, probe_media
+from utils.proc import CommandError
 
 NAME = "archiver"
+MAX_MEDIA_SECONDS = 900  # 15-minute ceiling for video/audio smart compression
 
 ARCHIVE_EXTS = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".iso"}
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".avif", ".jfif"}
@@ -80,6 +82,7 @@ def list_files(root: Path) -> list[Path]:
 def _zip_blocking(files: list[Path], out: Path, base: Path | None) -> Path:
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as z:
         for f in files:
+            checkpoint()
             arc = f.relative_to(base) if base and f.is_relative_to(base) else Path(f.name)
             z.write(f, arc.as_posix())
     return out
@@ -93,7 +96,7 @@ async def make_archive(files: list[Path], out: Path, fmt: str, base: Path | None
     out.parent.mkdir(parents=True, exist_ok=True)
     out.unlink(missing_ok=True)
     if fmt == "zip":
-        return await asyncio.to_thread(_zip_blocking, files, out, base)
+        return await run_blocking(_zip_blocking, files, out, base)
     if fmt == "7z":
         root = base or files[0].parent
         rels = [str(f.relative_to(root)) if f.is_relative_to(root) else str(f) for f in files]
@@ -235,14 +238,14 @@ async def extract(archive: Path, dest: Path) -> list[Path]:
         if "missing volume" in low or "unexpected end of archive" in low or "cannot find volume" in low:
             raise SplitArchiveIncomplete("missing split archive parts") from exc
         raise
-    files = await asyncio.to_thread(list_files, dest)
+    files = await run_blocking(list_files, dest)
     # Unwrap single inner .tar layer automatically for .tar.gz / .tgz / .tar.xz / .tar.bz2
     if len(files) == 1 and files[0].suffix.lower() == ".tar" and archive.suffix.lower() in (".gz", ".tgz", ".bz2", ".xz"):
         inner_tar = files[0]
         await inspect_archive(inner_tar)
         await run_cmd([tool("7z"), "x", "-y", "-p", f"-o{dest}", str(inner_tar)], timeout=900)
         inner_tar.unlink(missing_ok=True)
-        files = await asyncio.to_thread(list_files, dest)
+        files = await run_blocking(list_files, dest)
     if not files:
         raise Unsupported("empty archive")
     return files
@@ -264,7 +267,7 @@ async def merge_or_convert(archives: list[Path], workdir: Path, fmt: str, out_na
                 sub = f"{base}_{idx}"
             used.add(sub.lower())
             await extract(a, tree / sub)
-    return await make_archive(await asyncio.to_thread(list_files, tree), workdir / "out" / out_name, fmt, base=tree)
+    return await make_archive(await run_blocking(list_files, tree), workdir / "out" / out_name, fmt, base=tree)
 
 
 # ---------- Universal Smart Compression Engine ----------
@@ -337,7 +340,7 @@ def _compress_image_blocking(src: Path, outdir: Path, level: str = "balanced") -
             if out.stat().st_size >= orig_size:
                 shutil.copy2(src, out)
                 return out, "تصویر WebP از قبل بهینه بوده است (حفظ نسخه اصلی)"
-            return out, f"فشرده‌سازی هوشمند تصویر WebP (کیفیت {webp_q}% + حذف EXIF)"
+            return out, f"بهینه‌سازی تصویر WebP (کیفیت {webp_q}٪ و حذف اطلاعات اضافی)"
 
         candidates: list[tuple[Path, str]] = []
 
@@ -362,7 +365,7 @@ def _compress_image_blocking(src: Path, outdir: Path, level: str = "balanced") -
         if not has_alpha:
             jpg_c = outdir / f"{src.stem}_cand.jpg"
             im.convert("RGB").save(jpg_c, "JPEG", quality=jpg_q, optimize=True, progressive=True)
-            candidates.append((jpg_c, f"فشرده‌سازی هوشمند تصویر (Progressive JPEG {jpg_q}% + حذف EXIF)"))
+            candidates.append((jpg_c, f"بهینه‌سازی تصویر (JPEG با کیفیت {jpg_q}٪ و حذف اطلاعات اضافی)"))
 
         best_path, best_note = min(candidates, key=lambda pair: pair[0].stat().st_size)
         if best_path.stat().st_size < orig_size:
@@ -398,6 +401,7 @@ def _compress_office_blocking(src: Path, out: Path, level: str = "balanced") -> 
     try:
         with zipfile.ZipFile(src, "r") as zin, zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as zout:
             for item in zin.infolist():
+                checkpoint()
                 raw = zin.read(item.filename)
                 low = item.filename.lower()
                 is_embedded_img = any(low.startswith(pref) for pref in media_prefixes) and low.endswith((".jpg", ".jpeg", ".png"))
@@ -459,7 +463,7 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
     if ext == ".pdf":
         out = outdir / f"{src.stem}_compressed.pdf"
         if level == "strong":
-            await asyncio.to_thread(_compress_pdf_blocking, src, out, "strong")
+            await run_blocking(_compress_pdf_blocking, src, out, "strong")
         else:
             from modules.converter import service as conv_service
 
@@ -469,14 +473,17 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
     # 2. Office Documents (.docx / .xlsx / .pptx / .odt / .ods / .odp)
     if ext in OFFICE_EXTS:
         out = outdir / f"{src.stem}_compressed{ext}"
-        return await asyncio.to_thread(_compress_office_blocking, src, out, level)
+        return await run_blocking(_compress_office_blocking, src, out, level)
 
     # 3. Images
     if ext in IMAGE_EXTS:
-        return await asyncio.to_thread(_compress_image_blocking, src, outdir, level)
+        return await run_blocking(_compress_image_blocking, src, outdir, level)
 
     # 4. Videos
     if ext in VIDEO_EXTS:
+        info = await run_blocking(probe_media, src)
+        if info is not None and info.duration > MAX_MEDIA_SECONDS:
+            raise ValueError(f"media_too_long:{int(info.duration)}")
         out = outdir / f"{src.stem}_compressed.mp4"
         crf = "32" if level == "strong" else "28"
         max_w = "960" if level == "strong" else "1280"
@@ -493,22 +500,25 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
             timeout=900,
         )
         if out.exists() and out.stat().st_size >= orig_size and ext == ".mp4":
-            await asyncio.to_thread(shutil.copy2, src, out)
+            await run_blocking(shutil.copy2, src, out)
             return out, "ویدیو از قبل بهینه بوده است (حفظ نسخه اصلی بدون افت کیفیت)"
-        return out, f"فشرده‌سازی هوشمند ویدیو (H.264 CRF {crf} + FastStart)"
+        return out, "کاهش هوشمند حجم ویدیو با حفظ کیفیت"
 
     # 5. Audio
     if ext in AUDIO_EXTS:
+        info = await run_blocking(probe_media, src)
+        if info is not None and info.duration > MAX_MEDIA_SECONDS:
+            raise ValueError(f"media_too_long:{int(info.duration)}")
         out = outdir / f"{src.stem}_compressed.mp3"
         ab = "64k" if level == "strong" else "96k"
         ff = [tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error", "-threads", str(settings.ffmpeg_threads), "-i", str(src)]
         await run_cmd([*ff, "-vn", "-codec:a", "libmp3lame", "-b:a", ab, str(out)], timeout=600)
         if out.exists() and out.stat().st_size >= orig_size and ext == ".mp3":
-            await asyncio.to_thread(shutil.copy2, src, out)
+            await run_blocking(shutil.copy2, src, out)
             return out, "فایل صوتی از قبل فشرده و بهینه بوده است"
         return out, f"فشرده‌سازی هوشمند صوت (MP3 {ab})"
 
-    # 6. Existing Archives -> Recompress to ultra-dense LZMA2 7z if smaller (guarded against zip bombs/passwords)
+    # 6. Existing Archives -> Recompress to ultra-dense 7z if smaller (guarded against zip bombs/passwords)
     if ext in ARCHIVE_EXTS:
         if ext != ".7z":
             tree = outdir / "_repack_tree"
@@ -521,24 +531,24 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
                     cwd=tree,
                     timeout=600,
                 )
-                await asyncio.to_thread(shutil.rmtree, tree, ignore_errors=True)
+                await run_blocking(shutil.rmtree, tree, ignore_errors=True)
                 if out_7z.exists() and 0 < out_7z.stat().st_size < orig_size:
-                    return out_7z, "بازفشرده‌سازی آرشیو با الگوریتم فوق‌فشرده LZMA2 (7z)"
+                    return out_7z, "بسته‌بندی دوباره با فشرده‌سازی بیشتر (7z)"
             except (EncryptedArchive, ArchiveTooLarge, SplitArchiveIncomplete):
-                await asyncio.to_thread(shutil.rmtree, tree, ignore_errors=True)
+                await run_blocking(shutil.rmtree, tree, ignore_errors=True)
                 raise
             except Exception:
-                await asyncio.to_thread(shutil.rmtree, tree, ignore_errors=True)
+                await run_blocking(shutil.rmtree, tree, ignore_errors=True)
             out_7z.unlink(missing_ok=True)
         # Already compact or 7z -> return intact copy with honest note
         keep = outdir / src.name
         if keep.resolve() != src.resolve():
-            await asyncio.to_thread(shutil.copy2, src, keep)
+            await run_blocking(shutil.copy2, src, keep)
         return keep, "این آرشیو از قبل حداکثر فشرده‌سازی را دارد (بدون تغییر)"
 
-    # 7. General / Text / Code / Binary files -> compare level-9 ZIP vs LZMA2 7z
+    # 7. General / Text / Code / Binary files -> compare level-9 ZIP vs 7z
     zip_out = outdir / f"{src.stem}_compressed.zip"
-    await asyncio.to_thread(_compress_general_zip_blocking, src, zip_out)
+    await run_blocking(_compress_general_zip_blocking, src, zip_out)
     zip_sz = zip_out.stat().st_size
     if level == "strong":
         sz7_out = outdir / f"{src.stem}_compressed.7z"
@@ -550,7 +560,7 @@ async def smart_compress(src: Path, outdir: Path, level: str = "balanced") -> tu
             )
             if sz7_out.exists() and 0 < sz7_out.stat().st_size < int(zip_sz * 0.92):
                 zip_out.unlink(missing_ok=True)
-                return sz7_out, "فشرده‌سازی حداکثری فایل با الگوریتم بدون افت LZMA2 (7z)"
+                return sz7_out, "فشرده‌سازی حداکثری بدون افت کیفیت (7z)"
         except Exception:
             pass
         sz7_out.unlink(missing_ok=True)

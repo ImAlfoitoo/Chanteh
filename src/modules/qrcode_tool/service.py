@@ -1,6 +1,7 @@
 """QR Code generator & smart scanner (pure UI-agnostic business logic: Text/URL/Wi-Fi/vCard + SQLite file_id deep links)."""
 from __future__ import annotations
 
+import os
 import re
 import secrets
 from pathlib import Path
@@ -14,11 +15,12 @@ if TYPE_CHECKING:
     import cv2
     import numpy as np
 
+from core.config import settings
 from database import db
-from utils.http import is_public_http_url
+from utils.http import fetch_public_url, is_public_http_url
 
 NAME = "qrcode_tool"
-BOT_USERNAME = "ChantehTools_bot"
+BOT_USERNAME = (os.environ.get("BOT_USERNAME") or getattr(settings, "bot_username", "") or "ChantehTools_bot").lstrip("@")
 QR_TOKEN_PREFIX = "qr_"
 MAX_QR_BYTES = 2500
 _DIRECT_VIDEO_EXTS = (".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi")
@@ -200,23 +202,19 @@ def _extract_html_title_blocking(html_text: str) -> str:
 
 async def fetch_page_title(url: str, timeout_sec: float = 3.5) -> str:
     """Best-effort fast HTML <title> preview for decoded public website QR links (never raises)."""
-    if not is_public_http_url(url):
+    if not is_public_http_url(url, require_tld=True):
         return ""
     import asyncio
     import aiohttp
 
-    from core.config import settings
-    from utils.http import http_session
-
     try:
         timeout = aiohttp.ClientTimeout(total=timeout_sec, connect=2.5)
         headers = {"User-Agent": "Mozilla/5.0 (Chanteh QR preview)"}
-        async with http_session(url, settings.proxy_url, headers=headers, timeout=timeout) as (s, req_proxy):
-            async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
-                ctype = (r.headers.get("Content-Type") or "").lower()
-                if r.status != 200 or "html" not in ctype:
-                    return ""
-                chunk = await r.content.read(32768)
+        async with fetch_public_url(url, proxy_url=settings.proxy_url, headers=headers, timeout=timeout) as r:
+            ctype = (r.headers.get("Content-Type") or "").lower()
+            if r.status != 200 or "html" not in ctype:
+                return ""
+            chunk = await r.content.read(32768)
         return await asyncio.to_thread(_extract_html_title_blocking, chunk.decode("utf-8", errors="replace"))
     except Exception:
         return ""

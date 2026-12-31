@@ -15,7 +15,7 @@ from bs4 import BeautifulSoup
 from core.config import BASE_DIR, TOOLS, settings
 from database import db
 from utils.errors import friendly_error as _ui_friendly_error
-from utils.http import extract_og_images, http_session, is_public_http_url
+from utils.http import extract_og_images, fetch_public_url, http_session, is_public_http_url
 from utils.media_probe import canonicalize_url
 from utils.job_queue import in_job, run_blocking, run_cmd
 from utils.file_utils import UPLOAD_LIMIT, FileTooBig
@@ -174,10 +174,21 @@ def parse_music_meta(platform: str, title: str, desc: str = "") -> str:
         title = re.sub(r"\s+by\s+", " ", title, flags=re.I)
         return title.strip()
     # spotify: og:description looks like "Artist · Song · 2020"
-    artist = desc.split("·")[0].strip() if "·" in desc else ""
+    artist = ""
+    if "·" in desc:
+        parts = [p.strip() for p in desc.split("·") if p.strip()]
+        if parts:
+            artist = parts[0]
+    if not artist:
+        m_by = re.search(r"song(?:\s+and\s+lyrics)?\s+by\s+([^|\-]+)", title, flags=re.I)
+        if m_by:
+            artist = m_by.group(1).strip()
     title = re.sub(r"\s*-\s*song and lyrics by.*$", "", title, flags=re.I)
+    title = re.sub(r"\s*-\s*song by.*$", "", title, flags=re.I)
     title = re.sub(r"\s*\|\s*Spotify$", "", title, flags=re.I)
-    return f"{title} {artist}".strip()
+    if artist and artist.lower() not in title.lower():
+        return f"{title} {artist}".strip()
+    return title.strip()
 
 
 def _extract_apple_track_id(url: str) -> str | None:
@@ -225,7 +236,8 @@ async def resolve_music_query(url: str, platform: str) -> str:
                                     return f"{tname} {artist}".strip()
             except Exception:
                 pass
-    elif platform == "spotify":
+    oembed_title = ""
+    if platform == "spotify":
         oembed = "https://open.spotify.com/oembed"
         try:
             async with http_session(oembed, settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=timeout) as (s, req_proxy):
@@ -234,20 +246,28 @@ async def resolve_music_query(url: str, platform: str) -> str:
                         data = await r.json(content_type=None)
                         title = (data.get("title") or "").strip()
                         author = (data.get("author_name") or "").strip()
-                        if title:
-                            return f"{title} {author}".strip() if author and author.lower() not in title.lower() else title
+                        if title and author:
+                            return f"{title} {author}".strip() if author.lower() not in title.lower() else title
+                        oembed_title = title
         except Exception:
             pass
 
-    # 2. Fallback: scrape OpenGraph tags from the public page
-    async with http_session(url, settings.proxy_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout) as (s, req_proxy):
-        async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
+    # 2. Fallback: scrape OpenGraph tags from the public page (validates every redirect hop)
+    try:
+        async with fetch_public_url(url, proxy_url=settings.proxy_url, headers={"User-Agent": "Mozilla/5.0"}, timeout=timeout) as r:
             r.raise_for_status()
-            page_html = await r.text(errors="replace")
-    query = await asyncio.to_thread(_parse_music_og_blocking, page_html, platform)
-    if not query:
-        raise ValueError("track name not found")
-    return query
+            raw = await r.content.read(600_000)
+            page_html = raw.decode("utf-8", errors="replace")
+        query = await asyncio.to_thread(_parse_music_og_blocking, page_html, platform)
+        if query:
+            return query
+    except Exception:
+        if oembed_title:
+            return oembed_title
+        raise
+    if oembed_title:
+        return oembed_title
+    raise ValueError("track name not found")
 
 
 def friendly_error(exc: Exception) -> str:
@@ -321,7 +341,7 @@ def _ydl_options(
         "writeinfojson": False,
         "writesubtitles": False,
         "keepvideo": False,
-        "concurrent_fragment_downloads": 2,
+        "concurrent_fragment_downloads": 4,
         "socket_timeout": 15,
         "retries": 2,
         "fragment_retries": 2,
@@ -462,7 +482,7 @@ async def _download_pytubefix_fallback(url: str, code: str, workdir: Path) -> li
         yt = YouTube(url, proxies=proxies) if proxies else YouTube(url)
         fb_dir = workdir / "pytubefix"
         fb_dir.mkdir(parents=True, exist_ok=True)
-        if code == "mp3":
+        if code in AUDIO_CODES:
             stream = yt.streams.filter(only_audio=True).order_by("abr").desc().first()
         else:
             max_h = int(code) if code.isdigit() else 720
@@ -476,7 +496,7 @@ async def _download_pytubefix_fallback(url: str, code: str, workdir: Path) -> li
             return None
         from utils.file_utils import get_max_bypass_bytes
 
-        cap_bytes = max(MAX_AUDIO_SRC_BYTES if code == "mp3" else MAX_VIDEO_BYTES, get_max_bypass_bytes())
+        cap_bytes = max(MAX_AUDIO_SRC_BYTES if code in AUDIO_CODES else MAX_VIDEO_BYTES, get_max_bypass_bytes())
         if getattr(stream, "filesize", 0) and stream.filesize > cap_bytes:
             raise FileTooBig(stream.filesize)
         out_str = stream.download(output_path=str(fb_dir))
@@ -492,9 +512,10 @@ async def _download_pytubefix_fallback(url: str, code: str, workdir: Path) -> li
         return []
     if not dl_path or not dl_path.exists():
         return []
-    if code == "mp3" and dl_path.suffix.lower() != ".mp3":
+    if code in AUDIO_CODES and dl_path.suffix.lower() != ".mp3":
         try:
-            mp3 = await _extract_mp3_local(dl_path, dl_path.parent)
+            abr = "128k" if code == "mp3_mid" else "192k"
+            mp3 = await _extract_mp3_local(dl_path, dl_path.parent, bitrate=abr)
             dl_path.unlink(missing_ok=True)
             return [mp3]
         except Exception:
@@ -544,38 +565,38 @@ async def _download_fxtwitter_fallback(url: str, code: str, workdir: Path) -> li
 
     if not media_urls:
         return []
-    if code == "mp3":
+    if code in AUDIO_CODES:
         media_urls = [item for item in media_urls if item[0] == "video"][:1]
     from utils.file_utils import get_max_bypass_bytes
 
     max_bytes = max(UPLOAD_LIMIT, get_max_bypass_bytes())
     outs: list[Path] = []
     try:
-        async with http_session(media_urls[0][1], settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=aiohttp.ClientTimeout(total=180, connect=10)) as (s, req_proxy):
-            for idx, (kind, murl) in enumerate(media_urls[:8], 1):
-                async with s.get(murl, proxy=req_proxy, allow_redirects=True) as mr:
-                    if mr.status != 200:
-                        continue
-                    clen = int(mr.headers.get("Content-Length") or 0)
-                    if clen > max_bytes:
-                        raise FileTooBig(clen)
-                    ext = ".mp4" if kind == "video" else ".jpg"
-                    dest = fx_dir / f"tweet_{tid}_{idx}{ext}"
-                    written = 0
-                    with open(dest, "wb") as fh:
-                        async for chunk in mr.content.iter_chunked(262144):
-                            written += len(chunk)
-                            if written > max_bytes:
-                                fh.close()
-                                dest.unlink(missing_ok=True)
-                                raise FileTooBig(written)
-                            fh.write(chunk)
-                    if code == "mp3" and kind == "video":
-                        mp3 = await _extract_mp3_local(dest, fx_dir)
-                        dest.unlink(missing_ok=True)
-                        outs.append(mp3)
-                    else:
-                        outs.append(dest)
+        for idx, (kind, murl) in enumerate(media_urls[:8], 1):
+            async with fetch_public_url(murl, proxy_url=settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=aiohttp.ClientTimeout(total=180, connect=10)) as mr:
+                if mr.status != 200:
+                    continue
+                clen = int(mr.headers.get("Content-Length") or 0)
+                if clen > max_bytes:
+                    raise FileTooBig(clen)
+                ext = ".mp4" if kind == "video" else ".jpg"
+                dest = fx_dir / f"tweet_{tid}_{idx}{ext}"
+                written = 0
+                with open(dest, "wb") as fh:
+                    async for chunk in mr.content.iter_chunked(262144):
+                        written += len(chunk)
+                        if written > max_bytes:
+                            fh.close()
+                            dest.unlink(missing_ok=True)
+                            raise FileTooBig(written)
+                        fh.write(chunk)
+                if code in AUDIO_CODES and kind == "video":
+                    abr = "128k" if code == "mp3_mid" else "192k"
+                    mp3 = await _extract_mp3_local(dest, fx_dir, bitrate=abr)
+                    dest.unlink(missing_ok=True)
+                    outs.append(mp3)
+                else:
+                    outs.append(dest)
     except FileTooBig:
         raise
     except Exception:
@@ -603,7 +624,7 @@ def _extract_ig_embed_candidates_blocking(page_html: str, purl: str, code: str) 
         src_v = (vtag.get("src") or "").strip()
         if src_v.startswith("http") and src_v not in [u for _, u in candidates]:
             candidates.append(("video", src_v))
-    if not candidates and code != "mp3":
+    if not candidates and code not in AUDIO_CODES:
         for dm in _IG_DISPLAY_URL_RE.findall(page_html):
             clean = dm.replace("\\u0026", "&").replace("\\/", "/")
             if clean not in [u for _, u in candidates]:
@@ -625,30 +646,39 @@ async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path)
     emb_dir = workdir / "ig_embed"
     emb_dir.mkdir(parents=True, exist_ok=True)
 
-    probe_urls = (
-        f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
-        f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
-        f"https://d.ddinstagram.com/p/{shortcode}/",
-        f"https://d.kkinstagram.com/p/{shortcode}/",
-    )
+    is_reel = any(seg in (urlparse(url).path or "").lower() for seg in ("/reel/", "/reels/", "/tv/"))
+    if is_reel:
+        probe_urls = (
+            f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
+            f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
+            f"https://d.kkinstagram.com/p/{shortcode}/",
+            f"https://d.ddinstagram.com/p/{shortcode}/",
+        )
+    else:
+        probe_urls = (
+            f"https://www.instagram.com/p/{shortcode}/embed/captioned/",
+            f"https://www.instagram.com/reel/{shortcode}/embed/captioned/",
+            f"https://d.kkinstagram.com/p/{shortcode}/",
+            f"https://d.ddinstagram.com/p/{shortcode}/",
+        )
     media_candidates: list[tuple[str, str]] = []  # (kind, direct_url)
     timeout = aiohttp.ClientTimeout(total=18, connect=8)
     headers = {"User-Agent": BROWSER_UA, "Accept-Language": "en-US,en;q=0.9"}
 
     for purl in probe_urls:
         try:
-            async with http_session(purl, settings.proxy_url, headers=headers, timeout=timeout) as (s, req_proxy):
-                async with s.get(purl, proxy=req_proxy, allow_redirects=True) as r:
-                    if r.status != 200:
-                        continue
-                    ctype = (r.headers.get("Content-Type") or "").lower()
-                    if "video/" in ctype:
-                        media_candidates.append(("video", str(r.url)))
-                        break
-                    if "image/" in ctype and code != "mp3":
-                        media_candidates.append(("photo", str(r.url)))
-                        break
-                    page_html = await r.text(errors="replace")
+            async with fetch_public_url(purl, proxy_url=settings.proxy_url, headers=headers, timeout=timeout) as r:
+                if r.status != 200:
+                    continue
+                ctype = (r.headers.get("Content-Type") or "").lower()
+                if "video/" in ctype:
+                    media_candidates.append(("video", str(r.url)))
+                    break
+                if "image/" in ctype and code not in AUDIO_CODES:
+                    media_candidates.append(("photo", str(r.url)))
+                    break
+                raw = await r.content.read(600_000)
+                page_html = raw.decode("utf-8", errors="replace")
             found = await asyncio.to_thread(_extract_ig_embed_candidates_blocking, page_html, purl, code)
             for item in found:
                 if item[1] not in [u for _, u in media_candidates]:
@@ -660,7 +690,7 @@ async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path)
 
     if not media_candidates:
         return []
-    if code == "mp3":
+    if code in AUDIO_CODES:
         media_candidates = [it for it in media_candidates if it[0] == "video"][:1]
         if not media_candidates:
             return []
@@ -670,34 +700,34 @@ async def _download_instagram_embed_fallback(url: str, code: str, workdir: Path)
     max_bytes = max(UPLOAD_LIMIT, get_max_bypass_bytes())
     outs: list[Path] = []
     try:
-        async with http_session(media_candidates[0][1], settings.proxy_url, headers=headers, timeout=aiohttp.ClientTimeout(total=180, connect=10)) as (s, req_proxy):
-            for idx, (kind, murl) in enumerate(media_candidates[:5], 1):
-                async with s.get(murl, proxy=req_proxy, allow_redirects=True) as mr:
-                    if mr.status != 200:
-                        continue
-                    clen = int(mr.headers.get("Content-Length") or 0)
-                    if clen > max_bytes:
-                        raise FileTooBig(clen)
-                    ext = ".mp4" if kind == "video" else ".jpg"
-                    dest = emb_dir / f"ig_{shortcode}_{idx}{ext}"
-                    written = 0
-                    with open(dest, "wb") as fh:
-                        async for chunk in mr.content.iter_chunked(262144):
-                            written += len(chunk)
-                            if written > max_bytes:
-                                fh.close()
-                                dest.unlink(missing_ok=True)
-                                raise FileTooBig(written)
-                            fh.write(chunk)
-                    if dest.stat().st_size == 0:
-                        dest.unlink(missing_ok=True)
-                        continue
-                    if code == "mp3" and kind == "video":
-                        mp3 = await _extract_mp3_local(dest, emb_dir)
-                        dest.unlink(missing_ok=True)
-                        outs.append(mp3)
-                    else:
-                        outs.append(dest)
+        for idx, (kind, murl) in enumerate(media_candidates[:5], 1):
+            async with fetch_public_url(murl, proxy_url=settings.proxy_url, headers=headers, timeout=aiohttp.ClientTimeout(total=180, connect=10)) as mr:
+                if mr.status != 200:
+                    continue
+                clen = int(mr.headers.get("Content-Length") or 0)
+                if clen > max_bytes:
+                    raise FileTooBig(clen)
+                ext = ".mp4" if kind == "video" else ".jpg"
+                dest = emb_dir / f"ig_{shortcode}_{idx}{ext}"
+                written = 0
+                with open(dest, "wb") as fh:
+                    async for chunk in mr.content.iter_chunked(262144):
+                        written += len(chunk)
+                        if written > max_bytes:
+                            fh.close()
+                            dest.unlink(missing_ok=True)
+                            raise FileTooBig(written)
+                        fh.write(chunk)
+                if dest.stat().st_size == 0:
+                    dest.unlink(missing_ok=True)
+                    continue
+                if code in AUDIO_CODES and kind == "video":
+                    abr = "128k" if code == "mp3_mid" else "192k"
+                    mp3 = await _extract_mp3_local(dest, emb_dir, bitrate=abr)
+                    dest.unlink(missing_ok=True)
+                    outs.append(mp3)
+                else:
+                    outs.append(dest)
     except FileTooBig:
         raise
     except Exception:
@@ -744,12 +774,13 @@ async def _download_instaloader_fallback(url: str, code: str, workdir: Path) -> 
         files = await asyncio.wait_for(asyncio.to_thread(_run), timeout=45)
     except Exception:
         return []
-    if code == "mp3":
+    if code in AUDIO_CODES:
         vids = [p for p in files if p.suffix.lower() in VIDEO_EXTS]
         if not vids:
             return []
         try:
-            return [await _extract_mp3_local(vids[0], vids[0].parent)]
+            abr = "128k" if code == "mp3_mid" else "192k"
+            return [await _extract_mp3_local(vids[0], vids[0].parent, bitrate=abr)]
         except Exception:
             return []
     return files
@@ -798,28 +829,39 @@ async def _download_gallery_fallback(url: str, workdir: Path) -> list[Path]:
 
     try:
         timeout = aiohttp.ClientTimeout(total=15, connect=8)
-        async with http_session(url, settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=timeout) as (s, req_proxy):
-            async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
-                if r.status != 200:
-                    return []
-                page_html = await r.text(errors="replace")
-                img_urls = await asyncio.to_thread(extract_og_images, page_html, str(r.url))
-            outs: list[Path] = []
-            for idx, img_url in enumerate(img_urls[:5], 1):
-                async with s.get(img_url, proxy=req_proxy, allow_redirects=True) as ir:
-                    if ir.status != 200:
-                        continue
-                    ctype = ir.headers.get("Content-Type", "").lower()
-                    if "image/" not in ctype:
-                        continue
-                    data = await ir.read()
-                    if not data or len(data) > UPLOAD_LIMIT:
-                        continue
-                    ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
-                    dest = gal_dir / f"photo_{idx}{ext}"
-                    await run_blocking(dest.write_bytes, data)
-                    outs.append(dest)
-            return outs
+        async with fetch_public_url(url, proxy_url=settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=timeout) as r:
+            if r.status != 200:
+                return []
+            raw_html = await r.content.read(600_000)
+            page_html = raw_html.decode("utf-8", errors="replace")
+            img_urls = await asyncio.to_thread(extract_og_images, page_html, str(r.url))
+        outs: list[Path] = []
+        for idx, img_url in enumerate(img_urls[:5], 1):
+            async with fetch_public_url(img_url, proxy_url=settings.proxy_url, headers={"User-Agent": BROWSER_UA}, timeout=timeout) as ir:
+                if ir.status != 200:
+                    continue
+                ctype = ir.headers.get("Content-Type", "").lower()
+                if "image/" not in ctype:
+                    continue
+                clen = int(ir.headers.get("Content-Length") or 0)
+                if clen > UPLOAD_LIMIT:
+                    continue
+                ext = ".png" if "png" in ctype else ".webp" if "webp" in ctype else ".jpg"
+                dest = gal_dir / f"photo_{idx}{ext}"
+                written = 0
+                too_large = False
+                with open(dest, "wb") as fh:
+                    async for chunk in ir.content.iter_chunked(131072):
+                        written += len(chunk)
+                        if written > UPLOAD_LIMIT:
+                            too_large = True
+                            break
+                        fh.write(chunk)
+                if too_large or written == 0:
+                    dest.unlink(missing_ok=True)
+                    continue
+                outs.append(dest)
+        return outs
     except Exception:
         return []
 
@@ -887,7 +929,7 @@ async def download(
         emb_files = await _download_instagram_embed_fallback(norm_url, code, workdir)
         if emb_files:
             return emb_files
-        if code != "mp3":
+        if code not in AUDIO_CODES:
             gal_files = await _download_gallery_fallback(norm_url, workdir)
             if gal_files:
                 return gal_files
@@ -895,7 +937,7 @@ async def download(
         if ig_files:
             return ig_files
 
-    elif code != "mp3" and platform in GALLERY_FALLBACK_PLATFORMS:
+    elif code not in AUDIO_CODES and platform in GALLERY_FALLBACK_PLATFORMS:
         gal_files = await _download_gallery_fallback(norm_url, workdir)
         if gal_files:
             return gal_files
@@ -903,6 +945,22 @@ async def download(
     if last_exc is not None:
         raise last_exc
     return []
+
+
+def _is_direct_track_url(url: str | None) -> bool:
+    if not url or not is_public_http_url(url, require_tld=True):
+        return False
+    p = urlparse(url)
+    host = (p.hostname or "").lower().removeprefix("www.")
+    path = (p.path or "").lower()
+    if host in ("youtu.be",):
+        return bool(path.strip("/"))
+    if host in ("youtube.com", "music.youtube.com"):
+        return path.startswith("/watch") or path.startswith("/shorts/")
+    if host in ("soundcloud.com", "snd.sc"):
+        segs = [s for s in path.split("/") if s]
+        return len(segs) >= 2 and segs[0] not in ("search", "discover", "sets")
+    return False
 
 
 async def download_query(
@@ -914,9 +972,13 @@ async def download_query(
 ) -> list[Path]:
     """Search YouTube (with SoundCloud fallback for MP3) and download the best matching track/video."""
     suffix = "audio" if code in AUDIO_CODES else "official music video"
-    candidates: list[str] = [f"ytsearch3:{query} {suffix}"]
+    candidates: list[str] = []
+    direct_first = _is_direct_track_url(preferred_url)
+    if direct_first and preferred_url:
+        candidates.append(preferred_url)
+    candidates.append(f"ytsearch3:{query} {suffix}")
     if code in AUDIO_CODES:
-        if preferred_url:
+        if preferred_url and not direct_first:
             candidates.append(preferred_url)
         candidates.append(f"scsearch2:{query}")
     last_exc: Exception | None = None

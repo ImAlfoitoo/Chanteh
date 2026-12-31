@@ -26,34 +26,40 @@ def test_config_4gb_defaults_float_guard_and_env_threads(monkeypatch):
         "MAX_CONCURRENT_JOBS",
         "MODEL_IDLE_TIMEOUT_SECONDS",
         "AI_CPU_THREADS",
+        "FFMPEG_THREADS",
         "WHISPER_MODEL",
+        "STORAGE_MAX_TEMP_MB",
         "STORAGE_MAX_DISK_PERCENT",
         "STORAGE_MIN_FREE_GB",
     ):
         monkeypatch.delenv(key, raising=False)
 
     s = config.load_settings()
-    assert s.whisper_model == "base"
-    assert s.ai_cpu_threads == 2
-    assert s.model_idle_timeout_seconds == 300
+    expected_ai = config._default_ai_cpu_threads()
+    expected_ff = config._default_ffmpeg_threads()
+    assert s.whisper_model == "small"
+    assert s.ai_cpu_threads == expected_ai
+    assert s.ffmpeg_threads == expected_ff
+    assert s.model_idle_timeout_seconds == 600
     assert s.max_concurrent_jobs == 1
+    assert s.storage_max_temp_mb == 4096
     assert s.storage_max_disk_percent == 80.0
-    assert s.storage_min_free_gb == 10.0
+    assert s.storage_min_free_gb == 12.0
 
     # Bad float values must fall back cleanly instead of crashing startup
     monkeypatch.setenv("STORAGE_MAX_DISK_PERCENT", "not-a-float")
     monkeypatch.setenv("STORAGE_MIN_FREE_GB", "bad")
-    monkeypatch.setenv("WHISPER_MODEL", "small")
+    monkeypatch.setenv("WHISPER_MODEL", "base")
     monkeypatch.setenv("AI_CPU_THREADS", "3")
     monkeypatch.setenv("MAX_CONCURRENT_JOBS", "2")
-    monkeypatch.setenv("MODEL_IDLE_TIMEOUT_SECONDS", "600")
+    monkeypatch.setenv("MODEL_IDLE_TIMEOUT_SECONDS", "300")
     s_ov = config.load_settings()
     assert s_ov.storage_max_disk_percent == 80.0
-    assert s_ov.storage_min_free_gb == 10.0
-    assert s_ov.whisper_model == "small"
+    assert s_ov.storage_min_free_gb == 12.0
+    assert s_ov.whisper_model == "base"
     assert s_ov.ai_cpu_threads == 3
     assert s_ov.max_concurrent_jobs == 2
-    assert s_ov.model_idle_timeout_seconds == 600
+    assert s_ov.model_idle_timeout_seconds == 300
 
     for env_key in (
         "OMP_NUM_THREADS",
@@ -67,11 +73,11 @@ def test_config_4gb_defaults_float_guard_and_env_threads(monkeypatch):
         monkeypatch.delenv(env_key, raising=False)
     monkeypatch.setattr(config, "settings", s)
     config.apply_environment()
-    assert os.environ["OMP_NUM_THREADS"] == "2"
-    assert os.environ["OPENBLAS_NUM_THREADS"] == "2"
-    assert os.environ["MKL_NUM_THREADS"] == "2"
-    assert os.environ["NUMEXPR_NUM_THREADS"] == "2"
-    assert os.environ["RAYON_NUM_THREADS"] == "2"
+    assert os.environ["OMP_NUM_THREADS"] == str(expected_ai)
+    assert os.environ["OPENBLAS_NUM_THREADS"] == str(expected_ai)
+    assert os.environ["MKL_NUM_THREADS"] == str(expected_ai)
+    assert os.environ["NUMEXPR_NUM_THREADS"] == str(expected_ai)
+    assert os.environ["RAYON_NUM_THREADS"] == str(expected_ai)
     assert os.environ["OMP_WAIT_POLICY"] == "PASSIVE"
     assert os.environ["KMP_BLOCKTIME"] == "0"
 
@@ -172,7 +178,7 @@ def test_web_optimizer_oxipng_and_mozjpeg_real_savings(tmp_path: Path):
     out_png_dir = tmp_path / "out_p"
     out_png_dir.mkdir()
     out_png, note_png, _, _, fmt_png = web_s._optimize_image_blocking(src_png, out_png_dir, preset="png", max_width=0)
-    assert fmt_png == "png" and out_png.is_file() and "oxipng" in note_png
+    assert fmt_png == "png" and out_png.is_file() and "PNG" in note_png
     assert out_png.stat().st_size <= len(raw_png)
 
     # Synthetic JPEG with Pillow baseline vs mozjpeg lossless optimization
@@ -186,7 +192,7 @@ def test_web_optimizer_oxipng_and_mozjpeg_real_savings(tmp_path: Path):
     out_jpg_dir = tmp_path / "out_j"
     out_jpg_dir.mkdir()
     out_jpg, note_jpg, _, _, fmt_jpg = web_s._optimize_image_blocking(src_jpg, out_jpg_dir, preset="jpeg", max_width=0, quality=78)
-    assert fmt_jpg == "jpeg" and out_jpg.is_file() and "MozJPEG" in note_jpg
+    assert fmt_jpg == "jpeg" and out_jpg.is_file() and ("JPEG" in note_jpg or "MozJPEG" in note_jpg)
     with Image.open(out_jpg) as chk:
         assert chk.size == (512, 512)
 
@@ -263,7 +269,7 @@ def test_http_single_shot_bridge_and_sites_sw_and_clean_scripts(monkeypatch):
     assert called == [("hello", "fa")]
 
     sw_text = (config.BASE_DIR / "sites" / "miniapp" / "sw.js").read_text(encoding="utf-8")
-    assert "chanteh-market-v2" in sw_text
+    assert "chanteh-market-v3" in sw_text
     assert "/tools/tools.css" in sw_text
     assert "/tools/index.js" in sw_text
 

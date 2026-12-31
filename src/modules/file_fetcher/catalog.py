@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict, dataclass
 import logging
+import os
 import re
 import time
 from urllib.parse import quote, unquote, urljoin, urlparse
@@ -95,9 +96,19 @@ def _issue(issues: list[dict], source: str, exc: Exception | str) -> None:
     log.warning("Software source failed (%s): %s", source, reason)
 
 
+def _headers_for(url: str) -> dict[str, str]:
+    headers = dict(service.HEADERS)
+    host = (urlparse(url).hostname or "").lower()
+    if host == "api.github.com":
+        token = (os.environ.get("GITHUB_TOKEN") or getattr(settings, "github_token", "") or "").strip()
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
 async def _json(url: str, *, params=None):
     async def request():
-        async with http_session(url, settings.proxy_url, headers=service.HEADERS,
+        async with http_session(url, settings.proxy_url, headers=_headers_for(url),
                                 timeout=aiohttp.ClientTimeout(total=14, connect=6)) as (session, proxy):
             async with session.get(url, params=params, proxy=proxy) as response:
                 response.raise_for_status()

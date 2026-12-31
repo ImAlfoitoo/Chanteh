@@ -755,7 +755,8 @@ async def movie_watching_remove(user_id: int, entry_id: int) -> bool:
 async def movie_watching_next(user_id: int, entry_id: int, *, seasons: tuple[int, ...] = ()) -> dict | None:
     """Atomically advance a series bookmark; known season limits are never crossed blindly."""
     async with _connect() as conn:
-        await conn.execute("BEGIN IMMEDIATE")
+        if isinstance(conn, aiosqlite.Connection):
+            await conn.execute("BEGIN IMMEDIATE")
         async with conn.execute(
             """SELECT id, item_key, title, media_type, season, episode, source_url, updated_at
                FROM movie_watching WHERE user_id=? AND id=?""", (user_id, entry_id)) as cur:
@@ -1708,7 +1709,7 @@ async def link_list_by_creator(creator_id: int, limit: int = 15) -> list[dict]:
             """SELECT l.token, l.title, l.description, l.external_url, l.is_active, l.views, l.created_at, COUNT(i.id)
                FROM shared_links l
                LEFT JOIN shared_link_items i ON i.token = l.token
-               WHERE l.creator_id=?
+               WHERE l.creator_id=? AND l.token NOT LIKE 'qr_%'
                GROUP BY l.token
                ORDER BY l.rowid DESC
                LIMIT ?""",
@@ -1731,7 +1732,7 @@ async def link_list_by_creator(creator_id: int, limit: int = 15) -> list[dict]:
 
 
 async def link_count_by_creator(creator_id: int) -> int:
-    return await _scalar("SELECT COUNT(*) FROM shared_links WHERE creator_id=?", (creator_id,))
+    return await _scalar("SELECT COUNT(*) FROM shared_links WHERE creator_id=? AND token NOT LIKE 'qr_%'", (creator_id,))
 
 
 async def link_set_active(token: str, creator_id: int, active: bool) -> bool:

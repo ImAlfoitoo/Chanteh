@@ -9,9 +9,11 @@ Security invariants:
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass, field
 import hashlib
 import json
+import mimetypes
 import re
 import secrets
 import uuid
@@ -108,18 +110,32 @@ def validate_worker_script(raw: bytes | str) -> str:
         text = data.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise CloudflareError("فایل Worker باید متن UTF-8 معتبر (.js یا .mjs) باشد.") from exc
-    if "export default" not in text and 'addEventListener("fetch"' not in text and "addEventListener('fetch'" not in text:
-        raise CloudflareError("فایل Worker باید ساختار ES Module (export default { async fetch(...) }) داشته باشد.")
+    if "export default" not in text:
+        raise CloudflareError("فایل Worker باید ساختار ES Module (export default { async fetch(...) }) داشته باشد؛ اسکریپت‌های قدیمی Service Worker پشتیبانی نمی‌شوند.")
     return text
 
 
 # ---------- Ready-to-deploy 24/7 Telegram Bot ES Module Worker Templates ----------
 
+_WORKER_SEC_HELPERS = """function escHtml(v) {
+  return String(v ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function safeEqual(a, b) {
+  const enc = new TextEncoder();
+  const x = enc.encode(String(a || ""));
+  const y = enc.encode(String(b || ""));
+  let diff = x.length ^ y.length;
+  const n = Math.max(x.length, y.length);
+  for (let i = 0; i < n; i++) diff |= (x[i] || 0) ^ (y[i] || 0);
+  return diff === 0;
+}
+"""
+
 BOT_TEMPLATES: dict[str, dict[str, str]] = {
     "welcome": {
         "title": "👋 ربات خوش‌آمدگویی و معرفی",
         "desc": "پاسخ خودکار به /start و /help با کارت معرفی فارسی و بررسی امن Webhook Secret",
-        "script": """export default {
+        "script": _WORKER_SEC_HELPERS + """export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
@@ -131,14 +147,14 @@ BOT_TEMPLATES: dict[str, dict[str, str]] = {
       return new Response("Not Found", { status: 404 });
     }
     const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-    if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
+    if (!env.WEBHOOK_SECRET || !safeEqual(secret, env.WEBHOOK_SECRET)) {
       return new Response("Forbidden", { status: 403 });
     }
     const update = await request.json().catch(() => null);
     const msg = update?.message;
     if (!msg?.chat?.id) return new Response("ok");
     const text = (msg.text || "").trim();
-    const title = env.BOT_TITLE || "ربات هوشمند شما";
+    const title = escHtml(env.BOT_TITLE || "ربات هوشمند شما");
     const reply = text.startsWith("/help")
       ? `<b>راهنمای ${title}</b>\\n<blockquote>این ربات به‌صورت ۲۴ ساعته روی Cloudflare Workers فعال است.</blockquote>`
       : `<b>سلام! به ${title} خوش آمدید 👋</b>\\n<blockquote>پیام شما دریافت شد. این ربات بدون سرور VPS و به‌صورت ۲۴/۷ فعال است.</blockquote>`;
@@ -155,7 +171,7 @@ BOT_TEMPLATES: dict[str, dict[str, str]] = {
     "support": {
         "title": "🎧 ربات پشتیبانی و تیکت",
         "desc": "دریافت پیام کاربران و ارسال خودکار به ادمین (یا ثبت تیکت فوری) به‌صورت ۲۴ ساعته",
-        "script": """export default {
+        "script": _WORKER_SEC_HELPERS + """export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
@@ -167,7 +183,7 @@ BOT_TEMPLATES: dict[str, dict[str, str]] = {
       return new Response("Not Found", { status: 404 });
     }
     const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-    if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
+    if (!env.WEBHOOK_SECRET || !safeEqual(secret, env.WEBHOOK_SECRET)) {
       return new Response("Forbidden", { status: 403 });
     }
     const update = await request.json().catch(() => null);
@@ -175,6 +191,7 @@ BOT_TEMPLATES: dict[str, dict[str, str]] = {
     if (!msg?.chat?.id) return new Response("ok");
     const api = `https://api.telegram.org/bot${env.BOT_TOKEN}`;
     const text = (msg.text || "").trim();
+    const title = escHtml(env.BOT_TITLE || "ما");
     if (text === "/start") {
       await fetch(`${api}/sendMessage`, {
         method: "POST",
@@ -182,20 +199,20 @@ BOT_TEMPLATES: dict[str, dict[str, str]] = {
         body: JSON.stringify({
           chat_id: msg.chat.id,
           parse_mode: "HTML",
-          text: `<b>🎧 پشتیبانی ${env.BOT_TITLE || "ما"}</b>\\n<blockquote>پیام یا سوال خود را همینجا بنویسید تا به تیم پشتیبانی منتقل شود.</blockquote>`,
+          text: `<b>🎧 پشتیبانی ${title}</b>\\n<blockquote>پیام یا سوال خود را همینجا بنویسید تا به تیم پشتیبانی منتقل شود.</blockquote>`,
         }),
       });
       return new Response("ok");
     }
     if (env.ADMIN_CHAT_ID) {
-      const sender = msg.from?.username ? `@${msg.from.username}` : `${msg.from?.id || "?"}`;
+      const sender = escHtml(msg.from?.username ? `@${msg.from.username}` : `${msg.from?.id || "?"}`);
       await fetch(`${api}/sendMessage`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           chat_id: env.ADMIN_CHAT_ID,
           parse_mode: "HTML",
-          text: `📩 <b>پیام جدید از ${sender}</b> (<code>${msg.chat.id}</code>)\\n<blockquote>${text.replace(/</g, "&lt;")}</blockquote>`,
+          text: `📩 <b>پیام جدید از ${sender}</b> (<code>${escHtml(msg.chat.id)}</code>)\\n<blockquote>${escHtml(text)}</blockquote>`,
         }),
       });
     }
@@ -216,7 +233,7 @@ BOT_TEMPLATES: dict[str, dict[str, str]] = {
     "linkhub": {
         "title": "🔗 ربات کارت ویزیت و لینکدونی",
         "desc": "نمایش دکمه‌های شیشه‌ای معرفی شبکه‌های اجتماعی، وب‌سایت و ارتباط مستقیم",
-        "script": """export default {
+        "script": _WORKER_SEC_HELPERS + """export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
@@ -228,14 +245,15 @@ BOT_TEMPLATES: dict[str, dict[str, str]] = {
       return new Response("Not Found", { status: 404 });
     }
     const secret = request.headers.get("X-Telegram-Bot-Api-Secret-Token") || "";
-    if (!env.WEBHOOK_SECRET || secret !== env.WEBHOOK_SECRET) {
+    if (!env.WEBHOOK_SECRET || !safeEqual(secret, env.WEBHOOK_SECRET)) {
       return new Response("Forbidden", { status: 403 });
     }
     const update = await request.json().catch(() => null);
     const msg = update?.message;
     if (!msg?.chat?.id) return new Response("ok");
-    const title = env.BOT_TITLE || "کارت دیجیتال من";
-    const siteUrl = env.SITE_URL || "https://t.me";
+    const title = escHtml(env.BOT_TITLE || "کارت دیجیتال من");
+    const rawSite = String(env.SITE_URL || "https://t.me").trim();
+    const siteUrl = /^https?:\\/\\//i.test(rawSite) ? rawSite : "https://t.me";
     await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendMessage`, {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -268,9 +286,19 @@ class CloudflarePagesDeployer:
             pages_project=cfg.pages_project,
         )
 
-    async def _request(self, method: str, path: str, *, json_body: dict | None = None, data=None, missing_ok: bool = False):
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json_body: dict | list | None = None,
+        data=None,
+        missing_ok: bool = False,
+        bearer_override: str | None = None,
+    ):
         url = self.api_origin.rstrip("/") + path
-        headers = {"Authorization": f"Bearer {self.cfg.token}", "User-Agent": "Chanteh-Cloudflare-Deploy/2.0"}
+        token = bearer_override if bearer_override is not None else self.cfg.token
+        headers = {"Authorization": f"Bearer {token}", "User-Agent": "Chanteh-Cloudflare-Deploy/2.0"}
         try:
             async with http_session(url, settings.proxy_url, headers=headers, timeout=aiohttp.ClientTimeout(total=45)) as (session, proxy):
                 async with session.request(method, url, json=json_body, data=data, proxy=proxy, allow_redirects=False) as resp:
@@ -298,15 +326,39 @@ class CloudflarePagesDeployer:
                 json_body={"name": project, "production_branch": "main"},
             )
 
+        # Cloudflare Pages v4 3-step Direct Upload:
+        #   1) GET /accounts/{acct}/pages/projects/{project}/upload-token -> JWT
+        #   2) POST /pages/assets/upload (base64 + real MIME, deduplicated hashes)
+        #   3) POST /pages/assets/upsert-hashes
+        #   4) POST /accounts/{acct}/pages/projects/{project}/deployments (manifest)
+        token_res = await self._request("GET", f"/accounts/{acct}/pages/projects/{project}/upload-token")
+        upload_jwt = str((token_res or {}).get("jwt") or "").strip()
+        if not upload_jwt:
+            raise CloudflareError("توکن آپلود فایل‌های Cloudflare Pages دریافت نشد.")
+
         manifest: dict[str, str] = {}
-        form = aiohttp.FormData()
+        upload_items: list[dict] = []
+        seen_hashes: set[str] = set()
         for rel_name, content in files.items():
             clean_path = "/" + rel_name.lstrip("/")
-            digest = hashlib.sha256(content).hexdigest()
+            digest = hashlib.sha256(content).hexdigest()[:32]
             manifest[clean_path] = digest
-            form.add_field(digest, content, filename=rel_name, content_type="application/octet-stream")
-        form.add_field("manifest", json.dumps(manifest), content_type="application/json")
+            if digest not in seen_hashes:
+                seen_hashes.add(digest)
+                mime, _ = mimetypes.guess_type(rel_name)
+                upload_items.append({
+                    "key": digest,
+                    "value": base64.b64encode(content).decode("ascii"),
+                    "metadata": {"contentType": mime or "application/octet-stream"},
+                    "base64": True,
+                })
 
+        if upload_items:
+            await self._request("POST", "/pages/assets/upload", json_body=upload_items, bearer_override=upload_jwt)
+        await self._request("POST", "/pages/assets/upsert-hashes", json_body={"hashes": list(seen_hashes)}, bearer_override=upload_jwt)
+
+        form = aiohttp.FormData()
+        form.add_field("manifest", json.dumps(manifest), content_type="application/json")
         result = await self._request("POST", f"/accounts/{acct}/pages/projects/{project}/deployments", data=form)
         deploy_id = str((result or {}).get("id") or uuid.uuid4().hex[:12])
         live_url = str((result or {}).get("url") or f"https://{project}.pages.dev")

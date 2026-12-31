@@ -12,19 +12,25 @@ Group=chanteh
 WorkingDirectory=/opt/chanteh
 EnvironmentFile=/opt/chanteh/.env
 
-# Production 4 GB RAM / 2 vCPU AWS Lightsail CPU-Only VPS Runtime Overrides
+# Production GCP e2-custom-4-6144 (4 vCPU / 6 GB RAM / Ubuntu 24.04) CPU-Only Runtime Overrides
 Environment="PYTHONUNBUFFERED=1"
 Environment="PYTHONUTF8=1"
+Environment="PYTHONPATH=/opt/chanteh/src:/opt/chanteh"
+Environment="PORT=7860"
+Environment="TESSDATA_DIR=/usr/share/tesseract-ocr/5/tessdata"
 Environment="UI_PREVIEW_MODE=0"
-Environment="WHISPER_MODEL=base"
+Environment="WHISPER_MODEL=small"
 Environment="MAX_CONCURRENT_JOBS=1"
-Environment="AI_CPU_THREADS=2"
-Environment="FFMPEG_THREADS=2"
-Environment="MODEL_IDLE_TIMEOUT_SECONDS=300"
-Environment="OMP_NUM_THREADS=2"
-Environment="OPENBLAS_NUM_THREADS=2"
-Environment="MKL_NUM_THREADS=2"
-Environment="NUMEXPR_NUM_THREADS=2"
+Environment="AI_CPU_THREADS=4"
+Environment="FFMPEG_THREADS=3"
+Environment="MODEL_IDLE_TIMEOUT_SECONDS=600"
+Environment="STORAGE_MAX_TEMP_MB=4096"
+Environment="STORAGE_MIN_FREE_GB=12"
+Environment="OMP_NUM_THREADS=4"
+Environment="OPENBLAS_NUM_THREADS=4"
+Environment="MKL_NUM_THREADS=4"
+Environment="NUMEXPR_NUM_THREADS=4"
+Environment="RAYON_NUM_THREADS=4"
 Environment="OMP_WAIT_POLICY=PASSIVE"
 Environment="KMP_BLOCKTIME=0"
 Environment="MALLOC_ARENA_MAX=2"
@@ -35,11 +41,11 @@ RestartSec=5
 TimeoutStopSec=30
 KillSignal=SIGINT
 
-# Hard Memory & CPU Sandboxing (leaves headroom for OS & CLI subprocesses on 4 GB / 2 vCPU)
-MemoryHigh=2800M
-MemoryMax=3400M
+# Hard Memory & CPU Sandboxing (leaves headroom for OS & CLI subprocesses on 6 GB / 4 vCPU)
+MemoryHigh=4200M
+MemoryMax=4900M
 MemorySwapMax=2G
-CPUQuota=180%
+CPUQuota=360%
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

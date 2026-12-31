@@ -83,6 +83,8 @@ def _resolve_user_id(message: Message, explicit_uid: int | None = None) -> int:
     chat = getattr(message, "chat", None)
     if chat and getattr(chat, "id", 0) and int(chat.id) > 0:
         return int(chat.id)
+    if u and getattr(u, "is_bot", False):
+        return 0
     return int(getattr(u, "id", 0) or 0)
 
 
@@ -313,8 +315,10 @@ async def deliver_sequential_with_autodelete(
             session.advance_event.clear()
 
             sent_msg = await _with_flood_retry(lambda _fn=send_fn, _i=idx, _t=total: _fn(_i, _t))
+            if sent_msg is None:
+                continue
             delivered += 1
-            if idx == 1 and sent_msg is not None:
+            if idx == 1:
                 first_fid, first_ftype = _extract_sent_fid(sent_msg)
 
             notice_msg = None
@@ -398,6 +402,7 @@ async def send_large_file_sequenced(
     sign: bool = True,
     chunk_bytes: int | None = None,
     ttl_seconds: float | None = None,
+    user_id: int | None = None,
 ) -> tuple[str, str]:
     """Split an oversized file (>49 MB) into sequential chunks, deliver with timed auto-delete, and wipe chunks immediately."""
     from utils.tg_files import human_size, with_signature
@@ -405,7 +410,7 @@ async def send_large_file_sequenced(
     src_path = Path(path)
     name = display_name or src_path.name
     total_size = src_path.stat().st_size
-    uid = _resolve_user_id(message)
+    uid = _resolve_user_id(message, user_id)
     chunk_dir = TEMP_DIR / "_lb_chunks" / f"{uid}_{secrets.token_hex(4)}"
 
     from utils.job_queue import run_blocking
@@ -471,6 +476,7 @@ async def send_long_text_sequenced(
     ttl_seconds: float | None = None,
     sign: bool = True,
     strip_html: bool = False,
+    user_id: int | None = None,
 ) -> int:
     """Split a long text/transcript/translation (>3800 chars) and deliver sequentially with timed auto-delete."""
     from utils.tg_files import _with_flood_retry, with_signature
@@ -499,6 +505,7 @@ async def send_long_text_sequenced(
         title=title,
         ttl_seconds=ttl_seconds,
         is_binary_split=False,
+        user_id=user_id,
     )
     return delivered
 
@@ -512,6 +519,7 @@ async def deliver_files_sequenced(
     caption_fn: Callable[[Path, int, int], str | None] | None = None,
     ttl_seconds: float | None = None,
     delete_after_send: bool = False,
+    user_id: int | None = None,
 ) -> int:
     """Deliver a multi-file batch (>5 files from Downloader, Archiver, Converter, or File Fetcher) sequentially with auto-delete."""
     from utils.tg_files import UPLOAD_LIMIT, with_signature
@@ -533,6 +541,7 @@ async def deliver_files_sequenced(
                         display_name=fpath.name,
                         caption=raw_cap,
                         ttl_seconds=ttl_seconds,
+                        user_id=user_id,
                     )
                     return None
                 f_obj = FSInputFile(fpath, filename=fpath.name)
@@ -554,6 +563,7 @@ async def deliver_files_sequenced(
         title=title,
         ttl_seconds=ttl_seconds,
         is_binary_split=False,
+        user_id=user_id,
     )
     return delivered
 
@@ -564,6 +574,7 @@ async def deliver_items_sequenced(
     *,
     title: str = "بسته اشتراکی چنته",
     ttl_seconds: float | None = None,
+    user_id: int | None = None,
 ) -> int:
     """Deliver a large multi-item Link Maker bundle (>5 items) via Telegram `file_id` with timed auto-delete."""
     from utils.tg_files import with_signature
@@ -579,7 +590,7 @@ async def deliver_items_sequenced(
             prefix = f"📦 بخش {idx} از {total}"
 
             if itype == "text":
-                body = with_signature(f"<b>{prefix}</b>\n\n{html.escape(raw_text) or '(متن خالی)'}")
+                body = with_signature(f"<b>{prefix}</b>\n\n{html.escape(raw_text) or '(متن خالی)'}", max_len=4096)
                 return await message.answer(body, parse_mode="HTML")
 
             cap_body = f"{prefix}\n{html.escape(raw_text)}" if raw_text else prefix
@@ -609,5 +620,6 @@ async def deliver_items_sequenced(
         title=title,
         ttl_seconds=ttl_seconds,
         is_binary_split=False,
+        user_id=user_id,
     )
     return delivered

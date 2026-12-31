@@ -26,6 +26,7 @@ MODELS_BASE_URL = "https://raw.githubusercontent.com/dkaraush/tinyasr/main/model
 
 MODEL_SPECS: tuple[tuple[str, str, int], ...] = (
     ("en-fa.tzf.gz", "en-fa.tzf", 30_111_631),
+    ("fa.tzf.gz", "fa.tzf", 35_815_700),
     ("silero_vad.onnx.gz", "silero_vad.onnx", 1_936_861),
     ("tinylid.bin.gz", "tinylid.bin", 3_878_012),
     ("tinypar.tpar.gz", "tinypar.tpar", 714_848),

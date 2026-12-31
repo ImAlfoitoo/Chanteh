@@ -27,7 +27,7 @@ NAME = "voice_to_text"
 MAX_AUDIO_SECONDS = 1200  # 20-minute smooth local CPU safety guard
 _GROQ_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 _GROQ_MAX_BYTES = 25_000_000
-_FAST_PATH_SECONDS = 2.8
+_FAST_PATH_SECONDS = 7.0
 
 LANG_AUTO = "🌐 خودکار"
 LANG_FA = "🇮🇷 فارسی"
@@ -62,7 +62,7 @@ GENTLE_VAD_PARAMS: dict[str, Any] = {
 log = logging.getLogger("chanteh.voice_to_text")
 
 _model: Any = None
-_model_lock = threading.RLock()
+_model_lock = threading.Lock()
 
 
 def is_model_loaded() -> bool:
@@ -126,40 +126,38 @@ def _find_local_whisper_snapshot(model_name: str) -> Path | None:
 
 
 def get_model():
-    """Load and cache faster-whisper int8 model inside ./models/whisper (4 GB RAM CPU-tuned, local-first)."""
+    """Load and cache faster-whisper int8 model inside ./models/whisper (6 GB RAM CPU-tuned, local-first)."""
     global _model
     if _model is None:
-        with _model_lock:
-            if _model is None:
-                evict = getattr(model_lifecycle, "evict_others", None)
-                if evict:
-                    evict("whisper")
-                from faster_whisper import WhisperModel
+        evict = getattr(model_lifecycle, "evict_others", None)
+        if evict:
+            evict("whisper")
+        from faster_whisper import WhisperModel
 
-                WHISPER_DIR.mkdir(parents=True, exist_ok=True)
-                threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 2)))
-                model_name = settings.whisper_model or "small"
-                snap = _find_local_whisper_snapshot(model_name)
-                if snap is None:
-                    snap = _find_local_whisper_snapshot("small" if model_name == "base" else "base")
-                if snap is not None:
-                    _model = WhisperModel(
-                        str(snap),
-                        device="cpu",
-                        compute_type="int8",
-                        cpu_threads=threads,
-                        num_workers=1,
-                        local_files_only=True,
-                    )
-                else:
-                    _model = WhisperModel(
-                        model_name,
-                        device="cpu",
-                        compute_type="int8",
-                        cpu_threads=threads,
-                        num_workers=1,
-                        download_root=str(WHISPER_DIR),
-                    )
+        WHISPER_DIR.mkdir(parents=True, exist_ok=True)
+        threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 4)))
+        model_name = settings.whisper_model or "small"
+        snap = _find_local_whisper_snapshot(model_name)
+        if snap is None:
+            snap = _find_local_whisper_snapshot("small" if model_name == "base" else "base")
+        if snap is not None:
+            _model = WhisperModel(
+                str(snap),
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=threads,
+                num_workers=1,
+                local_files_only=True,
+            )
+        else:
+            _model = WhisperModel(
+                model_name,
+                device="cpu",
+                compute_type="int8",
+                cpu_threads=threads,
+                num_workers=1,
+                download_root=str(WHISPER_DIR),
+            )
     model_lifecycle.touch("whisper")
     return _model
 
@@ -265,10 +263,11 @@ def _wav_duration(wav_path: Path) -> float:
         return 0.0
 
 
-def _join_segments(segments: list[Any]) -> tuple[str, float, float]:
-    """Join all non-empty segments cleanly (newline on >=1.2s pause) and return (text, covered_sec, last_end)."""
+def _join_segments(segments: list[Any], *, paragraph_breaks: bool = True) -> tuple[str, float, float]:
+    """Join segments cleanly (``>=1.2s`` -> ``\\n``; optional ``>=2.5s`` or ``>=1.8s`` after sentence end -> ``\\n\\n``)."""
     parts: list[str] = []
     prev_end: float | None = None
+    prev_text = ""
     covered = 0.0
     last_end = 0.0
     for seg in segments:
@@ -281,13 +280,20 @@ def _join_segments(segments: list[Any]) -> tuple[str, float, float]:
             if end > start:
                 covered += float(end - start)
             last_end = max(last_end, float(end))
-            if parts and prev_end is not None and (start - prev_end) >= 1.2:
-                parts.append("\n" + txt)
+            if parts and prev_end is not None:
+                gap = float(start) - prev_end
+                if paragraph_breaks and (gap >= 2.5 or (gap >= 1.8 and re.search(r"[.!؟…]$", prev_text))):
+                    parts.append("\n\n" + txt)
+                elif gap >= 1.2:
+                    parts.append("\n" + txt)
+                else:
+                    parts.append(" " + txt)
             else:
                 parts.append((" " if parts else "") + txt)
             prev_end = float(end)
         else:
             parts.append((" " if parts else "") + txt)
+        prev_text = txt
     return "".join(parts).strip(), covered, last_end
 
 
@@ -560,8 +566,9 @@ def _call_transcribe(
     vad_filter: bool,
     *,
     use_gtcrn: bool = True,
+    precleaned_wav: Path | None = None,
 ) -> tuple[list[Any], Any]:
-    """Call model.transcribe with 8 GB RAM CPU-tuned, Persian/English-optimized options."""
+    """Call model.transcribe with 6 GB RAM CPU-tuned, Persian/English-optimized options."""
     kwargs: dict[str, Any] = {"language": language, "vad_filter": vad_filter}
     try:
         params = inspect.signature(model.transcribe).parameters
@@ -580,7 +587,9 @@ def _call_transcribe(
 
     is_real_whisper = hasattr(model, "feature_extractor") or type(model).__name__ == "WhisperModel"
     target_wav = wav_path
-    if is_real_whisper and use_gtcrn:
+    if is_real_whisper and precleaned_wav is not None and precleaned_wav.is_file():
+        target_wav = precleaned_wav
+    elif is_real_whisper and use_gtcrn:
         try:
             from modules.noise_cancelling import service as nc_service
 
@@ -597,6 +606,95 @@ def _call_transcribe(
         checkpoint()
         collected.append(segment)
     return collected, info
+
+
+# ---------- Zero-LLM Conservative Persian SmartTextFormatter (<0.5 ms, pure compiled regexes) ----------
+
+_FA_BOUNDARY_L = r"(?:(?<=^)|(?<=[\s(\[«\"'،؛؟.!:\u200c]))"
+_FA_BOUNDARY_R = r"(?=$|[\s)\]»\"'،؛؟.!:\u200c])"
+_PROTECTED_TOKEN_RE = re.compile(
+    r"(https?://\S+|www\.\S+|\[\d{1,2}:\d{2}(?:\s*-\s*\d{1,2}:\d{2})?\]|\b\d{1,2}:\d{2}(?::\d{2})?\b|\b\d+\.\d+\b)"
+)
+_FA_MI_RE = re.compile(_FA_BOUNDARY_L + r"(ن?می)[ \t]+([آ-ی]{2,})" + _FA_BOUNDARY_R)
+_FA_HA_RE = re.compile(_FA_BOUNDARY_L + r"([آ-ی]{2,})[ \t]+(های(?:م|ت|ش|مان|تان|شان|ی)?|ها)" + _FA_BOUNDARY_R)
+_FA_TAR_RE = re.compile(_FA_BOUNDARY_L + r"([آ-ی]{2,})[ \t]+(ترین|تر)" + _FA_BOUNDARY_R)
+_FA_PUNCT_NORM_RE = re.compile(r"([آ-غف-يپچژگکی])[ \t]*([,;?])")
+_FA_DUP_PUNCT_RE = re.compile(r"([؟،؛!])\1+")
+_FA_SPACE_BEFORE_PUNCT_RE = re.compile(r"[ \t]+([،؛؟.!:])")
+_FA_SPACE_AFTER_PUNCT_RE = re.compile(r"([،؛؟.!:])(?=[^\s،؛؟.!:)\]»\"'0-9])")
+_FA_FILLER_DROP_RE = re.compile(_FA_BOUNDARY_L + r"(?:اِم+|اِه+|هوم+|آمم+)" + _FA_BOUNDARY_R)
+_FA_FILLER_DUP_RE = re.compile(
+    _FA_BOUNDARY_L + r"(مثلاً|مثلا|یعنی|خب|اِ|آه)(?:[ \t]+\1)+" + _FA_BOUNDARY_R
+)
+_FA_TRIPLE_WORD_RE = re.compile(
+    _FA_BOUNDARY_L + r"([آ-ی]{2,})(?:[ \t]+\1){2,}" + _FA_BOUNDARY_R
+)
+
+_FA_MI_SKIP_NEXT = frozenset({"و", "یا", "از", "در", "به", "با", "که", "تا", "را", "هم", "این", "آن", "یک", "نه", "چی", "که"})
+_FA_PREPOSITIONS = frozenset({"به", "نه", "که", "تا", "یا", "با", "از", "در", "بر", "را", "چه", "هم", "اگر", "برای", "سلام", "بگو", "گفت"})
+_FA_HA_BAD_COMPOUNDS = frozenset({"بها", "رها", "تنها"})
+_FA_REDUPLICATIVES = frozenset({"آرام", "کم", "تک", "دونه", "دانه", "یواش", "آهسته", "یکی", "پشت", "ریز", "تند", "سریع"})
+
+
+def format_persian_transcript(text: str, *, clean_stutters: bool = True) -> str:
+    """Zero-LLM conservative Persian formatter: ZWNJ, punctuation spacing, and stutter/filler dedup.
+
+    Never alters ``utils/media_probe.py:normalize_persian()``. Always run ``_looks_repetitive()``
+    on raw transcript text BEFORE invoking with ``clean_stutters=True``.
+    """
+    if not text:
+        return ""
+    out = normalize_persian(text)
+
+    # Temporarily mask URLs, decimals, clock times, and [MM:SS] tags so punctuation rules skip them.
+    protected: list[str] = []
+
+    def _mask(match: re.Match[str]) -> str:
+        idx = len(protected)
+        protected.append(match.group(0))
+        return f"\x00P{idx}\x00"
+
+    out = _PROTECTED_TOKEN_RE.sub(_mask, out)
+
+    # Normalize ASCII punctuation after Persian letters and collapse repeated Persian punctuation.
+    out = _FA_PUNCT_NORM_RE.sub(lambda m: m[1] + {",": "،", ";": "؛", "?": "؟"}[m[2]], out)
+    out = _FA_DUP_PUNCT_RE.sub(r"\1", out)
+    out = _FA_SPACE_BEFORE_PUNCT_RE.sub(r"\1", out)
+    out = _FA_SPACE_AFTER_PUNCT_RE.sub(r"\1 ", out)
+
+    # Conservative ZWNJ rules (skipping prepositions and excluded words like بها/رها/تنها).
+    out = _FA_MI_RE.sub(
+        lambda m: m[0] if m[2] in _FA_MI_SKIP_NEXT else f"{m[1]}\u200c{m[2]}",
+        out,
+    )
+    out = _FA_HA_RE.sub(
+        lambda m: (
+            m[0]
+            if (m[1] in _FA_PREPOSITIONS or m[1] in _FA_HA_BAD_COMPOUNDS or (m[1] + m[2]) in _FA_HA_BAD_COMPOUNDS)
+            else f"{m[1]}\u200c{m[2]}"
+        ),
+        out,
+    )
+    out = _FA_TAR_RE.sub(
+        lambda m: m[0] if m[1] in _FA_PREPOSITIONS else f"{m[1]}\u200c{m[2]}",
+        out,
+    )
+
+    if clean_stutters:
+        # Preserve pure hesitation-only strings so we never blank out a legitimate short utterance.
+        without_fillers = _FA_FILLER_DROP_RE.sub("", out)
+        if without_fillers.strip():
+            out = without_fillers
+        out = _FA_FILLER_DUP_RE.sub(r"\1", out)
+        out = _FA_TRIPLE_WORD_RE.sub(
+            lambda m: m[0] if m[1] in _FA_REDUPLICATIVES else m[1],
+            out,
+        )
+
+    out = re.sub(r"[ \t]{2,}", " ", out).strip()
+    for idx, tok in enumerate(protected):
+        out = out.replace(f"\x00P{idx}\x00", tok)
+    return out
 
 
 _HALLUCINATION_TAILS = frozenset({
@@ -620,29 +718,48 @@ class _Segment(NamedTuple):
     text: str
 
 
+def _raw_segments_text(segments: list[Any]) -> str:
+    """Return raw concatenated segment text before stutter/filler cleanup (for repetition checks)."""
+    return " ".join((getattr(seg, "text", None) or "").strip() for seg in segments if (getattr(seg, "text", None) or "").strip())
+
+
 def _transcript(segments: list[Any], language: str, duration: float, *, punctuate: bool = False) -> dict[str, Any]:
-    """Keep the chat text, timed text and subtitles on the same normalized segments."""
+    """Keep chat text, timed text and subtitles on the same normalized/formatted segments."""
+    raw_all = _raw_segments_text(segments)
     cleaned: list[_Segment] = []
     for seg in segments:
-        text = seg.text.strip()
+        text = (getattr(seg, "text", None) or "").strip()
+        if not text:
+            continue
         if language == "fa" or _has_persian(text):
-            text = normalize_persian(text)
-        if language == "fa":
-            # Only change punctuation after Persian letters, leaving numbers and URLs intact.
-            text = re.sub(r"([آ-غف-يپچژگکی])[ \t]*([,;?])(?=\s|$)",
-                          lambda m: m[1] + {",": "،", ";": "؛", "?": "؟"}[m[2]], text)
+            text = format_persian_transcript(text, clean_stutters=True)
         if text:
             cleaned.append(_Segment(getattr(seg, "start", None), getattr(seg, "end", None), text))
     while len(cleaned) > 1 and cleaned[-1].text.lower() in _HALLUCINATION_TAILS:
         cleaned.pop()
     if punctuate:
         for i, seg in enumerate(cleaned):
-            if (i == len(cleaned) - 1 or cleaned[i + 1].start - seg.end >= 1.2) and re.search(r"[آ-غف-يپچژگکی]$", seg.text):
+            if (
+                seg.end is not None
+                and (i == len(cleaned) - 1 or (cleaned[i + 1].start is not None and cleaned[i + 1].start - seg.end >= 1.2))
+                and re.search(r"[آ-غف-يپچژگکی]$", seg.text)
+            ):
                 cleaned[i] = seg._replace(text=seg.text + ".")
-    text, _, _ = _join_segments(cleaned)
+    text, _, _ = _join_segments(cleaned, paragraph_breaks=True)
+    # Strip trailing hallucination lines while preserving intentional \n\n paragraph breaks.
+    tail_lines = text.splitlines()
+    while len([ln for ln in tail_lines if ln.strip()]) > 1:
+        while tail_lines and not tail_lines[-1].strip():
+            tail_lines.pop()
+        if tail_lines and tail_lines[-1].strip().lower() in _HALLUCINATION_TAILS:
+            tail_lines.pop()
+            continue
+        break
+    final_text = "\n".join(tail_lines).strip()
     return {
-        "text": _strip_hallucination_tails(text), "language": language, "duration": duration,
+        "text": final_text, "language": language, "duration": duration,
         "ts_text": format_timestamped_segments(cleaned), "srt_text": format_srt_segments(cleaned),
+        "_raw_text": raw_all,
     }
 
 
@@ -662,7 +779,11 @@ def _groq_transcript(payload: dict, duration: float) -> dict[str, Any] | None:
         if row.get("no_speech_prob", 0) > 0.6 and row.get("avg_logprob", -2) < -1:
             return None
         segments.append(_Segment(start, min(end, duration), row["text"]))
+    raw_text = _raw_segments_text(segments)
+    if _looks_repetitive(raw_text):
+        return None
     result = _transcript(segments, "fa", duration, punctuate=True)
+    result.pop("_raw_text", None)
     if not re.search(r"[آ-غف-يپچژگکی]", result["text"]) or _looks_repetitive(result["text"]):
         return None
     return result
@@ -687,23 +808,47 @@ async def _groq_persian(wav: Path, key: str) -> dict[str, Any] | None:
 
 
 def _transcribe_rich_blocking(wav_path: Path, language: str | None) -> dict[str, Any]:
-    # One CPU worker. Avoid a second copy of the model during a long decode or idle sweep.
+    # Pre-clean via tiny GTCRN BEFORE acquiring _model_lock / loading Whisper to prevent self-eviction.
+    precleaned_wav: Path | None = None
+    if language != "fa":
+        try:
+            from modules.noise_cancelling import service as nc_service
+
+            cleaned = wav_path.with_name(f"{wav_path.stem}_gtcrn.wav")
+            if nc_service.denoise_wav_gtcrn_fast(wav_path, cleaned):
+                precleaned_wav = cleaned
+        except Exception as exc:
+            log.warning("Speech pre-clean failed; using original audio: %s", exc)
+
+    # Non-reentrant lock prevents any unload during a long decode or idle sweep.
     with _model_lock:
         checkpoint()
         model = get_model()
-        try:
-            return _decode_whisper(model, wav_path, language)
-        finally:
-            if _model is not None:
-                model_lifecycle.touch("whisper")
+        with model_lifecycle.use_model("whisper"):
+            res = _decode_whisper(model, wav_path, language, precleaned_wav=precleaned_wav)
+            res.pop("_raw_text", None)
+            return res
 
 
-def _decode_whisper(model: Any, wav_path: Path, language: str | None) -> dict[str, Any]:
+def _decode_whisper(
+    model: Any,
+    wav_path: Path,
+    language: str | None,
+    *,
+    precleaned_wav: Path | None = None,
+) -> dict[str, Any]:
     duration = _wav_duration(wav_path)
 
     # Avoid stacking neural suppression on quiet Persian speech before detecting it.
-    segs_vad, info = _call_transcribe(model, wav_path, language, vad_filter=True, use_gtcrn=language != "fa")
-    text_vad, covered_vad, last_end = _join_segments(segs_vad)
+    segs_vad, info = _call_transcribe(
+        model,
+        wav_path,
+        language,
+        vad_filter=True,
+        use_gtcrn=language != "fa",
+        precleaned_wav=precleaned_wav,
+    )
+    text_vad, covered_vad, last_end = _join_segments(segs_vad, paragraph_breaks=False)
     info_dur = getattr(info, "duration", None)
     audio_dur = float(info_dur) if isinstance(info_dur, (int, float)) and info_dur > 0 else duration
 
@@ -728,7 +873,7 @@ def _decode_whisper(model: Any, wav_path: Path, language: str | None) -> dict[st
         # For a noisy Persian clip with confirmed speech, try GTCRN with VAD still enabled.
         retry_clean = language == "fa" and speech_duration is not None
         segs_full, info_full = _call_transcribe(model, wav_path, language, vad_filter=retry_clean, use_gtcrn=retry_clean)
-        text_full, _, _ = _join_segments(segs_full)
+        text_full, _, _ = _join_segments(segs_full, paragraph_breaks=False)
         if text_full and not _looks_repetitive(text_full) and (repeating or len(text_full) > len(text_vad) * 1.15):
             info, chosen_segs = info_full, segs_full
 
@@ -778,7 +923,13 @@ def _try_tinyasr_blocking(wav_path: Path, language: str | None) -> dict[str, Any
             return None
         segments, detected = res
         duration = _wav_duration(wav_path)
+        raw_text = _raw_segments_text(segments)
+        # CRITICAL: Check repetition on RAW text BEFORE SmartTextFormatter stutter cleanup!
+        if _looks_repetitive(raw_text):
+            log.info("TinyASR raw output looked repetitive; falling back to Whisper")
+            return None
         transcript = _transcript(segments, detected, duration)
+        transcript.pop("_raw_text", None)
         text = transcript["text"]
         if _looks_repetitive(text):
             log.info("TinyASR output looked repetitive; falling back to Whisper")
@@ -798,11 +949,11 @@ def _try_tinyasr_blocking(wav_path: Path, language: str | None) -> dict[str, Any
 
 async def transcribe_rich(src: Path, workdir: Path, language: str | None = None) -> dict[str, Any]:
     """Rich transcription returning `text`, `language`, `ts_text`, `srt_text`, and `duration`."""
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + _FAST_PATH_SECONDS
     wav = await _prepare_and_validate(src, workdir)
     key = settings.groq_api_key
-    if language == "fa" and key and loop.time() < deadline and wav.stat().st_size < _GROQ_MAX_BYTES:
+    if language == "fa" and key and wav.stat().st_size < _GROQ_MAX_BYTES:
+        # Start the 7 s cloud fast-path budget AFTER FFmpeg WAV prep finishes.
+        deadline = asyncio.get_running_loop().time() + _FAST_PATH_SECONDS
         try:
             async with asyncio.timeout_at(deadline):
                 result = await _groq_persian(wav, key)

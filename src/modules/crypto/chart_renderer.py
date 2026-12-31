@@ -241,7 +241,10 @@ def _plot(image: Image.Image, box: tuple[int, int, int, int], points: list[float
     draw = ImageDraw.Draw(image)
     x0, y0, x1, y1 = box
     if len(points) < 2:
-        _text(draw, ((x0 + x1) / 2 + 104, (y0 + y1) / 2 - 8), "تاریخچه در دسترس نیست", 17, right=True, fill=MUTED, width=x1 - x0)
+        msg = "تاریخچه در دسترس نیست"
+        font = _load_font(34, True)
+        tw = draw.textlength(msg, font=font)
+        _text(draw, ((x0 + x1) / 2 + tw / 2, (y0 + y1) / 2 - 18), msg, 34, right=True, fill=MUTED, width=x1 - x0)
         return
     if grid:
         for fraction in (0, .5, 1):

@@ -1,6 +1,6 @@
 """Image Quality & Lightweight AI Super-Resolution: compact Real-ESRGAN x4v3 (4.6 MB) + SPAN (1.6 MB) + ESPCN (0.23 MB) + YuNet face clarity.
 
-100% free local open-source ONNX Runtime pipelines tuned for 8 GB RAM CPU-only VPS (bounded single-session memory & feathered tiling).
+100% free local open-source ONNX Runtime pipelines tuned for 6 GB RAM CPU-only VPS (bounded single-session memory & feathered tiling).
 """
 from __future__ import annotations
 
@@ -21,6 +21,10 @@ log = logging.getLogger("chanteh.image_quality")
 NAME = "image_quality"
 
 IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".jfif", ".avif"}
+MAX_INPUT_PIXELS = 40_000_000
+MAX_INPUT_SIDE = 4096
+MAX_SR_4X_INPUT_SIDE = 1280  # 1280px -> 400 MiB float32 acc+weight (fits comfortably in 6 GB RAM)
+MAX_SR_2X_ESR4_INPUT_SIDE = 512  # Avoid full 4x tiling on large images for 2x enhance / face_restore
 
 Q_ENHANCE = "🔍 بزرگ‌نمایی ۲ برابر"
 Q_ULTRA = "🚀 بزرگ‌نمایی ۴ برابر"
@@ -101,11 +105,16 @@ def _flatten_rgb(im: Image.Image) -> Image.Image:
 
 def inspect_image(src: Path, engine: str = "", faces_restored: int = 0) -> ImageInfo:
     """Return oriented image dimensions, format, byte size, engine, and restored face count."""
-    with Image.open(src) as im:
-        fmt = (im.format or src.suffix.lstrip(".") or "IMG").upper()
-        w, h = im.size
-        if im.getexif().get(274) in (5, 6, 7, 8):
-            w, h = h, w
+    try:
+        with Image.open(src) as im:
+            fmt = (im.format or src.suffix.lstrip(".") or "IMG").upper()
+            w, h = im.size
+            if im.getexif().get(274) in (5, 6, 7, 8):
+                w, h = h, w
+    except Image.DecompressionBombError as exc:
+        raise ValueError("image_too_large") from exc
+    if w * h > MAX_INPUT_PIXELS:
+        raise ValueError("image_too_large")
     return ImageInfo(
         width=w,
         height=h,
@@ -136,7 +145,7 @@ def _get_ort_session(model_path: Path):
         opts = ort.SessionOptions()
         opts.log_severity_level = 3
         opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        opts.intra_op_num_threads = max(1, min(2, getattr(settings, "ai_cpu_threads", 2)))
+        opts.intra_op_num_threads = max(1, min(4, getattr(settings, "ai_cpu_threads", 4)))
         opts.inter_op_num_threads = 1
         opts.enable_mem_pattern = False
         opts.enable_cpu_mem_arena = False
@@ -493,48 +502,55 @@ def _enhance_clarity(rgb: Image.Image, *, mode: str = "enhance") -> tuple[Image.
         used: list[str] = []
         faces_restored = 0
 
-        # Stage 1: Compact 4 GB RAM-safe ONNX super-resolution (realesr-general-x4v3 4.6 MB primary, SPAN/ESPCN fallback)
-        if esr4_path.is_file() and longest <= 1024:
-            s4 = _get_ort_session(esr4_path)
-            if s4 is not None:
-                work = _run_rgb_tiled(work, s4, scale=4, tile=192, overlap=16, even_dims=True)
-                used.append("Real-ESRGAN Compact x4v3")
-        elif esr2_path.is_file() and longest <= 1600:
-            s2 = _get_ort_session(esr2_path)
-            if s2 is not None:
-                work = _run_rgb_tiled(work, s2, scale=2, tile=192, overlap=16, even_dims=True)
-                used.append("Real-ESRGAN x2+")
+        # Stage 1: Compact 6 GB RAM-safe ONNX super-resolution:
+        # - ultra_4x uses Real-ESRGAN x4v3 up to 1280px (400 MiB float32 acc+weight).
+        # - enhance (2x) / face_restore only use full 4x Real-ESRGAN on small images (<=512px) to avoid wasted compute.
+        use_esr4 = esr4_path.is_file() and (
+            (mode == "ultra_4x" and longest <= MAX_SR_4X_INPUT_SIDE)
+            or (mode != "ultra_4x" and longest <= MAX_SR_2X_ESR4_INPUT_SIDE)
+        )
+        with model_lifecycle.use_model("image_sr"):
+            if use_esr4:
+                s4 = _get_ort_session(esr4_path)
+                if s4 is not None:
+                    work = _run_rgb_tiled(work, s4, scale=4, tile=192, overlap=16, even_dims=True)
+                    used.append("Real-ESRGAN Compact x4v3")
+            elif esr2_path.is_file() and longest <= 1600:
+                s2 = _get_ort_session(esr2_path)
+                if s2 is not None:
+                    work = _run_rgb_tiled(work, s2, scale=2, tile=192, overlap=16, even_dims=True)
+                    used.append("Real-ESRGAN x2+")
 
-        if not used:
-            if longest <= 1600 and span_path.is_file():
-                span_sess = _get_ort_session(span_path)
-                if span_sess is not None:
-                    work = _run_span_tiled(work, span_sess, tile=192, overlap=16)
-                    used.append("SPAN")
-            if (target_w > w or target_h > h) and longest <= 1600 and espcn_path.is_file():
-                espcn_sess = _get_ort_session(espcn_path)
-                if espcn_sess is not None:
-                    sr3 = _run_espcn_x3(work, espcn_sess)
-                    work = sr3.resize((target_w, target_h), Image.Resampling.LANCZOS)
-                    used.append("ESPCN")
+            if not used:
+                if longest <= 1600 and span_path.is_file():
+                    span_sess = _get_ort_session(span_path)
+                    if span_sess is not None:
+                        work = _run_span_tiled(work, span_sess, tile=192, overlap=16)
+                        used.append("SPAN")
+                if (target_w > w or target_h > h) and longest <= 1600 and espcn_path.is_file():
+                    espcn_sess = _get_ort_session(espcn_path)
+                    if espcn_sess is not None:
+                        sr3 = _run_espcn_x3(work, espcn_sess)
+                        work = sr3.resize((target_w, target_h), Image.Resampling.LANCZOS)
+                        used.append("ESPCN")
 
-        if not used and mode != "face_restore" and not (SR_DIR / GFPGAN_NAME).is_file():
-            return _enhance_opencv_fallback(rgb), "OpenCV Clarity", 0
-        if work.size != (target_w, target_h):
-            work = work.resize((target_w, target_h), Image.Resampling.LANCZOS)
+            if not used and mode != "face_restore" and not (SR_DIR / GFPGAN_NAME).is_file():
+                return _enhance_opencv_fallback(rgb), "OpenCV Clarity", 0
+            if work.size != (target_w, target_h):
+                work = work.resize((target_w, target_h), Image.Resampling.LANCZOS)
 
-        # Stage 2: Face enhancement (uses lightweight YuNet + local clarity on 8 GB RAM; auto-uses GFPGAN only if present)
-        if mode == "face_restore" or (SR_DIR / GFPGAN_NAME).is_file():
-            if (SR_DIR / GFPGAN_NAME).is_file():
-                work, faces_restored = _restore_faces_gfpgan(work)
-                if faces_restored > 0:
-                    used.append(f"GFPGAN v1.4 ({faces_restored} face)")
-            else:
-                boxes = _detect_faces(work)
-                if boxes:
-                    work, faces_restored = _restore_faces_lightweight(work, boxes)
+            # Stage 2: Face enhancement (uses lightweight YuNet + local clarity on 6 GB RAM; auto-uses GFPGAN only if present)
+            if mode == "face_restore" or (SR_DIR / GFPGAN_NAME).is_file():
+                if (SR_DIR / GFPGAN_NAME).is_file():
+                    work, faces_restored = _restore_faces_gfpgan(work)
                     if faces_restored > 0:
-                        used.append(f"YuNet Face Clarity ({faces_restored} face)")
+                        used.append(f"GFPGAN v1.4 ({faces_restored} face)")
+                else:
+                    boxes = _detect_faces(work)
+                    if boxes:
+                        work, faces_restored = _restore_faces_lightweight(work, boxes)
+                        if faces_restored > 0:
+                            used.append(f"YuNet Face Clarity ({faces_restored} face)")
 
         if used:
             work = work.filter(ImageFilter.UnsharpMask(radius=0.7, percent=55, threshold=3))
@@ -551,12 +567,21 @@ def _process_blocking(src: Path, outdir: Path, preset: str) -> tuple[Path, Image
     if preset not in PRESET_LABELS:
         raise ValueError(f"unsupported_preset:{preset}")
 
-    with Image.open(src) as raw:
-        # Let Pillow use decoder-side JPEG reduction before EXIF rotation and RGB conversion.
-        target = {"medium": 1600, "low": 1080, "compact": 720}.get(preset)
-        if target and raw.mode in ("RGB", "L") and "transparency" not in raw.info:
-            raw.thumbnail((target, target), Image.Resampling.LANCZOS)
-        rgb = _flatten_rgb(raw)
+    try:
+        with Image.open(src) as raw:
+            if raw.width * raw.height > MAX_INPUT_PIXELS:
+                raise ValueError("image_too_large")
+            # Let Pillow use decoder-side JPEG reduction before EXIF rotation and RGB conversion.
+            target = {"medium": 1600, "low": 1080, "compact": 720}.get(preset)
+            cap = target or MAX_INPUT_SIDE
+            if max(raw.size) > cap and raw.mode in ("RGB", "L") and "transparency" not in raw.info:
+                raw.thumbnail((cap, cap), Image.Resampling.LANCZOS)
+            rgb = _flatten_rgb(raw)
+    except Image.DecompressionBombError as exc:
+        raise ValueError("image_too_large") from exc
+
+    if max(rgb.size) > MAX_INPUT_SIDE:
+        rgb.thumbnail((MAX_INPUT_SIDE, MAX_INPUT_SIDE), Image.Resampling.LANCZOS)
 
     engine = ""
     faces = 0

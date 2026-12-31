@@ -17,7 +17,7 @@ import aiohttp
 from bs4 import BeautifulSoup
 
 from core.config import settings
-from utils.http import http_session
+from utils.http import fetch_public_url, http_session, is_public_http_url
 
 log = logging.getLogger("chanteh.file_fetcher")
 
@@ -182,6 +182,8 @@ def find_os_links(html: str, base_url: str, os_key: str) -> list[str]:
     out: list[str] = []
     for a in soup.find_all("a", href=True):
         href = urljoin(base_url, a["href"])
+        if not is_public_http_url(href, require_tld=True):
+            continue
         path = unquote(urlparse(href).path).lower()
         if path.endswith(exts) and href not in out:
             out.append(href)
@@ -244,30 +246,29 @@ async def probe(url: str) -> dict:
 async def _probe_once(url: str) -> dict:
     """{'is_file', 'name', 'size', 'html'} for a URL (html only when it is a web page)."""
     url = normalize_url(url)
-    async with http_session(url, settings.proxy_url, headers=HEADERS, timeout=_timeout(25)) as (s, req_proxy):
-        async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
-            r.raise_for_status()
-            ctype = r.headers.get("Content-Type", "").lower()
-            name = filename_from_headers(r.headers, str(r.url))
-            cd = "attachment" in r.headers.get("Content-Disposition", "").lower()
-            if "text/html" in ctype and not cd:
-                raw = await r.content.read(MAX_HTML_PROBE_BYTES)
-                text = raw.decode("utf-8", errors="replace")
-                cur = str(r.url)
-                if "drive.google" in cur or "drive.usercontent.google.com" in cur:
-                    confirm = await asyncio.to_thread(_gdrive_confirm_url, text, cur)
-                    if confirm:
-                        return {"is_file": True, "name": name or "gdrive_file", "size": 0, "html": "", "url": confirm}
-                if "mediafire.com" in cur:
-                    mf_direct = await asyncio.to_thread(_mediafire_direct_url, text, cur)
-                    if mf_direct:
-                        mf_name = unquote(Path(urlparse(mf_direct).path).name) or name
-                        return {"is_file": True, "name": mf_name, "size": 0, "html": "", "url": mf_direct}
-                return {"is_file": False, "name": name, "size": 0, "html": text, "url": cur}
-            return {"is_file": True, "name": name, "size": _safe_int(r.headers.get("Content-Length")),
-                    "content_type": ctype.split(";")[0], "http_status": r.status,
-                    "content_encoding": r.headers.get("Content-Encoding", ""),
-                    "html": "", "url": str(r.url)}
+    async with fetch_public_url(url, proxy_url=settings.proxy_url, headers=HEADERS, timeout=_timeout(25)) as r:
+        r.raise_for_status()
+        ctype = r.headers.get("Content-Type", "").lower()
+        name = filename_from_headers(r.headers, str(r.url))
+        cd = "attachment" in r.headers.get("Content-Disposition", "").lower()
+        if "text/html" in ctype and not cd:
+            raw = await r.content.read(MAX_HTML_PROBE_BYTES)
+            text = raw.decode("utf-8", errors="replace")
+            cur = str(r.url)
+            if "drive.google" in cur or "drive.usercontent.google.com" in cur:
+                confirm = await asyncio.to_thread(_gdrive_confirm_url, text, cur)
+                if confirm:
+                    return {"is_file": True, "name": name or "gdrive_file", "size": 0, "html": "", "url": confirm}
+            if "mediafire.com" in cur:
+                mf_direct = await asyncio.to_thread(_mediafire_direct_url, text, cur)
+                if mf_direct:
+                    mf_name = unquote(Path(urlparse(mf_direct).path).name) or name
+                    return {"is_file": True, "name": mf_name, "size": 0, "html": "", "url": mf_direct}
+            return {"is_file": False, "name": name, "size": 0, "html": text, "url": cur}
+        return {"is_file": True, "name": name, "size": _safe_int(r.headers.get("Content-Length")),
+                "content_type": ctype.split(";")[0], "http_status": r.status,
+                "content_encoding": r.headers.get("Content-Encoding", ""),
+                "html": "", "url": str(r.url)}
 
 
 async def _stream_response_to_file(
@@ -349,26 +350,25 @@ async def _download_file_once(
         max_bytes = max(MAX_BYTES, get_max_bypass_bytes())
     url = normalize_url(url)
     dest.mkdir(parents=True, exist_ok=True)
-    async with http_session(url, settings.proxy_url, headers=HEADERS, timeout=_timeout(600)) as (s, req_proxy):
-        async with s.get(url, proxy=req_proxy, allow_redirects=True) as r:
-            r.raise_for_status()
-            ctype = r.headers.get("Content-Type", "").lower()
-            cd = "attachment" in r.headers.get("Content-Disposition", "").lower()
-            if "text/html" in ctype and not cd and ("drive.google" in str(r.url) or "drive.usercontent.google.com" in str(r.url)):
-                html_text = (await r.content.read(MAX_HTML_PROBE_BYTES)).decode("utf-8", errors="replace")
-                confirm = await asyncio.to_thread(_gdrive_confirm_url, html_text, str(r.url))
-                if confirm:
-                    async with s.get(confirm, proxy=req_proxy, allow_redirects=True) as r2:
-                        r2.raise_for_status()
-                        return await _stream_response_to_file(r2, dest, max_bytes, on_progress=on_progress)
-            if "text/html" in ctype and not cd and "mediafire.com" in str(r.url):
-                html_text = (await r.content.read(MAX_HTML_PROBE_BYTES)).decode("utf-8", errors="replace")
-                mf_direct = await asyncio.to_thread(_mediafire_direct_url, html_text, str(r.url))
-                if mf_direct:
-                    async with s.get(mf_direct, proxy=req_proxy, allow_redirects=True) as r2:
-                        r2.raise_for_status()
-                        return await _stream_response_to_file(r2, dest, max_bytes, on_progress=on_progress)
-            return await _stream_response_to_file(r, dest, max_bytes, on_progress=on_progress)
+    async with fetch_public_url(url, proxy_url=settings.proxy_url, headers=HEADERS, timeout=_timeout(600)) as r:
+        r.raise_for_status()
+        ctype = r.headers.get("Content-Type", "").lower()
+        cd = "attachment" in r.headers.get("Content-Disposition", "").lower()
+        if "text/html" in ctype and not cd and ("drive.google" in str(r.url) or "drive.usercontent.google.com" in str(r.url)):
+            html_text = (await r.content.read(MAX_HTML_PROBE_BYTES)).decode("utf-8", errors="replace")
+            confirm = await asyncio.to_thread(_gdrive_confirm_url, html_text, str(r.url))
+            if confirm:
+                async with fetch_public_url(confirm, proxy_url=settings.proxy_url, headers=HEADERS, timeout=_timeout(600)) as r2:
+                    r2.raise_for_status()
+                    return await _stream_response_to_file(r2, dest, max_bytes, on_progress=on_progress)
+        if "text/html" in ctype and not cd and "mediafire.com" in str(r.url):
+            html_text = (await r.content.read(MAX_HTML_PROBE_BYTES)).decode("utf-8", errors="replace")
+            mf_direct = await asyncio.to_thread(_mediafire_direct_url, html_text, str(r.url))
+            if mf_direct:
+                async with fetch_public_url(mf_direct, proxy_url=settings.proxy_url, headers=HEADERS, timeout=_timeout(600)) as r2:
+                    r2.raise_for_status()
+                    return await _stream_response_to_file(r2, dest, max_bytes, on_progress=on_progress)
+        return await _stream_response_to_file(r, dest, max_bytes, on_progress=on_progress)
 
 
 async def search_web(name: str, os_key: str, limit: int = 5) -> list[dict]:

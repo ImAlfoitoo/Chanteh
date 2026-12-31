@@ -7,6 +7,7 @@ from pathlib import Path
 from core.config import settings, tool
 from utils.media_probe import MediaInfo, probe_media
 from utils.job_queue import run_blocking, run_cmd
+from utils.proc import CommandError
 
 NAME = "video_quality"
 NOTE_LABEL = '⭕ پیام ویدیویی گرد (۶۰ ثانیهٔ اول)'
@@ -113,13 +114,13 @@ async def change_quality(src: Path, outdir: Path, code: str) -> tuple[Path, Vide
         out = outdir / 'video_note.mp4'
         await run_cmd([
             tool('ffmpeg'), '-y', '-loglevel', 'error', '-i', str(src), '-t', '59.9',
-            '-map', '0:v:0', '-map', '0:a:0?', '-vf',
+            '-map', '0:v:0', '-map', '0:a:0?', '-sn', '-vf',
             "crop='min(iw,ih)':'min(iw,ih)',scale=640:640,setsar=1,fps=30",
             '-c:v', 'libx264', '-threads', str(settings.ffmpeg_threads), '-preset', 'veryfast',
-            '-pix_fmt', 'yuv420p', '-crf', '23', '-maxrate', '2500k', '-bufsize', '5000k',
+            '-pix_fmt', 'yuv420p', '-crf', '23', '-maxrate', '1300k', '-bufsize', '2600k',
             '-c:a', 'aac', '-b:a', '96k', '-movflags', '+faststart', str(out),
         ], timeout=240)
-        return out, inspect_video(out)
+        return out, await run_blocking(inspect_video, out)
     if code not in QUALITY_SPECS:
         raise ValueError(f"unsupported_quality:{code}")
     summary = await run_blocking(inspect_video, src)
@@ -132,26 +133,36 @@ async def change_quality(src: Path, outdir: Path, code: str) -> tuple[Path, Vide
     outdir.mkdir(parents=True, exist_ok=True)
     suffix = f"enhanced_{target_short}p" if is_enhance else f"{code}p"
     out = outdir / f"{src.stem}_{suffix}.mp4"
-    vf = build_enhance_filter(summary.width, summary.height, target_short) if is_enhance else build_scale_filter(summary.width, summary.height, target_short)
-    preset = "fast" if is_enhance else "veryfast"
+    scale_vf = build_scale_filter(summary.width, summary.height, target_short)
+    vf = build_enhance_filter(summary.width, summary.height, target_short) if is_enhance else scale_vf
 
-    args = [
-        tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error",
-        "-threads", str(settings.ffmpeg_threads),
-        "-i", str(src),
-        "-vf", vf,
-        "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
-        "-pix_fmt", "yuv420p",
-    ]
-    if summary.has_audio:
-        if is_enhance:
-            args += ["-af", _ENHANCE_AUDIO_FILTER]
-        args += ["-c:a", "aac", "-b:a", audio_br]
-    else:
-        args += ["-an"]
-    args += ["-movflags", "+faststart", str(out)]
+    def _build_args(video_filter: str, *, with_enhance_audio: bool, preset: str) -> list[str]:
+        cmd = [
+            tool("ffmpeg"), "-y", "-hide_banner", "-loglevel", "error",
+            "-threads", str(settings.ffmpeg_threads),
+            "-i", str(src),
+            "-map", "0:v:0", "-sn",
+            "-vf", video_filter,
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf),
+            "-pix_fmt", "yuv420p",
+        ]
+        if summary.has_audio:
+            cmd += ["-map", "0:a:0"]
+            if with_enhance_audio:
+                cmd += ["-af", _ENHANCE_AUDIO_FILTER]
+            cmd += ["-c:a", "aac", "-b:a", audio_br]
+        else:
+            cmd += ["-an"]
+        cmd += ["-movflags", "+faststart", str(out)]
+        return cmd
 
-    await run_cmd(args, timeout=600)
+    try:
+        await run_cmd(_build_args(vf, with_enhance_audio=is_enhance, preset="veryfast"), timeout=600)
+    except CommandError:
+        if not is_enhance:
+            raise
+        # Graceful fallback if FFmpeg build lacks deblock/cas or audio filter errors on unusual codecs.
+        await run_cmd(_build_args(scale_vf, with_enhance_audio=False, preset="veryfast"), timeout=600)
     if not out.exists() or out.stat().st_size == 0:
         raise RuntimeError("empty_output")
     out_summary = await run_blocking(inspect_video, out, is_enhance)

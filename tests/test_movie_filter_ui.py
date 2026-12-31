@@ -114,6 +114,10 @@ async def test_six_suggestions_and_curated_lookup(ui, monkeypatch, has_hit):
     await movies._perform_search(object(), 2, "Example")
     suggest.assert_called_once_with("Example", limit=6)
     rows = buttons(movies._edit_card_or_send.await_args.kwargs["reply_markup"])
-    assert list(rows)[:6] == [f"mv:t:{item.slug}" for item in items[:6]]
+    expected_picks = [f"mv:t:{item.slug}" for item in items[:6]]
+    if has_hit:
+        assert list(rows)[:7] == [f"mv:t:{items[6].slug}"] + expected_picks
+    else:
+        assert list(rows)[:6] == expected_picks
     assert await movies._load_title(items[5].slug) == items[5]
     movies.db.movie_cache_upsert.assert_awaited_with(items[5].to_cache_dict())

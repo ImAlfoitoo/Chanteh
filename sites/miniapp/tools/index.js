@@ -88,7 +88,7 @@ function buildTranslatorPanel(languages) {
     el('div', { class: 'section-heading' },
       el('div', {},
         el('h2', { text: '🌐 مترجم هوشمند چنته' }),
-        el('p', { text: 'زنجیره ۶ لایه رایگان + موتور عصبی آفلاین CTranslate2 INT8' }),
+        el('p', { text: 'ترجمه سریع و رایگان متن بین زبان‌های پرکاربرد دنیا' }),
       ),
     ),
     el('div', { class: 'field-stack' },
@@ -217,28 +217,28 @@ export async function mountTools(root) {
 function buildEngineCards(engines) {
   const rows = [
     {
-      title: 'مترجم آفلاین عصبی',
-      detail: `${engines.translation?.offline_engine || 'CTranslate2'} (${(engines.translation?.offline_pairs || []).join(' / ') || 'نصب نشده'})`,
+      title: 'مترجم آفلاین',
+      detail: (engines.translation?.offline_ready ? 'آماده ترجمه سریع فارسی و انگلیسی' : 'در حال راه‌اندازی'),
       ok: Boolean(engines.translation?.offline_ready),
     },
     {
-      title: 'OCR ترکیبی',
-      detail: `Tesseract (${(engines.ocr?.tesseract_langs || []).join('+')}) + RapidOCR ONNX ${engines.ocr?.rapidocr_version || ''}`,
+      title: 'خواندن متن از تصویر',
+      detail: (engines.ocr?.tesseract_ready || engines.ocr?.rapidocr_ready) ? 'پشتیبانی از فارسی و انگلیسی' : 'در دسترس نیست',
       ok: Boolean(engines.ocr?.tesseract_ready || engines.ocr?.rapidocr_ready),
     },
     {
-      title: 'گفتار به متن (STT)',
-      detail: `${engines.stt?.engine || 'faster-whisper'} (${(engines.stt?.staged_models || []).join(', ')})`,
+      title: 'تبدیل ویس به متن',
+      detail: engines.stt?.ready ? 'آماده تبدیل گفتار و ویدیو به متن' : 'در دسترس نیست',
       ok: Boolean(engines.stt?.ready),
     },
     {
-      title: 'حذف نویز و تصویر',
-      detail: `sherpa-onnx (${(engines.denoise?.models || []).length} مدل) · SR ONNX (${(engines.super_resolution?.models || []).length} مدل)`,
+      title: 'حذف نویز و بهبود تصویر',
+      detail: (engines.denoise?.ready && engines.super_resolution?.ready) ? 'پاک‌سازی صدا و افزایش وضوح تصویر فعال است' : 'در حال آماده‌سازی',
       ok: Boolean(engines.denoise?.ready && engines.super_resolution?.ready),
     },
     {
-      title: 'دانلودر و شتاب‌دهنده',
-      detail: `yt-dlp ${engines.downloader?.yt_dlp_version || '—'} · orjson ${engines.json?.version || 'stdlib'}`,
+      title: 'دانلودر و پردازش سریع',
+      detail: engines.downloader?.ready ? 'آماده دریافت از لینک‌های عمومی' : 'در دسترس نیست',
       ok: Boolean(engines.downloader?.ready && engines.json?.ready),
     },
   ];
