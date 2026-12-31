@@ -31,7 +31,7 @@ async def measure() -> dict:
             rows.append({"operation": "trending", "kind": kind, "phase": phase,
                          "ms": round((time.perf_counter() - start) * 1000, 3),
                          "count": len(items), "total": total})
-    for query in ("Interstellar", "میان‌ستاره‌ای", "interstelar", "فیلم اکشن 2025 بدون سانسور"):
+    for query in ("Interstellar", "میان‌ستاره‌ای", "interstelar", "فیلم اکشن 2025"):
         start = time.perf_counter()
         items = await service.search_titles(query)
         rows.append({"operation": "search", "query": query,
@@ -48,17 +48,13 @@ async def measure() -> dict:
                      "ms": round((time.perf_counter()-started)*1000, 3), "total": total,
                      "page1_count": len(page1), "page2_count": len(page2),
                      "overlap": len({item.slug for item in page1} & {item.slug for item in page2})})
-    for mode in ("uncensored", "censored"):
-        started = time.perf_counter()
-        hits = await service.search_titles("Interstellar", censorship=mode)
-        enriched = await service.enrich_title(hits[0], censorship=mode) if hits else None
-        portal, sources, _, count, matched = service.select_best_portal_group(
-            enriched.sources if enriched else [], censorship_pref=mode)
-        direct = [source for source in sources if source.is_direct_media]
-        rows.append({"operation": "live_source_selection", "mode": mode,
-                     "ms": round((time.perf_counter()-started)*1000, 3), "portal": portal,
-                     "matching": matched, "portals_available": count, "direct_files": len(direct),
-                     "opposite_version_count": sum(source.effective_censorship != mode for source in sources)})
+    from modules.movies import trailers
+    started = time.perf_counter()
+    hits = await service.search_titles("Interstellar")
+    enriched = await service.enrich_title(hits[0]) if hits else None
+    cands = await trailers.resolve_trailer_links(enriched) if enriched else []
+    rows.append({"operation": "trailer_candidates", "ms": round((time.perf_counter()-started)*1000, 3),
+                 "providers": [c.provider for c in cands]})
     if service._TRENDING_REFRESH_TASK is not None:
         service._TRENDING_REFRESH_TASK.cancel()
         await asyncio.gather(service._TRENDING_REFRESH_TASK, return_exceptions=True)

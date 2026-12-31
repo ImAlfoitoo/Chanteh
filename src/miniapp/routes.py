@@ -1,12 +1,11 @@
 """Shared static shell and section registration (Market + Interactive Tools & Deploy Hub)."""
-from pathlib import Path
-
 from aiohttp import web
 
+from core.config import BASE_DIR
 from miniapp.tools_api import register_tools_routes
 from modules.crypto.market import register_market_routes
 
-STATIC_DIR = Path(__file__).resolve().parent / "static"
+STATIC_DIR = BASE_DIR / "sites" / "miniapp"
 
 
 async def index(_request: web.Request) -> web.StreamResponse:

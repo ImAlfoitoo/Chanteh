@@ -1,4 +1,4 @@
-"""Persistence and lifecycle for movie caches; keeps the provider service independent of SQLite/UI."""
+"""Persistence and lifecycle for movie metadata caches (Official Trailers Hub)."""
 from __future__ import annotations
 
 import asyncio
@@ -10,24 +10,24 @@ from database import db
 from modules.movies import service
 
 log = logging.getLogger("chanteh.movies.runtime")
-_ENRICHING: dict[tuple[str, str], asyncio.Task] = {}
-_ENRICHED_AT: dict[tuple[str, str], float] = {}
+_ENRICHING: dict[str, asyncio.Task] = {}
+_ENRICHED_AT: dict[str, float] = {}
 
 
-def start_enrichment(item: service.TitleItem, censorship: str = "") -> asyncio.Task | None:
-    key = (item.slug, censorship)
+def start_enrichment(item: service.TitleItem, _legacy: str = "") -> asyncio.Task | None:
+    del _legacy
+    key = item.slug
     active = _ENRICHING.get(key)
     if active is not None and not active.done():
         return active
     if time.monotonic() - _ENRICHED_AT.get(key, 0.0) < 45:
         return None
-    # Bound fan-out under promotion traffic as well as coalescing repeated taps.
     if len(_ENRICHING) >= 12:
         return None
 
     async def enrich():
         try:
-            enriched = await service.enrich_title(item, censorship=censorship)
+            enriched = await service.enrich_title(item)
             await db.movie_cache_upsert(enriched.to_cache_dict())
             service._remember_titles([enriched])
             _ENRICHED_AT[key] = time.monotonic()
@@ -65,18 +65,12 @@ async def restore_trending() -> int:
 async def trending_warmer_loop(*, interval_s: float = 900.0, startup_delay_s: float = 10.0) -> None:
     await restore_trending()
     try:
-        # Let Telegram establish polling first; the restored snapshot remains immediately usable.
         await asyncio.sleep(max(0.0, startup_delay_s))
         while True:
             try:
                 count = await service.warm_trending_once(race_deadline_s=8.0, background=True)
                 if count:
-                    # Discovery snapshots need metadata + page hints, not thousands of media links.
-                    entries = []
-                    for item in service._TRENDING_SWR_POOL.get("items", []):
-                        entry = item.to_cache_dict()
-                        entry["sources"] = entry["sources"][:8]
-                        entries.append(entry)
+                    entries = [item.to_cache_dict() for item in service._TRENDING_SWR_POOL.get("items", [])]
                     payload = {"saved_at": time.time(), "items": entries}
                     await db.setting_set("movies_trending_snapshot", json.dumps(payload, ensure_ascii=False), max_len=2_000_000)
             except Exception as exc:

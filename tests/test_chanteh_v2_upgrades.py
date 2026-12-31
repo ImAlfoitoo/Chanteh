@@ -30,8 +30,7 @@ from core import config
 from database import db
 from engines import ocr_rapid, registry, translation_ct2
 from modules.converter import service as conv_s
-from modules.movies import service as mv_s
-from modules.movies.providers import soren, tehran_dubshow, zarrinfilm
+from modules.movies import service as mv_s, trailers as mv_t
 from modules.qrcode_tool import service as qr_s
 from modules.translator import service as tr_s
 from modules.website_host import cloudflare as cf, handler as wh_h
@@ -44,8 +43,10 @@ def test_reorganized_layout_and_orjson_active():
     assert (config.BASE_DIR / "src" / "modules" / "translator" / "service.py").is_file()
     assert (config.BASE_DIR / "src" / "miniapp" / "tools_api.py").is_file()
     assert (config.BASE_DIR / "src" / "utils" / "bot_ui.py").is_file()
-    assert (config.BASE_DIR / "web" / "site" / "index.html").is_file()
-    assert (config.BASE_DIR / "web" / "prices" / "index.html").is_file()
+    assert (config.BASE_DIR / "sites" / "main" / "index.html").is_file()
+    assert (config.BASE_DIR / "sites" / "prices" / "index.html").is_file()
+    assert (config.BASE_DIR / "sites" / "miniapp" / "index.html").is_file()
+    assert not (config.BASE_DIR / "web").exists()
     assert config.EMOJI_FILE.is_file()
 
 
@@ -155,48 +156,40 @@ def test_rapidocr_and_zero_fitz_futurewarning_on_pdf_to_word(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_upgraded_movie_providers_direct_imdb_and_studio_gated_fallback(monkeypatch):
-    movie = mv_s.TitleItem("tt1375666", "Inception", "تلقین", year="2010", kind="فیلم", imdb_id="tt1375666")
+async def test_download_providers_completely_removed_and_trailers_hub_active(monkeypatch):
+    movies_dir = config.BASE_DIR / "src" / "modules" / "movies"
+    assert not (movies_dir / "providers").exists()
+    assert not (movies_dir / "ranking.py").exists()
+    forbidden = (
+        "zarinfilm", "zarfilm", "zardfilm", "digimoviez", "aniplus", "animateart",
+        "uptvs", "doostihaa", "film2movie", "film2media", "filmomy", "hexdownload",
+        "hexdl", "film2serial", "filimo", "filmnet", "sheida", "sheyda", "sorenvhs",
+        "tehrandubshow", "delfanmovie",
+    )
+    for py_file in movies_dir.glob("*.py"):
+        low = py_file.read_text(encoding="utf-8").lower()
+        assert not any(tok in low for tok in forbidden), f"Unexpected portal ref in {py_file.name}"
 
-    # 1. ZarinFilm resolves directly via /film/tt1375666 without relying on broken /?s= search
-    seen_urls: list[str] = []
+    movie = mv_s.TitleItem("tt_1375666", "Inception", "تلقین", year="2010", kind="فیلم", imdb_id="tt1375666")
+    anime = mv_s.TitleItem("mal_52991", "Frieren", "فریرن", year="2023", kind="انیمه", genres="انیمه")
 
-    async def fake_fetch_zarin(url, **_kw):
-        seen_urls.append(url)
-        if url.endswith("/film/tt1375666") and "zarinfilm.ir" in url:
-            return (
-                '<html><head><title>دانلود فیلم Inception 2010 (tt1375666)</title></head>'
-                '<body><a href="https://dl.zarinfilm.ir/movies/Inception.2010.1080p.mkv">1080p</a></body></html>'
-            )
+    async def fake_json(url, **_kw):
+        if "cinemeta" in url:
+            return {"meta": {"trailers": [{"source": "YoHD9XEInc0"}]}}
+        if "itunes.apple.com" in url:
+            return {"results": [{"trackName": "Inception", "releaseDate": "2010-07-16", "previewUrl": "https://video-ssl.itunes.apple.com/in.m4v"}]}
+        if "api.jikan.moe" in url:
+            return {"data": {"mal_id": 52991, "title": "Frieren", "year": 2023, "trailer": {"youtube_id": "Iwr1aLEDpe4"}}}
         return None
 
-    monkeypatch.setattr(mv_s, "_fetch_html", fake_fetch_zarin)
-    rows = await zarrinfilm.resolve(movie, 0, 0)
-    assert any(u.endswith("/film/tt1375666") for u in seen_urls)
-    assert len(rows) == 1 and rows[0].url.endswith("Inception.2010.1080p.mkv")
+    monkeypatch.setattr(mv_s, "_fetch_json", fake_json)
+    monkeypatch.setattr(mv_s, "_fetch_html", AsyncMock(return_value=""))
+    movie_cands = await mv_t.resolve_trailer_links(movie)
+    assert any(c.provider == "Cinemeta / IMDb" for c in movie_cands)
+    assert any(c.provider == "Apple iTunes Official" and c.direct_url for c in movie_cands)
 
-    # 2. Tehran DubShow falls back to UpTVs and enforces studio verification strictly
-    async def fake_fetch_dub(url, **_kw):
-        if "tehrandubshow.com" in url:
-            return None  # simulates dead official domain
-        if "uptvs.com/?s=" in url:
-            return '<html><body><h2><a href="https://www.uptvs.com/contents/inception-dub.html">فیلم تلقین Inception 2010</a></h2></body></html>'
-        if "inception-dub.html" in url:
-            return (
-                '<html><head><title>دانلود فیلم تلقین Inception 2010 دوبله تهران دابشو</title></head>'
-                '<body><p>دوبله اختصاصی تهران دابشو</p>'
-                '<a href="https://cdn.uptv.ir/film/Inception_1080p_Dub.mp4">دانلود 1080p دوبله فارسی</a></body></html>'
-            )
-        return None
-
-    monkeypatch.setattr(mv_s, "_fetch_html", fake_fetch_dub)
-    dub_rows = await tehran_dubshow.resolve(movie, 0, 0)
-    assert len(dub_rows) == 1 and dub_rows[0].audio_tag == mv_s.AUDIO_DUB and dub_rows[0].mirror == "tehran_dubshow"
-
-    # 3. Studio gate rejects releases that do NOT mention Soren
-    monkeypatch.setattr(mv_s, "_fetch_json", AsyncMock(return_value=None))
-    soren_rows = await soren.resolve(movie, 0, 0)
-    assert soren_rows == []
+    anime_cands = await mv_t.resolve_trailer_links(anime)
+    assert any(c.provider == "Jikan / MyAnimeList" for c in anime_cands)
 
 
 @pytest.mark.asyncio

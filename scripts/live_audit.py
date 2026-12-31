@@ -68,7 +68,6 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
 
         async def probe(name, url):
             import aiohttp
-            from modules.movies.service import _is_blocked_html
             started = time.perf_counter()
             row = {"name": name, "url": url}
             try:
@@ -79,8 +78,7 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
                         text = body.decode("utf-8", "replace")
                         row.update(status=response.status, final_url=str(response.url),
                                    content_type=response.headers.get("Content-Type", ""),
-                                   content_length=response.headers.get("Content-Length"),
-                                   blocked_page=_is_blocked_html(text) if "html" in response.headers.get("Content-Type", "") else False)
+                                   content_length=response.headers.get("Content-Length"))
                         if response.status >= 400:
                             row["error_body"] = text[:240]
             except Exception as exc:
@@ -88,13 +86,14 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
             row["ms"] = round((time.perf_counter() - started) * 1000, 3)
             return row
 
-        from modules.movies import service as movies
-        urls = [(p["key"], p["base_url"]) for p in movies.PORTAL_REGISTRY]
-        urls += [
+        from modules.movies import service as movies, trailers as mv_trailers
+        urls = [
             ("tvmaze", "https://api.tvmaze.com/search/shows?q=Sherlock"),
             ("imdb", "https://v3.sg.media-imdb.com/suggestion/i/Interstellar.json"),
             ("jikan", "https://api.jikan.moe/v4/anime?q=Naruto&limit=1"),
+            ("anilist", "https://graphql.anilist.co"),
             ("cinemeta", "https://v3-cinemeta.strem.io/catalog/movie/top.json"),
+            ("itunes-movie", "https://itunes.apple.com/search?term=Interstellar&media=movie&entity=movie&limit=1"),
             ("wikipedia-fa", "https://fa.wikipedia.org/w/api.php?action=query&format=json&titles=Interstellar"),
             ("github", "https://api.github.com/repos/godotengine/godot/releases/tags/4.3-stable"),
             ("gitlab", "https://gitlab.com/api/v4/projects/inkscape%2Finkscape/releases"),
@@ -122,8 +121,6 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
             async with semaphore:
                 return await probe(name, url)
         report["providers"] = await asyncio.gather(*(guarded_probe(*pair) for pair in urls))
-        report["default_movie_portals"] = list(movies.get_persian_mirrors())
-        report["disabled_default_movie_portals"] = dict(movies.DISABLED_DEFAULT_PORTALS)
         save()
         for row in report["providers"]:
             print(json.dumps(row, ensure_ascii=True), flush=True)
@@ -347,25 +344,18 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
             return {"trending": count, "search_titles": [item.title_en or item.title_fa for item in result],
                     "provider_failures": movies.provider_failures()}
 
-        async def movie_release(mode):
-            result = await movies.search_titles("Interstellar", censorship=mode)
-            assert result, f"No real movie metadata for {mode}"
+        async def movie_trailers():
+            result = await movies.search_titles("Interstellar")
+            assert result, "No real movie metadata"
             title = next((item for item in result if item.title_en == "Interstellar"), result[0])
-            enriched = await movies.enrich_title(title, censorship=mode, include_sizes=True)
-            sources = [source for source in movies.filter_sources_by_censorship(enriched.sources, mode) if source.is_direct_media]
-            verified = await asyncio.gather(*(movies.verify_media_source(source, timeout_s=6) for source in sources[:6]))
-            verified = [source for source in verified if source is not None]
-            details = {"requested_version": mode, "title": enriched.title_en,
-                       "parsed_sources": len(sources), "verified_sources": [source.to_dict() for source in verified],
-                       "provider_failures": movies.provider_failures(), "telegram_movie_transfer": "not asserted"}
-            assert verified, details
-            from utils.file_utils import get_max_bypass_bytes
-            selected = verified[0]
-            if selected.size_bytes > get_max_bypass_bytes():
-                fallback, fallback_status = await movies.resolve_delivery_fallback(enriched, selected, max_bytes=get_max_bypass_bytes())
-                assert fallback is not None, details
-                details["delivery_fallback"] = {"status": fallback_status, "source": fallback.to_dict()}
-            return details
+            enriched = await movies.enrich_title(title)
+            links = await mv_trailers.resolve_trailer_links(enriched)
+            return {
+                "title": enriched.title_en,
+                "trailer_yt_id": enriched.trailer_yt_id,
+                "candidates": [{"provider": c.provider, "url": c.url, "direct": c.direct_url} for c in links],
+                "provider_failures": movies.provider_failures(),
+            }
 
         async def anime():
             result = await movies.fetch_kitsu_anime("Naruto")
@@ -511,8 +501,7 @@ async def audit(output: Path, *, providers_only: bool = False) -> dict:
                 ("translator", translate, 50), ("link_maker", links, 20), ("support", support, 20),
                 ("crypto", crypto, 40), ("music_finder", music, 50),
                 ("movies", movie, 30),
-                ("movies_censored_verified_media", lambda: movie_release("censored"), 45),
-                ("movies_uncensored_verified_media", lambda: movie_release("uncensored"), 45),
+                ("movies_official_trailers", movie_trailers, 30),
                 ("movies_anime_kitsu", anime, 15), ("movies_wikipedia_cache", wikipedia, 10),
                 ("file_fetcher", fetch, 120), ("downloader", downloader, 30),
                 ("quality", quality, 20), ("version_specific_platform_lookup", software_platforms, 180),

@@ -22,12 +22,13 @@ Modular, 100% free & open-source Persian Telegram utility bot (`Python 3.12`, `a
     - **Tools (10 top-level + sub-tools)**: `downloader` (`yt-dlp`), `file_fetcher` (+ ClamAV), `converter` (31+ formats + hybrid Tesseract/RapidOCR + zero-warning PyMuPDF), `archiver`, `web_optimizer`, `quality` (`image_quality`, `video_quality`, `audio_quality`, `noise_cancelling`), `music_finder`, `qrcode_tool`, `voice_to_text` (`faster-whisper` int8 + Silero VAD), `translator` (6-tier free fallback incl. offline CTranslate2 neural `en↔fa`), `link_maker`, `website_host` (GitHub Pages + Cloudflare Pages + 24/7 Cloudflare Workers Telegram Bot deployer with ephemeral token handling).
     - **Crypto**: `crypto` (live markets, 34 coins, precious metals, frosted-glass 7-day charts, natural currency converter).
     - **Support**: `support` (SQLite tickets, photo screenshots, FAQ, admin `/reply`).
-    - **Movies**: `movies` (real metadata, explicit censorship preference, ZarinFilm direct IMDb/mirror routes, UpTVs studio-verified dub fallbacks for Tehran DubShow & Soren).
-  - `src/miniapp/` — Expanded 3-tab Persian RTL Telegram Mini App (`routes.py`, `tools_api.py`, `static/` — Market, Instant Translator + QR + 20-Tool Catalog, Cloudflare/GitHub Deploy Hub & live Engine Status under strict CSP).
+    - **Movies**: `movies` (Official Trailers & Metadata Hub — ZERO pirated/download scrapers; keyless IMDb, Cinemeta, Apple iTunes direct MP4 trailers, TVMaze, Jikan, AniList, Kitsu, Wikipedia FA, and verified YouTube official trailers including per-season trailers).
+  - `src/miniapp/` — Mini App Python API (`routes.py`, `tools_api.py` — Market, Instant Translator + QR + 20-Tool Catalog, Cloudflare/GitHub Deploy Hub & live Engine Status under strict CSP). Static frontend lives in `sites/miniapp/`.
   - `src/utils/` — `bot_ui.py`, `job_queue.py`, `limit_bypass.py`, `queue_manager.py`, `model_lifecycle.py`, `tg_files.py`, `http.py`, `proc.py`, `media_probe.py`, `clam.py`, `instance_lock.py`, `temp_cleaner.py`, `sys_health.py`, `typography.py`, `logger.py`.
-- `web/` — Unified Cloudflare Pages static websites:
-  - `web/site/` — Main landing site (`chanteh.pages.dev`)
-  - `web/prices/` — Live market & articles site + Worker (`chanteh-prices.pages.dev`)
+- `sites/` — ALL websites consolidated in one dedicated top-level folder (Cloudflare Pages):
+  - `sites/main/` — Main landing site (`chanteh.pages.dev`)
+  - `sites/prices/` — Live market & articles site + Worker (`chanteh-prices.pages.dev`)
+  - `sites/miniapp/` — Expanded 3-tab Persian RTL Telegram Mini App static frontend (`chanteh-miniapp.pages.dev`, served at `/miniapp`)
 - `database/` — `db.py` (async SQLite WAL schema) & runtime `chanteh.db`.
 - `models/` — Local offline AI models (git-ignored binaries, `.gitkeep` structure preserved):
   - `models/translate/` — Offline `CTranslate2` neural packs (`en_fa`, `fa_en`)

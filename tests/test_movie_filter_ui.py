@@ -25,7 +25,6 @@ def ui(monkeypatch):
     state = FSMContext(storage=MemoryStorage(), key=StorageKey(bot_id=1, chat_id=2, user_id=2))
     edit = AsyncMock()
     monkeypatch.setattr(movies, "_edit_card_or_send", edit)
-    monkeypatch.setattr(movies, "_version_mode", AsyncMock(return_value=""))
     monkeypatch.setattr(movies.db, "movie_search_save", AsyncMock())
 
     async def press(action):

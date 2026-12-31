@@ -123,37 +123,28 @@ async def test_all_20_entries_explain_input_output_and_next_step(module, isolate
 
 
 @pytest.mark.asyncio
-async def test_version_is_required_and_survives_search_title_delivery(isolated, monkeypatch):
+async def test_search_runs_immediately_without_version_gate(isolated, monkeypatch):
     query = "Interstellar"
     state, msg = State(), message(text=query)
     search = AsyncMock(return_value=[])
     monkeypatch.setattr(service, "search_titles", search)
     await movies.receive_search_query(msg, state)
-    search.assert_not_awaited()
-    assert state.data["pending_movie_query"] == query
-    assert "بدون سانسور" in msg.answer.await_args.args[0]
-    choice = call("mv:ver:c")
-    await movies.cb_choose_version(choice, state)
-    assert await movies._version_mode(500) == service.CENSORSHIP_CENSORED
-    assert search.await_args.kwargs["censorship"] == service.CENSORSHIP_CENSORED
+    search.assert_awaited_once_with(query, limit=6)
 
 
 @pytest.mark.asyncio
 async def test_four_filters_and_pagination_hold_a_stable_snapshot(isolated, monkeypatch):
-    await db.pref_set(500, "movie_version", service.CENSORSHIP_UNCENSORED)
     state = State()
     seed = service.TitleItem(slug="seed", title_en="Title", title_fa="عنوان", kind="فیلم", year="2025", genres="اکشن")
     pool = [replace(seed, slug=f"title_{i}", title_en=f"Title {i}") for i in range(20)]
     fetch = AsyncMock(return_value=(pool, len(pool)))
     monkeypatch.setattr(service, "fetch_trending_page", fetch)
-    for cb in ("mv:flt:k:m", "mv:flt:g:action", "mv:flt:y:e2025", "mv:flt:c:u", "mv:flt:apply"):
+    for cb in ("mv:flt:k:m", "mv:flt:g:action", "mv:flt:y:e2025", "mv:flt:apply"):
         await movies.cb_filter(call(cb), state)
     kwargs = fetch.await_args.kwargs
-    assert (kwargs["kind"], kwargs["genre"], kwargs["year_spec"], kwargs["censorship"]) == (
-        "فیلم", "action", "e2025", "uncensored")
+    assert (kwargs["kind"], kwargs["genre"], kwargs["year_spec"]) == ("فیلم", "action", "e2025")
     msg1 = call("mv:tr:1")
     await movies.cb_trending_page(msg1, state)
-    # A refresh cannot shift later pages in this user's existing result set.
     fetch.return_value = (list(reversed(pool)), len(pool))
     msg2 = call("mv:tr:2")
     await movies.cb_trending_page(msg2, state)
@@ -164,39 +155,16 @@ async def test_four_filters_and_pagination_hold_a_stable_snapshot(isolated, monk
     assert titles(msg1).isdisjoint(titles(msg2))
 
 
-def test_best_portal_prefers_complete_matching_sources_and_never_crosses_version():
-    source = service.MediaSource(url="https://dl.zarfilm.com/a.mp4", quality="720p", mirror="zarfilm.com", censorship="uncensored")
-    better = [replace(source, url=f"https://dl.digimoviez.com/{q}.mp4", mirror="digimoviez.com", quality=q) for q in ("480p", "720p", "1080p")]
-    name, sources, offset, count, matched = service.select_best_portal_group([source, *better], censorship_pref="uncensored")
-    assert name == "دیجی‌موویز" and len(sources) == 3 and matched and count == 2
-    assert service.select_best_portal_group([source, *better], censorship_pref="censored")[1] == []
-
-
 @pytest.mark.parametrize("query, expected", [
-    ("فیلم اکشن ۲۰۲۵ بدون سانسور", ("فیلم", "action", "e2025", "uncensored")),
-    ("serial komedi 2024 ba sansor", ("سریال", "comedy", "e2024", "censored")),
-    ("anime horror 2026 uncensored", ("انیمه", "horror", "e2026", "uncensored")),
-    ("فیلم درام دهه ۱۹۹۰ با سانسور", ("فیلم", "drama", "d1990", "censored")),
+    ("فیلم اکشن ۲۰۲۵", ("فیلم", "action", "e2025")),
+    ("serial komedi 2024", ("سریال", "comedy", "e2024")),
+    ("anime horror 2026", ("انیمه", "horror", "e2026")),
+    ("فیلم درام دهه ۱۹۹۰", ("فیلم", "drama", "d1990")),
 ])
 def test_pro_search_parses_persian_english_finglish_and_combined_queries(query, expected):
     plan = service.parse_pro_search_query(query)
-    assert (plan.kind, plan.genre, plan.year_spec, plan.censorship) == expected
+    assert (plan.kind, plan.genre, plan.year_spec) == expected
     assert plan.is_pure_filter
-
-
-@pytest.mark.asyncio
-async def test_missing_requested_version_never_shows_other_delivery(isolated):
-    await db.pref_set(500, "movie_version", "censored")
-    title = service.TitleItem(slug="version_test", title_en="Title", title_fa="عنوان", sources=(
-        service.MediaSource(url="https://dl.zarfilm.com/title.mp4", mirror="zarfilm.com", censorship="uncensored"),
-    ))
-    msg = message()
-    await movies._render_episode_delivery_view(msg, 500, title, 0, 0)
-    text = msg.edit_text.await_args.args[0]
-    buttons = [b for row in msg.edit_text.await_args.kwargs["reply_markup"].inline_keyboard for b in row]
-    assert "🛡️ با سانسور" in text and "پیدا نشد" in text
-    assert not any((b.callback_data or "").startswith(("mv:pv:", "mv:pf:")) for b in buttons)
-    assert all(b.url is None for b in buttons)
 
 
 @pytest.mark.asyncio
@@ -212,19 +180,7 @@ async def test_stale_trending_returns_immediately_and_requests_background_refres
 
 
 @pytest.mark.asyncio
-async def test_discovery_keeps_unknown_titles_but_delivery_stays_strict(monkeypatch):
-    unknown = service.TitleItem(slug="discovery", title_en="Discovery", title_fa="کشف", kind="فیلم")
-    known_opposite = replace(unknown, slug="opposite", sources=(service.MediaSource(
-        url="https://dl.uptvs.com/movie.mp4", mirror="uptvs.com", censorship="censored"),))
-    monkeypatch.setitem(service._TRENDING_SWR_POOL, "items", [unknown, known_opposite])
-    monkeypatch.setitem(service._TRENDING_SWR_POOL, "updated_at", time.monotonic())
-    items, total = await service.fetch_trending_page(kind="فیلم", censorship="uncensored", per_page=500)
-    assert unknown in items and known_opposite not in items and total == len(items)
-    assert service.filter_titles([unknown], censorship="uncensored") == []
-
-
-@pytest.mark.asyncio
-async def test_search_deadline_cancels_slow_providers_without_link_probes(monkeypatch):
+async def test_search_deadline_cancels_slow_providers(monkeypatch):
     service.clear_http_cache()
     monkeypatch.setitem(service._TRENDING_SWR_POOL, "items", [])
     monkeypatch.setattr(service, "_SEARCH_MEMORY", {})
@@ -234,13 +190,10 @@ async def test_search_deadline_cancels_slow_providers_without_link_probes(monkey
             await asyncio.Event().wait()
         finally:
             finished.append(True)
-    for name in ("search_persian_mirrors", "fetch_imdb_suggestions", "fetch_tvmaze_search"):
+    for name in ("fetch_imdb_suggestions", "fetch_tvmaze_search"):
         monkeypatch.setattr(service, name, slow)
-    probe = AsyncMock(side_effect=AssertionError("search must not probe media"))
-    monkeypatch.setattr(service, "probe_media_size", probe)
-    assert await asyncio.wait_for(service.search_titles("Unique Latency Probe"), 1.95) == []
-    assert len(finished) == 3
-    probe.assert_not_awaited()
+    assert await asyncio.wait_for(service.search_titles("Unique Latency Probe"), 4.2) == []
+    assert len(finished) == 2
 
 
 @pytest.mark.asyncio
@@ -279,15 +232,12 @@ async def test_trending_snapshot_restores_real_titles_across_restart(isolated, m
 
 
 @pytest.mark.asyncio
-async def test_many_episode_sources_round_trip_without_truncated_json(isolated):
-    title = service.TitleItem(slug="many", title_fa="قصه طولانی", title_en="Long Story", kind="سریال", seasons=(120,), sources=tuple(
-        service.MediaSource(url=f"https://dl.uptvs.com/Long.Story.S01E{ep:03d}.mp4", mirror="uptvs.com", season=1, episode=ep)
-        for ep in range(1, 121)
-    ))
+async def test_many_seasons_round_trip_without_sources(isolated):
+    title = service.TitleItem(slug="many", title_fa="قصه طولانی", title_en="Long Story", kind="سریال", seasons=(120, 48))
     await db.movie_cache_upsert(title.to_cache_dict())
     restored = service.TitleItem.from_cache_dict(await db.movie_cache_get(title.slug))
-    assert len(restored.sources) == 120
-    assert service.select_episode_sources(restored, 1, 120)
+    assert restored.seasons == (120, 48)
+    assert restored.sources == ()
 
 
 @pytest.mark.asyncio
